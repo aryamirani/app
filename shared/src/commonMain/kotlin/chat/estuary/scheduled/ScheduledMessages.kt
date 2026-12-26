@@ -12,7 +12,9 @@ import chat.estuary.prefs.long
 import chat.estuary.prefs.string
 import kotlinx.coroutines.CoroutineScope
 import kotlinx.coroutines.Job
+import kotlinx.coroutines.currentCoroutineContext
 import kotlinx.coroutines.delay
+import kotlinx.coroutines.ensureActive
 import kotlinx.coroutines.flow.MutableStateFlow
 import kotlinx.coroutines.flow.StateFlow
 import kotlinx.coroutines.flow.asStateFlow
@@ -90,7 +92,9 @@ class TimerWakeups(private val scope: CoroutineScope, private val wake: suspend 
         timer = atMs?.let { at ->
             scope.launch {
                 delay((at - nowMs()).coerceAtLeast(0))
-                wake()
+                // On its own: each message sent sets the timer again, which would cancel the
+                // sending of the others due with it.
+                scope.launch { wake() }
             }
         }
     }
@@ -146,6 +150,8 @@ class ScheduledMessages(
             }
             remove(message.id)
         } catch (e: Exception) {
+            // Stopped with the app: not a failed try.
+            currentCoroutineContext().ensureActive()
             val attempts = message.attempts + 1
             // A minute, then longer, up to a quarter of an hour.
             val wait = (60_000L shl (attempts - 1).coerceAtMost(4)).coerceAtMost(15 * 60_000L)

@@ -1,5 +1,7 @@
 package chat.estuary.media
 
+import androidx.compose.ui.graphics.toComposeImageBitmap
+import chat.estuary.core.MediaKind
 import kotlinx.coroutines.runBlocking
 import org.jetbrains.skia.Bitmap
 import org.jetbrains.skia.Color
@@ -25,6 +27,30 @@ class DesktopMediaToolsTest {
             val image = Image.makeFromEncoded(java.io.File(out).readBytes())
             assertEquals(600 to 600, image.width to image.height)
             assertEquals(listOf(0xFF.toByte(), 0xD8.toByte()), java.io.File(out).readBytes().take(2))
+        } finally {
+            dir.deleteRecursively()
+        }
+    }
+
+    @Test
+    fun aVideoIsSentWithItsPictureSizeAndLength() = runBlocking {
+        val dir = Files.createTempDirectory("estuary-media").toFile()
+        try {
+            val video = dir.resolve("clip.mp4").apply { writeText("video") }
+            val still = Surface.makeRasterN32Premul(640, 1280).run {
+                canvas.clear(Color.RED)
+                VideoStill(makeImageSnapshot().toComposeImageBitmap(), 720, 1440, 3_000)
+            }
+            val upload = DesktopMediaTools(dir.resolve("outgoing")) { still }.prepare(video.toURI().toString(), "hi", false, null, null)
+            assertEquals(MediaKind.VIDEO, upload.kind)
+            assertEquals(listOf(720u, 1440u, 160u, 320u), listOf(upload.width, upload.height, upload.thumbnailWidth, upload.thumbnailHeight))
+            assertEquals(3_000uL, upload.durationMs)
+            assertEquals(160, Image.makeFromEncoded(java.io.File(upload.thumbnailPath!!).readBytes()).width)
+
+            // Without a player that opens it, it still goes.
+            val plain = DesktopMediaTools(dir.resolve("outgoing")).prepare(video.toURI().toString(), null, false, null, null)
+            assertEquals(MediaKind.VIDEO, plain.kind)
+            assertEquals(null, plain.thumbnailPath)
         } finally {
             dir.deleteRecursively()
         }

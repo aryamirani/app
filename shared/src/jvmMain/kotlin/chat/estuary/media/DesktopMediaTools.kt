@@ -21,7 +21,11 @@ import kotlin.math.roundToInt
 import kotlin.math.min
 
 /** [MediaTools] on the desktop: Skia (part of Compose) decodes, crops, scales and encodes. */
-class DesktopMediaTools(private val outgoing: File) : MediaTools {
+class DesktopMediaTools(
+    private val outgoing: File,
+    /** A video's first picture and what's known of it, from the system's player; null if it can't open it. */
+    private val videoStill: suspend (File) -> VideoStill? = { null },
+) : MediaTools {
 
     override suspend fun squarePicture(uri: String): String = withContext(Dispatchers.IO) {
         val bytes = fileOf(uri).readBytes()
@@ -80,6 +84,8 @@ class DesktopMediaTools(private val outgoing: File) : MediaTools {
                 return@withContext picture(scaled(picture, if (hd) HD_LONG_EDGE else LONG_EDGE), file.name, caption, hd, replyTo)
             }
             // Videos and other files go as they are: the desktop has no video encoder.
+            val still = if (mime.startsWith("video/")) videoStill(file) else null
+            val thumb = still?.let { thumbnail(Image.makeFromBitmap(it.picture.asSkiaBitmap()), System.nanoTime()) }
             MediaUpload(
                 path = copy(file).path,
                 filename = file.name,
@@ -91,7 +97,13 @@ class DesktopMediaTools(private val outgoing: File) : MediaTools {
                     else -> MediaKind.FILE
                 },
                 caption = caption,
+                width = still?.width?.toUInt(),
+                height = still?.height?.toUInt(),
+                durationMs = still?.durationMs?.toULong(),
                 waveform = emptyList(),
+                thumbnailPath = thumb?.path,
+                thumbnailWidth = thumb?.width?.toUInt(),
+                thumbnailHeight = thumb?.height?.toUInt(),
                 replyTo = replyTo,
             )
         }
@@ -139,7 +151,7 @@ class DesktopMediaTools(private val outgoing: File) : MediaTools {
         scaled(Image.makeFromEncoded(fileOf(uri).readBytes()), longEdge).toComposeImageBitmap()
     }
 
-    override suspend fun videoFrame(uri: String): ImageBitmap? = null
+    override suspend fun videoFrame(uri: String): ImageBitmap? = withContext(Dispatchers.IO) { videoStill(fileOf(uri))?.picture }
 
     override suspend fun pictureSize(uri: String): Pair<Int, Int>? = withContext(Dispatchers.IO) {
         runCatching {
@@ -165,10 +177,7 @@ class DesktopMediaTools(private val outgoing: File) : MediaTools {
         val dir = outgoing.apply { mkdirs() }
         val file = File(dir, "img_$stamp.jpg")
         file.writeBytes(image.encodeToData(EncodedImageFormat.JPEG, if (hd) HD_QUALITY else QUALITY)?.bytes ?: error("the picture couldn't be encoded"))
-        val thumb = scaled(image, THUMBNAIL_EDGE)
-        val thumbFile = File(dir, "thumb_$stamp.jpg")
-        val thumbBytes = thumb.encodeToData(EncodedImageFormat.JPEG, 60)?.bytes
-        thumbBytes?.let(thumbFile::writeBytes)
+        val thumb = thumbnail(image, stamp)
         return MediaUpload(
             path = file.path,
             filename = name.substringBeforeLast('.') + ".jpg",
@@ -178,11 +187,22 @@ class DesktopMediaTools(private val outgoing: File) : MediaTools {
             width = image.width.toUInt(),
             height = image.height.toUInt(),
             waveform = emptyList(),
-            thumbnailPath = thumbFile.path.takeIf { thumbBytes != null },
-            thumbnailWidth = thumb.width.toUInt().takeIf { thumbBytes != null },
-            thumbnailHeight = thumb.height.toUInt().takeIf { thumbBytes != null },
+            thumbnailPath = thumb?.path,
+            thumbnailWidth = thumb?.width?.toUInt(),
+            thumbnailHeight = thumb?.height?.toUInt(),
             replyTo = replyTo,
         )
+    }
+
+    private class Thumbnail(val path: String, val width: Int, val height: Int)
+
+    /** A small JPEG of [image] in the outgoing folder; null if it can't be encoded. */
+    private fun thumbnail(image: Image, stamp: Long): Thumbnail? {
+        val small = scaled(image, THUMBNAIL_EDGE)
+        val bytes = small.encodeToData(EncodedImageFormat.JPEG, 60)?.bytes ?: return null
+        val file = File(outgoing.apply { mkdirs() }, "thumb_$stamp.jpg")
+        file.writeBytes(bytes)
+        return Thumbnail(file.path, small.width, small.height)
     }
 
     /** A copy of [file] in the outgoing folder (the core moves or deletes what it sends). */
@@ -204,3 +224,6 @@ class DesktopMediaTools(private val outgoing: File) : MediaTools {
         fun fileOf(uri: String): File = if (uri.startsWith("file:")) File(URI(uri)) else File(uri)
     }
 }
+
+/** A video's first picture, its size as shown (turned the way its camera was held) and its length. */
+class VideoStill(val picture: ImageBitmap, val width: Int, val height: Int, val durationMs: Long?)

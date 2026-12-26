@@ -101,7 +101,7 @@ internal object DesktopMediaViews : MediaViews {
      * that same mutex: after an open in progress, or before one that hasn't started yet (which
      * it then cancels). One that doesn't finish in time is left unreleased rather than crash.
      */
-    private fun release(player: VideoPlayerState) {
+    fun release(player: VideoPlayerState) {
         val lock = openLock(player) ?: return player.dispose()
         releasing.launch {
             withTimeoutOrNull(RELEASE_WAIT_MS) { lock.lock() } ?: return@launch

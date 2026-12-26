@@ -31,6 +31,8 @@ mod error;
 mod inbox;
 mod logging;
 mod platform;
+#[cfg(windows)]
+mod windows_share;
 
 use estuary_base::{accounts, og, runtime, search, secrets, store, util, vcard};
 

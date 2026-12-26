@@ -290,7 +290,7 @@ private fun ConnectSection(mcp: McpHost, connection: McpConnection, token: Strin
             Row(horizontalArrangement = Arrangement.spacedBy(8.dp)) {
                 Button(onClick = {
                     // Picked out in the file manager, to drag from there.
-                    scope.launch { app.platform.shareFile(mcp.claudeDesktopBundle(), ClaudeDesktopBundle.MIME_TYPE) }
+                    scope.launch { app.platform.showFile(mcp.claudeDesktopBundle(), ClaudeDesktopBundle.MIME_TYPE) }
                 }) { Text(stringResource(Res.string.mcp_claude_desktop_show)) }
                 OutlinedButton(onClick = {
                     scope.launch {
@@ -309,7 +309,7 @@ private fun ConnectSection(mcp: McpHost, connection: McpConnection, token: Strin
             Text(stringResource(Res.string.mcp_connect_cowork), style = MaterialTheme.typography.bodyMedium)
             if (connection.launcher != null) {
                 OutlinedButton(onClick = {
-                    scope.launch { mcp.claudePlugin()?.let { app.platform.shareFile(it, ClaudePlugin.MIME_TYPE) } }
+                    scope.launch { mcp.claudePlugin()?.let { app.platform.showFile(it, ClaudePlugin.MIME_TYPE) } }
                 }) { Text(stringResource(Res.string.mcp_cowork_show)) }
                 Text(
                     stringResource(Res.string.mcp_cowork_hint),

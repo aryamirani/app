@@ -56,3 +56,13 @@ rustls-platform-verifier.workspace = true
 
 [dev-dependencies]
 tokio = { workspace = true, features = ["fs", "macros", "rt-multi-thread", "sync", "time"] }
+
+[target.'cfg(windows)'.dependencies]
+windows = { version = "=0.62.2", features = [
+    "ApplicationModel_DataTransfer",
+    "Storage_Streams",
+    "Win32_Foundation",
+    "Win32_System_WinRT",
+    "Win32_UI_Shell",
+] }
+windows-collections = "=0.3.2"

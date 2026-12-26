@@ -1913,6 +1913,8 @@ dependencies = [
  "tracing",
  "tracing-subscriber",
  "uniffi",
+ "windows",
+ "windows-collections",
  "zeroize",
 ]
 

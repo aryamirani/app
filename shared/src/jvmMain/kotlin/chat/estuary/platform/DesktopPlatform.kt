@@ -49,6 +49,8 @@ class DesktopPlatform(private val scope: CoroutineScope, private val dataDir: Fi
 
     private val isWindows = System.getProperty("os.name").orEmpty().startsWith("Windows")
 
+    override val canShareExternally: Boolean get() = isWindows
+
     // Windows' location service (Linux's GeoClue isn't asked yet).
     override val canLocate: Boolean get() = isWindows
 
@@ -243,8 +245,13 @@ class DesktopPlatform(private val scope: CoroutineScope, private val dataDir: Fi
         }
     }
 
-    /** No share sheet: the file is shown in the file manager, to drag or attach from there. */
-    override fun shareFile(path: String, mimeType: String?) = reveal(File(path))
+    override fun shareFile(path: String, mimeType: String?) {
+        val file = File(path).absoluteFile
+        if (isWindows) WindowsShare.show(file.path, isFile = true) { reveal(file) }
+        else reveal(file)
+    }
+
+    override fun showFile(path: String, mimeType: String?) = reveal(File(path))
 
     /**
      * Shows [file] picked out in the file manager: Explorer on Windows; on Linux, a file manager
@@ -382,9 +389,12 @@ class DesktopPlatform(private val scope: CoroutineScope, private val dataDir: Fi
     /** Desktops are taken as unmetered (Wi-Fi or Ethernet). */
     override val unmeteredNetwork: StateFlow<Boolean> = MutableStateFlow(true)
 
-    /** Desktops have no share sheet: copied, to paste where it should go. */
     override fun shareText(text: String) {
-        copyText(text)
-        toast(Res.string.platform_copied)
+        val copy = {
+            copyText(text)
+            toast(Res.string.platform_copied)
+        }
+        if (isWindows) WindowsShare.show(text, isFile = false, onUnavailable = copy)
+        else copy()
     }
 }

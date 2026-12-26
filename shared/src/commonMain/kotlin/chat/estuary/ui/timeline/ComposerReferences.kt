@@ -63,6 +63,10 @@ fun shortcodeQuery(text: String): String? {
     return query.takeIf { it.length in 2..32 && it.all { c -> c.isLetterOrDigit() || c in "_-+" } }
 }
 
+/** The word of a whole ":word:" just typed at the end of [text], if any. */
+fun closedShortcode(text: String): String? =
+    if (text.endsWith(':')) shortcodeQuery(text.dropLast(1)) else null
+
 /** The custom emoji of [packs] whose shortcode contains [query]: those starting with it first. */
 fun matchingEmoji(packs: List<ImagePack>, query: String, limit: Int = 30): List<PackImage> {
     val wanted = query.lowercase()

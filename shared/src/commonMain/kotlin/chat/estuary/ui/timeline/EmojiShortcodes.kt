@@ -22,6 +22,12 @@ object EmojiShortcodes {
     /** Emoji with a shortcode containing [query]: those starting with it first, shorter first. */
     suspend fun search(query: String, limit: Int = 20): List<StandardEmoji> = search(table(), query, limit)
 
+    /** The emoji [code] names, exactly ("sob"). */
+    suspend fun named(code: String): String? = named(table(), code)
+
+    internal fun named(table: List<Pair<String, List<String>>>, code: String): String? =
+        table.firstOrNull { (_, codes) -> code.lowercase() in codes }?.first
+
     internal fun search(table: List<Pair<String, List<String>>>, query: String, limit: Int): List<StandardEmoji> {
         val wanted = query.lowercase()
         val starts = ArrayList<StandardEmoji>()

@@ -1,6 +1,7 @@
 package chat.estuary.ui
 
 import chat.estuary.ui.timeline.EmojiShortcodes
+import chat.estuary.ui.timeline.closedShortcode
 import chat.estuary.ui.timeline.shortcodeQuery
 import org.junit.Assert.assertEquals
 import org.junit.Assert.assertNull
@@ -25,6 +26,17 @@ class EmojiShortcodesTest {
         assertEquals("thumbsup", EmojiShortcodes.search(table, "thumb", 10).single().shortcode)
         // Contains, after the prefix matches.
         assertTrue(EmojiShortcodes.search(table, "cat", 10).any { it.shortcode == "joy_cat" })
+    }
+
+    @Test
+    fun aWholeShortcodeNamesOneEmoji() {
+        assertEquals("joy", closedShortcode("so funny :joy:"))
+        assertEquals("😂", EmojiShortcodes.named(table, "joy"))
+        assertEquals("👍", EmojiShortcodes.named(table, "thumbsup"))
+        assertNull(EmojiShortcodes.named(table, "jo"))
+        assertNull(closedShortcode(":joy"))
+        assertNull(closedShortcode("at 10:30:"))
+        assertNull(closedShortcode("note:"))
     }
 
     @Test

@@ -486,6 +486,8 @@
     <string name="media_open_elsewhere">Open in another app</string>
     <string name="media_speed">Playback speed %1$s</string>
     <string name="media_share">Share</string>
+    <string name="media_copy_image">Copy image</string>
+    <string name="media_copy_image_failed">Couldn’t copy this image</string>
     <string name="media_save">Save to device</string>
     <!-- Media viewer, bottom bar for the photo or video on screen: react to it, and its other message options. -->
     <string name="viewer_react">React</string>

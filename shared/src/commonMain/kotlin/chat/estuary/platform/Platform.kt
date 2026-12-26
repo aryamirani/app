@@ -73,6 +73,9 @@ interface Platform {
      */
     fun copyText(text: String, label: String = "", sensitive: Boolean = false)
 
+    /** Copies a downloaded image in the format other apps expect from the clipboard. */
+    suspend fun copyImage(path: String, mimeType: String?): Boolean
+
     /** The text on the clipboard, if it holds some (Android may refuse while the app isn't in front). */
     fun clipboardText(): String?
 

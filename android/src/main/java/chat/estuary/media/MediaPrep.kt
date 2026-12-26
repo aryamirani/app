@@ -52,6 +52,9 @@ object MediaPrep {
         edited: Bitmap?,
         replyTo: String?,
     ): MediaUpload = withContext(Dispatchers.IO) {
+        if (edited != null && uri.scheme == null) {
+            return@withContext picture(context, edited, uri.toString(), caption, hd, replyTo)
+        }
         val resolver = context.contentResolver
         val mime = resolver.getType(uri) ?: "application/octet-stream"
         val name = displayName(context, uri)

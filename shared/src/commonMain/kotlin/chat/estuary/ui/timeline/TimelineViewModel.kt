@@ -891,14 +891,17 @@ class TimelineViewModel(
         return current.rows?.firstOrNull { it.key == key }?.let(::targetEvent)
     }
 
-    /**
-     * What a file sent now replies to: the reply being written (a message here), else the private
-     * reply (a group's message). Both are cleared: the file is that reply.
-     */
-    fun takeReply(): ReplyTarget? {
+    fun currentReply(): ReplyTarget? {
         val current = _state.value
-        val target = current.replyTo?.eventId?.let { ReplyTarget(it) }
-            ?: current.privateReply?.let { reply -> reply.event.eventId?.let { ReplyTarget(it, reply.fromChat.id) } }
+        return current.replyTo?.eventId?.let { ReplyTarget(it) }
+            ?: current.privateReply?.let { reply ->
+                reply.event.eventId?.let { ReplyTarget(it, reply.fromChat.id) }
+            }
+    }
+
+    /** Takes the reply the file will carry and clears it from the composer. */
+    fun takeReply(): ReplyTarget? {
+        val target = currentReply()
         _state.update { it.copy(replyTo = null, privateReply = null, keyboardTarget = null) }
         return target
     }

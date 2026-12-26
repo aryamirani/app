@@ -97,6 +97,7 @@ import org.jetbrains.compose.resources.stringResource
  */
 class Draft(val uri: String, val mime: String) {
     var caption by mutableStateOf("")
+    var viewOnce by mutableStateOf(false)
     val mentions = mutableStateListOf<Mention>()
     var edited by mutableStateOf<ImageBitmap?>(null)
     val isImage get() = mime.startsWith("image/") && mime != "image/gif"
@@ -124,6 +125,7 @@ fun SendMediaDialog(
     caption: String? = null,
     /** "@" in a caption suggests people (and everyone) when given. */
     mentionsIn: CaptionMentions? = null,
+    allowViewOnce: Boolean = false,
 ) {
     val tools = LocalApp.current.mediaTools
     val drafts = remember(uris) {
@@ -174,6 +176,14 @@ fun SendMediaDialog(
                         }
                     }) { Icon(Icons.Default.Edit, stringResource(Res.string.editor_title), tint = Color.White) }
                 }
+            }
+            if (allowViewOnce && current != null && (current.isImage || current.isVideo)) {
+                FilterChip(
+                    selected = current.viewOnce,
+                    onClick = { current.viewOnce = !current.viewOnce },
+                    label = { Text(stringResource(Res.string.media_send_view_once)) },
+                    modifier = Modifier.padding(horizontal = 12.dp),
+                )
             }
             HorizontalPager(pager, modifier = Modifier.weight(1f).fillMaxWidth()) { page ->
                 DraftPreview(drafts[page])
@@ -394,8 +404,18 @@ fun sendDrafts(app: AppServices, chat: ChatRef, drafts: List<Draft>, hd: Boolean
                     // Couldn't convert it: it goes as a picture (only its first frame shows).
                 }
                 val upload = try {
-                    app.mediaTools.prepare(draft.uri, draft.caption.takeIf { it.isNotBlank() }, hd, draft.edited, null)
-                        .copy(captionMentions = draft.captionMentions())
+                    val prepared = app.mediaTools.prepare(
+                        draft.uri, draft.caption.takeIf { it.isNotBlank() }, hd, draft.edited, null,
+                    )
+                    val validViewOnce = chat.network == NetworkKind.WHATS_APP &&
+                        (prepared.kind == MediaKind.IMAGE || prepared.kind == MediaKind.VIDEO)
+                    if (draft.viewOnce && !validViewOnce) {
+                        app.platform.deleteFile(prepared.path)
+                        prepared.thumbnailPath?.let(app.platform::deleteFile)
+                        app.platform.toast(Res.string.media_prepare_failed, long = true)
+                        return@forEachIndexed
+                    }
+                    prepared.copy(captionMentions = draft.captionMentions(), viewOnce = draft.viewOnce)
                         .replying(reply.takeIf { i == 0 })
                 } catch (e: CancellationException) {
                     throw e
@@ -405,13 +425,55 @@ fun sendDrafts(app: AppServices, chat: ChatRef, drafts: List<Draft>, hd: Boolean
                 }
                 try {
                     timeline.sendMedia(upload)
+                    if (upload.viewOnce) app.platform.toast(Res.string.media_view_once_sent)
                 } catch (e: CoreException) {
                     toast(app, e.userMessage())
+                } finally {
+                    if (upload.viewOnce) {
+                        app.platform.deleteFile(upload.path)
+                        upload.thumbnailPath?.let(app.platform::deleteFile)
+                    }
                 }
             }
         } finally {
             timeline.close()
         }
+    }
+}
+
+/** Send the rendered text with no plaintext caption or reusable outgoing file. */
+internal suspend fun sendViewOnceText(
+    app: AppServices,
+    chat: ChatRef,
+    image: ImageBitmap,
+    reply: ReplyTarget?,
+    thread: String?,
+): Boolean {
+    val upload = try {
+        app.mediaTools.prepare("view-once-text.jpg", null, true, image, null)
+            .copy(viewOnce = true)
+            .replying(reply)
+    } catch (e: CancellationException) {
+        throw e
+    } catch (_: Exception) {
+        app.platform.toast(Res.string.media_prepare_failed, long = true)
+        return false
+    }
+    return try {
+        val timeline = app.core.get().openFor(chat, thread)
+        try {
+            timeline.sendMedia(upload)
+            app.platform.toast(Res.string.media_view_once_sent)
+            true
+        } finally {
+            timeline.close()
+        }
+    } catch (e: CoreException) {
+        toast(app, e.userMessage())
+        false
+    } finally {
+        app.platform.deleteFile(upload.path)
+        upload.thumbnailPath?.let(app.platform::deleteFile)
     }
 }
 

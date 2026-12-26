@@ -9,6 +9,7 @@
 //! written without spaces between words (Chinese, Japanese, Thai) only match at the start of a
 //! run of text.
 
+use rusqlite::{Connection, OptionalExtension, params};
 use unicode_normalization::{UnicodeNormalization, char::is_combining_mark};
 
 use crate::api::types::TextSpan;
@@ -39,6 +40,10 @@ pub struct MessageQuery {
     pub limit: u32,
     /// Only in this chat.
     pub chat_id: Option<String>,
+    /// A JSON array of eligible chat ids from this account's inbox, for `in:`.
+    pub chat_filter: Option<String>,
+    /// A sender name or ID substring, or "me".
+    pub sender: Option<String>,
 }
 
 /// One message matching a [`MessageQuery`].
@@ -56,7 +61,10 @@ pub struct MessageMatch {
 /// Turns what the user typed into an FTS5 query: every word has to occur, as the start of a word
 /// ("hel wor" finds "Hello world"). `None` when there is nothing to search for.
 pub fn match_expression(input: &str) -> Option<String> {
-    let terms: Vec<String> = search_words(input).iter().map(|word| prefix(word)).collect();
+    let terms: Vec<String> = search_words(input)
+        .iter()
+        .map(|word| prefix(word))
+        .collect();
     (!terms.is_empty()).then(|| terms.join(" "))
 }
 
@@ -96,6 +104,72 @@ pub fn expression_with_alternatives(words: &[String], alternatives: &[Vec<String
         })
         .collect::<Vec<_>>()
         .join(" AND ")
+}
+
+/// Adds one-edit neighbors from a bounded section of the existing FTS index.
+pub fn add_typo_alternatives(
+    conn: &Connection,
+    words: &[String],
+    alternatives: &mut [Vec<String>],
+) -> rusqlite::Result<()> {
+    let mut eligible = words
+        .iter()
+        .zip(alternatives)
+        .take(8)
+        .filter_map(|(word, choices)| {
+            let letters: Vec<_> = fold(word).chars().take(33).collect();
+            ((5..=32).contains(&letters.len()) && letters.iter().all(|c| c.is_alphanumeric()))
+                .then_some((letters, choices))
+        })
+        .take(3)
+        .peekable();
+    if eligible.peek().is_none() {
+        return Ok(());
+    }
+    // The instance view can stop at the first occurrence. The row view counts every
+    // occurrence of a term before returning it, even when the query only asks for the term.
+    conn.execute_batch(
+        "CREATE VIRTUAL TABLE IF NOT EXISTS temp.estuary_search_instances
+         USING fts5vocab(main, messages_fts, instance)",
+    )?;
+    let mut lookup = conn.prepare_cached(
+        "SELECT term FROM temp.estuary_search_instances WHERE term >= ?1 AND term < ?2
+         ORDER BY term LIMIT 1",
+    )?;
+    for (letters, choices) in eligible {
+        let typed: String = letters.iter().collect();
+        let typed_end = format!("{typed}{}", char::MAX);
+        if lookup.exists(params![typed, typed_end])? {
+            continue;
+        }
+        let mut start: String = letters[..2].iter().collect();
+        let end = format!("{start}{}", char::MAX);
+        let mut added = 0;
+        // shortcut: dense prefixes may omit rare spellings, increase only with device measurements.
+        for _ in 0..64 {
+            let Some(term) = lookup
+                .query_row(params![start, end], |row| row.get::<_, String>(0))
+                .optional()?
+            else {
+                break;
+            };
+            start.clear();
+            start.push_str(&term);
+            // Seek past every occurrence of this token. The tokenizer never emits a control
+            // character, so this still visits longer tokens beginning with the same letters.
+            start.push('\u{1}');
+            let mut candidate = [char::default(); 34];
+            let token = word_chars(&term, &mut candidate[..letters.len() + 2]);
+            if token != letters && one_typo(&letters, token) && !choices.contains(&term) {
+                choices.push(term);
+                added += 1;
+                if added == 2 {
+                    break;
+                }
+            }
+        }
+    }
+    Ok(())
 }
 
 /// SQL for the snippet of the first column of FTS5 table `table`, to be read by
@@ -141,6 +215,90 @@ pub fn fold(text: &str) -> String {
         .nfd()
         .filter(|c| !is_combining_mark(*c))
         .collect()
+}
+
+/// Prepares the folded query once, then ranks folded chat names without per-row allocations.
+pub struct ChatNameSearch {
+    query: String,
+    terms: Vec<Vec<char>>,
+}
+
+impl ChatNameSearch {
+    pub fn new(query: &str) -> Self {
+        Self {
+            query: query.to_owned(),
+            terms: query
+                .split_whitespace()
+                .map(|term| term.chars().take(65).collect())
+                .collect(),
+        }
+    }
+
+    pub fn rank(&self, name: &str) -> i64 {
+        if name == self.query {
+            return 4;
+        }
+        if name.starts_with(&self.query) {
+            return 3;
+        }
+        if name.contains(&self.query) {
+            return 2;
+        }
+        let mut buffer = [char::default(); 65];
+        i64::from(
+            !self.terms.is_empty()
+                && self
+                    .terms
+                    .iter()
+                    .zip(self.query.split_whitespace())
+                    .all(|(letters, term)| {
+                        name.split(|ch: char| !ch.is_alphanumeric()).any(|word| {
+                            if word.starts_with(term) {
+                                return true;
+                            }
+                            if !(4..=64).contains(&letters.len()) {
+                                return false;
+                            }
+                            let word = word_chars(word, &mut buffer[..=letters.len()]);
+                            (letters.len() - 1..=word.len())
+                                .any(|end| one_typo(&word[..end], letters))
+                        })
+                    }),
+        )
+    }
+}
+
+fn word_chars<'a>(word: &str, buffer: &'a mut [char]) -> &'a [char] {
+    let mut len = 0;
+    for (slot, ch) in buffer.iter_mut().zip(word.chars()) {
+        *slot = ch;
+        len += 1;
+    }
+    &buffer[..len]
+}
+
+fn one_typo(left: &[char], right: &[char]) -> bool {
+    let (short, long) = if left.len() <= right.len() {
+        (left, right)
+    } else {
+        (right, left)
+    };
+    if long.len() - short.len() > 1 {
+        return false;
+    }
+    let first = short.iter().zip(long).take_while(|(a, b)| a == b).count();
+    match long.len() - short.len() {
+        0 if first == short.len() => true,
+        0 => {
+            short[first + 1..] == long[first + 1..]
+                || (first + 1 < short.len()
+                    && short[first] == long[first + 1]
+                    && short[first + 1] == long[first]
+                    && short[first + 2..] == long[first + 2..])
+        }
+        1 => short[first..] == long[first + 1..],
+        _ => false,
+    }
 }
 
 #[cfg(test)]
@@ -191,6 +349,36 @@ mod tests {
     }
 
     #[test]
+    fn fts_expands_typos_using_indexed_words() {
+        let conn = Connection::open_in_memory().unwrap();
+        conn.execute_batch(&format!(
+            "CREATE VIRTUAL TABLE messages_fts USING fts5(body, tokenize = '{TOKENIZER}');
+             INSERT INTO messages_fts (body) VALUES ('meet at the station'), ('stationary bike'), ('unrelated');
+             WITH RECURSIVE rows(n) AS (VALUES (1) UNION ALL SELECT n+1 FROM rows WHERE n<5000)
+             INSERT INTO messages_fts (body) SELECT 'stacked stacked stacked' FROM rows;"
+        )).unwrap();
+        let words = search_words("meet statoin");
+        let mut alternatives = vec![Vec::new(); words.len()];
+        add_typo_alternatives(&conn, &words, &mut alternatives).unwrap();
+        assert_eq!(
+            alternatives,
+            [Vec::<String>::new(), vec!["station".to_owned()]]
+        );
+        let found: String = conn
+            .query_row(
+                "SELECT body FROM messages_fts WHERE messages_fts MATCH ?1",
+                [expression_with_alternatives(&words, &alternatives)],
+                |r| r.get(0),
+            )
+            .unwrap();
+        assert_eq!(found, "meet at the station");
+        let words = search_words("stati");
+        let mut alternatives = vec![Vec::new()];
+        add_typo_alternatives(&conn, &words, &mut alternatives).unwrap();
+        assert!(alternatives[0].is_empty());
+    }
+
+    #[test]
     fn snippets_split_into_spans() {
         let snippet =
             format!("…say {MATCH_START}hello{MATCH_END} to\nthe {MATCH_START}world{MATCH_END}");
@@ -208,6 +396,28 @@ mod tests {
     #[test]
     fn folds_case_and_accents() {
         assert_eq!(fold("Zoë CAFÉ"), "zoe cafe");
+    }
+
+    #[test]
+    fn ranks_chat_names_and_tolerates_one_typo() {
+        let name = fold("Café Stories");
+        let name_rank = |name, query| ChatNameSearch::new(query).rank(name);
+        assert_eq!(name_rank(&name, "cafe stories"), 4);
+        assert_eq!(name_rank(&name, "cafe"), 3);
+        assert_eq!(name_rank(&name, "stories"), 2);
+        for input in [
+            "cafe stoires",
+            "storiez",
+            "storiees",
+            "storie",
+            "cfae stories",
+        ] {
+            assert!(name_rank(&name, input) > 0, "{input}");
+        }
+        assert_eq!(name_rank(&name, "xafe xttxies"), 0);
+        assert_eq!(name_rank("太陽", "月"), 0);
+        assert_eq!(name_rank("太陽", "太"), 3);
+        assert_eq!(name_rank("office", "of%"), 0);
     }
 
     #[test]

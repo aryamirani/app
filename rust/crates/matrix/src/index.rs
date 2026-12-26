@@ -130,21 +130,42 @@ impl MessageIndex {
     pub(super) async fn search(&self, query: MessageQuery) -> Result<Vec<MessageMatch>, CoreError> {
         self.db
             .call(move |conn| {
+                let mut alternatives = vec![Vec::new(); query.words.len()];
+                search::add_typo_alternatives(conn, &query.words, &mut alternatives)?;
+                let expression = if alternatives.iter().any(|words| !words.is_empty()) {
+                    search::expression_with_alternatives(&query.words, &alternatives)
+                } else {
+                    query.expression
+                };
+                let (source, snippet, matches) = if expression.is_empty() {
+                    ("messages m", "substr(m.body, 1, 180)".to_owned(), "?1 = ''")
+                } else {
+                    (
+                        "messages_fts JOIN messages m ON m.id = messages_fts.rowid",
+                        search::snippet_sql("messages_fts"),
+                        "messages_fts MATCH ?1",
+                    )
+                };
                 let mut stmt = conn.prepare_cached(&format!(
                     "SELECT m.room_id, m.event_id, m.sender, m.sender_name, m.is_own,
-                            m.timestamp_ms, {}
-                     FROM messages_fts JOIN messages m ON m.id = messages_fts.rowid
-                     WHERE messages_fts MATCH ?1 AND m.timestamp_ms < ?2
+                            m.timestamp_ms, {snippet}
+                     FROM {source}
+                     WHERE {matches} AND m.timestamp_ms < ?2
                        AND (?4 IS NULL OR m.room_id = ?4)
-                     ORDER BY m.timestamp_ms DESC, m.id DESC LIMIT ?3",
-                    search::snippet_sql("messages_fts")
+                       AND (?5 IS NULL OR m.room_id IN (SELECT value FROM json_each(?5)))
+                       AND (?6 IS NULL OR (lower(?6) = 'me' AND m.is_own)
+                            OR (lower(?6) <> 'me' AND (instr(lower(m.sender), lower(?6)) > 0
+                                OR instr(lower(m.sender_name), lower(?6)) > 0)))
+                     ORDER BY m.timestamp_ms DESC, m.id DESC LIMIT ?3"
                 ))?;
                 stmt.query_map(
                     params![
-                        query.expression,
+                        expression,
                         query.before_ms.unwrap_or(i64::MAX),
                         query.limit,
-                        query.chat_id
+                        query.chat_id,
+                        query.chat_filter,
+                        query.sender,
                     ],
                     |row| {
                         let sender: String = row.get(2)?;
@@ -612,6 +633,8 @@ mod tests {
         index
             .search(MessageQuery {
                 chat_id: None,
+                chat_filter: None,
+                sender: None,
                 expression: search::match_expression(text).unwrap(),
                 before_ms: None,
                 limit: 10,
@@ -712,6 +735,8 @@ mod tests {
         let hit = index
             .search(MessageQuery {
                 chat_id: None,
+                chat_filter: None,
+                sender: None,
                 expression: search::match_expression("one").unwrap(),
                 before_ms: None,
                 limit: 10,
@@ -722,6 +747,21 @@ mod tests {
             .remove(0);
         assert_eq!(hit.timestamp_ms, 10);
         assert_eq!(hit.sender_name.as_deref(), Some("Alice"));
+        let by_sender = index
+            .search(MessageQuery {
+                chat_id: None,
+                chat_filter: Some(r#"["!room:example.org"]"#.into()),
+                sender: Some("ali".into()),
+                expression: String::new(),
+                before_ms: None,
+                limit: 10,
+                words: Vec::new(),
+            })
+            .await
+            .unwrap();
+        assert_eq!(by_sender.len(), 1);
+        assert_eq!(by_sender[0].event_id, "$a");
+        assert_eq!(by_sender[0].snippet[0].text, "lunch at one");
 
         let redaction = event(json!({
             "type": "m.room.redaction", "event_id": "$r", "sender": "@alice:example.org",

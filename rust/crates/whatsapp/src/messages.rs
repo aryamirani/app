@@ -1824,36 +1824,50 @@ impl MessageStore {
     pub(crate) async fn search(&self, query: MessageQuery) -> Result<Vec<FoundMessage>, CoreError> {
         self.db
             .call(move |conn| {
-                let alternatives = query
+                let mut alternatives = query
                     .words
                     .iter()
                     .map(|word| numbers_named(conn, word))
                     .collect::<rusqlite::Result<Vec<_>>>()?;
+                search::add_typo_alternatives(conn, &query.words, &mut alternatives)?;
                 let expression = if alternatives.iter().any(|numbers| !numbers.is_empty()) {
                     search::expression_with_alternatives(&query.words, &alternatives)
                 } else {
                     query.expression.clone()
+                };
+                let (source, snippet, matches) = if expression.is_empty() {
+                    ("messages m", "substr(COALESCE(m.search_text, ''), 1, 180)".to_owned(),
+                     "?1 = '' AND json_extract(m.body, '$.type') IN ('text', 'media', 'poll')")
+                } else {
+                    ("messages_fts JOIN messages m ON m.rowid = messages_fts.rowid",
+                     search::snippet_sql("messages_fts"), "messages_fts MATCH ?1")
                 };
                 let mut stmt = conn.prepare_cached(&format!(
                     "SELECT m.chat, m.id, m.sender,
                             COALESCE(k.phonebook_name, k.full_name, m.sender_name, k.push_name),
                             (SELECT i.wire FROM identities i
                              WHERE i.id = m.sender AND i.wire LIKE '%@s.whatsapp.net' LIMIT 1),
-                            m.from_me, m.timestamp_ms, {}, json_extract(m.body, '$.mentions')
-                     FROM messages_fts
-                     JOIN messages m ON m.rowid = messages_fts.rowid
+                            m.from_me, m.timestamp_ms, {snippet}, json_extract(m.body, '$.mentions')
+                     FROM {source}
                      LEFT JOIN contacts k ON k.jid = m.sender
-                     WHERE messages_fts MATCH ?1 AND m.timestamp_ms < ?2
+                     WHERE {matches} AND m.timestamp_ms < ?2
                        AND (?4 IS NULL OR m.chat = ?4)
-                     ORDER BY m.timestamp_ms DESC, m.rowid DESC LIMIT ?3",
-                    search::snippet_sql("messages_fts")
+                       AND (?5 IS NULL OR m.chat IN (SELECT value FROM json_each(?5)))
+                       AND (?6 IS NULL OR (lower(?6) = 'me' AND m.from_me)
+                            OR (lower(?6) <> 'me' AND (
+                                 instr(lower(m.sender), lower(?6)) > 0
+                                 OR instr(lower(COALESCE(k.phonebook_name, k.full_name, m.sender_name, k.push_name)), lower(?6)) > 0
+                                 OR EXISTS (SELECT 1 FROM identities i WHERE i.id = m.sender AND instr(i.wire, ?6) > 0))))
+                     ORDER BY m.timestamp_ms DESC, m.rowid DESC LIMIT ?3"
                 ))?;
                 stmt.query_map(
                     params![
                         expression,
                         query.before_ms.unwrap_or(i64::MAX),
                         query.limit,
-                        query.chat_id
+                        query.chat_id,
+                        query.chat_filter,
+                        query.sender,
                     ],
                     |row| {
                         Ok(FoundMessage {
@@ -5100,6 +5114,8 @@ mod tests {
     fn query(text: &str) -> MessageQuery {
         MessageQuery {
             chat_id: None,
+            chat_filter: None,
+            sender: None,
             expression: search::match_expression(text).unwrap(),
             words: search::search_words(text),
             before_ms: None,
@@ -5162,6 +5178,24 @@ mod tests {
                 .count(),
             1
         );
+        let by_sender = store
+            .search(MessageQuery {
+                expression: String::new(),
+                words: Vec::new(),
+                sender: Some("me".into()),
+                ..query("station")
+            })
+            .await
+            .unwrap();
+        assert!(by_sender.is_empty());
+        let wrong_chat = store
+            .search(MessageQuery {
+                chat_filter: Some(r#"["another-chat"]"#.into()),
+                ..query("station")
+            })
+            .await
+            .unwrap();
+        assert!(wrong_chat.is_empty());
         let older = store
             .search(MessageQuery {
                 chat_id: None,

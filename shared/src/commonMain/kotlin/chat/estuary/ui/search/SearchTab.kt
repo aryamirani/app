@@ -141,7 +141,7 @@ class SearchViewModel(private val holder: CoreHolder) : ViewModel() {
 
     val chats: StateFlow<List<ChatSummary>> = settledQuery
         .flatMapLatest { query ->
-            if (query.isEmpty()) {
+            if (query.isEmpty() || metadataSearch.containsMatchIn(query)) {
                 flowOf(emptyList())
             } else {
                 flow { emitAll(holder.get().inboxFlow(InboxQuery(name = query), CHAT_RESULTS).map { it.chats }) }
@@ -216,6 +216,8 @@ class SearchViewModel(private val holder: CoreHolder) : ViewModel() {
     }
 }
 
+private val metadataSearch = Regex("""(?i)(?:^|\s)(?:from:|in:|network:(?:matrix|whatsapp)(?:\s|$))""")
+
 @Composable
 fun SearchTab(
     selectedChat: ChatRef?,
@@ -240,8 +242,13 @@ fun SearchTab(
     val chatsUnlocked by app.chatLock.unlocked.collectAsState()
     val showChat = { chat: ChatRef -> chatsUnlocked || ChatLock.key(chat) !in lockedKeys }
     // Locked chats stay out of search until they're unlocked.
-    val shownChats = chats.filter { showChat(it.chat) }
-    val shownHits = messages.hits.filter { showChat(it.chat.chat) }
+    val currentResults = messages.query == query.trim()
+    val shownChats = if (!currentResults || metadataSearch.containsMatchIn(query)) {
+        emptyList()
+    } else {
+        chats.filter { showChat(it.chat) }
+    }
+    val shownHits = if (currentResults) messages.hits.filter { showChat(it.chat.chat) } else emptyList()
     // The desktop: ↑ and ↓ in the box move through the results (chats, then messages) while
     // typing goes on, and Enter opens the highlighted one (the first to start with).
     val desktop = app.platform.mouseAndKeyboard
@@ -255,6 +262,14 @@ fun SearchTab(
         }
 
     Column(modifier.fillMaxSize().windowInsetsPadding(WindowInsets.statusBars)) {
+        if (query.isBlank()) {
+            Text(
+                stringResource(Res.string.search_metadata_hint),
+                style = MaterialTheme.typography.bodySmall,
+                color = MaterialTheme.colorScheme.onSurfaceVariant,
+                modifier = Modifier.padding(start = 16.dp, end = 16.dp, top = 8.dp),
+            )
+        }
         TextField(
             value = query,
             onValueChange = viewModel::setQuery,
@@ -305,8 +320,9 @@ fun SearchTab(
                 body = stringResource(Res.string.search_hint_body),
             )
             // Before the first results for this query, show nothing rather than "no results".
-            messages.query.isEmpty() -> Unit
-            chats.isEmpty() && messages.hits.isEmpty() && !messages.loading && messages.error == null ->
+            !currentResults -> Unit
+            shownChats.isEmpty() && shownHits.isEmpty() && messages.nextBeforeMs == null &&
+                !messages.loading && messages.error == null ->
                 EmptyState(
                     title = stringResource(Res.string.search_no_results),
                     body = stringResource(Res.string.search_messages_scope),

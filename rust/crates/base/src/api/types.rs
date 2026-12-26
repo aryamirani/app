@@ -1603,8 +1603,8 @@ pub struct InboxQuery {
     /// Only these chats (e.g. a space's direct children).
     #[uniffi(default = None)]
     pub chat_ids: Option<Vec<String>>,
-    /// Only chats whose name contains this, ignoring case and accents (WhatsApp chats also by
-    /// phone number).
+    /// Chat name search, ignoring case and accents and allowing a typo in longer words
+    /// (WhatsApp chats also by phone number).
     #[uniffi(default = None)]
     pub name: Option<String>,
     /// Favourites (Matrix tag / WhatsApp pin) come first, after invitations; else they're sorted

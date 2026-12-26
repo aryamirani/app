@@ -605,8 +605,8 @@ follows each account's chat-list stream and writes only rows that changed, in on
 update, and deletes the rows of accounts that are gone. The UI reads only from the index:
 
 - `subscribe_inbox(query, limit)` streams the first `limit` chats matching a query (network,
-  unread only, space, name or phone number), invitations first, then by last activity, with the
-  total count. Kotlin asks for 60 at a time and raises the limit as the list scrolls.
+  unread only, space, name (typos allowed, see [Message search](#message-search)) or phone
+  number), invitations first, then by last activity, with the total count. Kotlin asks for 60 at a time and raises the limit as the list scrolls.
 - Because the index persists, the inbox shows the last known chats right away at startup and keeps
   the chats of an account that can't connect (e.g. an unlinked WhatsApp).
 - Spaces come from the index too; their chat count is the number of joined chats.
@@ -626,6 +626,19 @@ data, and `search_messages` queries all of them and merges the results newest fi
 time (with the matching words marked). Matching is by word prefix, ignoring case and accents
 ("cafe sto" finds "Café Stories").
 
+- **Typos in messages** (`add_typo_alternatives` in `rust/crates/base/src/search.rs`): a word of 5 to
+  32 letters that no indexed word starts with also finds words one edit away (a letter wrong,
+  missing, extra, or two swapped): "statoin" finds "station". The first two letters have to be right:
+  candidates are read from the FTS5 index itself (`fts5vocab`), at most 64 per word, two of them
+  used, for up to three words of a search. The bounds keep it quick on old phones however many
+  messages there are, and mean that a rare spelling can be missed.
+- **Typos in chat names** (`ChatNameSearch`, the same file): every word typed has to start a word of
+  the name, or be one edit from the start of one (4 letters or more). An exact name comes first,
+  then names that start with what was typed, then those that contain it, then the ones with typos.
+- **Filters** in the Search tab (`SearchFilters` in `rust/core/src/inbox.rs`): `from:` (part of a
+  sender's name or id, or `me`), `in:` (a chat's name) and `network:matrix` / `network:whatsapp`,
+  with quotes around spaces (`in:"Project chat"`). They work with words or alone, and with them
+  only messages are listed, not chats. Search inside one chat takes everything typed as words.
 - **WhatsApp:** `messages.db` gains an FTS5 table over each message's text, caption or poll
   question, kept in step by triggers (edits, deletions for everyone, identity merges, relinking a
   different number). Existing messages are indexed when the app updates.

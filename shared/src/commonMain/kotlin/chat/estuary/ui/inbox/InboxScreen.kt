@@ -201,7 +201,10 @@ fun ChatsTab(
                                     failed = true
                                 }
                             }
-                            if (failed) app.platform.toast(Res.string.inbox_mark_all_read_failed, long = true)
+                            app.platform.toast(
+                                if (failed) Res.string.inbox_mark_all_read_failed else Res.string.inbox_marked_all_read,
+                                long = failed,
+                            )
                         } catch (_: CoreException) {
                             app.platform.toast(Res.string.inbox_mark_all_read_failed, long = true)
                         } finally {

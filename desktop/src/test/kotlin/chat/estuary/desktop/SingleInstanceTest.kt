@@ -1,20 +1,31 @@
 package chat.estuary.desktop
 
+import kotlinx.coroutines.delay
+import kotlinx.coroutines.flow.first
+import kotlinx.coroutines.runBlocking
+import kotlinx.coroutines.withTimeout
+import kotlinx.coroutines.withTimeoutOrNull
 import org.junit.Assert.assertFalse
+import org.junit.Assert.assertNull
 import org.junit.Assert.assertTrue
 import org.junit.Test
 import java.nio.file.Files
-import java.util.concurrent.CountDownLatch
-import java.util.concurrent.TimeUnit
 
 class SingleInstanceTest {
     @Test
-    fun aSecondLaunchActivatesTheFirst() {
+    fun aSecondLaunchActivatesTheFirst() = runBlocking {
         val dir = Files.createTempDirectory("estuary-instance").toFile()
-        val activated = CountDownLatch(1)
-        assertTrue(SingleInstance.acquire(dir) { activated.countDown() })
+        assertTrue(SingleInstance.acquire(dir))
         // The lock is held (in this JVM it shows as an overlapping lock, like another process's).
-        assertFalse(SingleInstance.acquire(dir) { error("the second must not listen") })
-        assertTrue("the first instance was not asked to show", activated.await(5, TimeUnit.SECONDS))
+        // Twice, before the window is there to follow the requests.
+        assertFalse(SingleInstance.acquire(dir))
+        assertFalse(SingleInstance.acquire(dir))
+        delay(500)
+        withTimeout(5_000) { SingleInstance.activations.first() }
+        // Both were for the one window, shown once.
+        assertNull(withTimeoutOrNull(300) { SingleInstance.activations.first() })
+        // And one that comes later.
+        assertFalse(SingleInstance.acquire(dir))
+        withTimeout(5_000) { SingleInstance.activations.first() }
     }
 }

@@ -13,8 +13,9 @@ import kotlin.math.roundToInt
 internal class VideoRotation(
     /** Clockwise: 0, 90, 180 or 270. */
     val degrees: Int,
-    /** The picture as stored, before turning it, is wider than high. */
-    val storedWide: Boolean,
+    /** The picture's size as stored, before turning it. */
+    val width: Int,
+    val height: Int,
 ) {
     companion object {
         /** Null for other formats, or a file that can't be read. */
@@ -56,7 +57,7 @@ internal class VideoRotation(
             val height = readInt() ushr 16
             if (width == 0 || height == 0) return null
             val angle = Math.toDegrees(atan2(matrix[1].toDouble(), matrix[0].toDouble()))
-            return VideoRotation(((angle / 90).roundToInt() * 90).mod(360), width > height)
+            return VideoRotation(((angle / 90).roundToInt() * 90).mod(360), width, height)
         }
     }
 }

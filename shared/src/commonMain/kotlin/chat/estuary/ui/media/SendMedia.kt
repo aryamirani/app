@@ -265,6 +265,7 @@ fun SendMediaDialog(
 @Composable
 private fun DraftPreview(draft: Draft, small: Boolean = false) {
     val tools = LocalApp.current.mediaTools
+    var playing by remember(draft) { mutableStateOf(false) }
     Box(Modifier.fillMaxSize(), contentAlignment = Alignment.Center) {
         when {
             draft.edited != null -> androidx.compose.foundation.Image(
@@ -279,6 +280,7 @@ private fun DraftPreview(draft: Draft, small: Boolean = false) {
                 contentScale = if (small) ContentScale.Crop else ContentScale.Fit,
                 modifier = Modifier.fillMaxSize(),
             )
+            draft.isVideo && !small && playing -> VideoPlayer(draft.uri, modifier = Modifier.fillMaxSize())
             draft.isVideo -> {
                 val frame by produceState<ImageBitmap?>(null, draft.uri) { value = tools.videoFrame(draft.uri) }
                 frame?.let {
@@ -290,8 +292,8 @@ private fun DraftPreview(draft: Draft, small: Boolean = false) {
                     )
                 }
                 if (!small) {
-                    Surface(shape = CircleShape, color = Color.Black.copy(alpha = 0.55f)) {
-                        Icon(Icons.Default.PlayArrow, null, tint = Color.White, modifier = Modifier.padding(12.dp).size(36.dp))
+                    Surface(onClick = { playing = true }, shape = CircleShape, color = Color.Black.copy(alpha = 0.55f)) {
+                        Icon(Icons.Default.PlayArrow, stringResource(Res.string.media_play), tint = Color.White, modifier = Modifier.padding(12.dp).size(36.dp))
                     }
                 }
             }

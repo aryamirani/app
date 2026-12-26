@@ -31,8 +31,12 @@ import androidx.compose.runtime.rememberUpdatedState
 import androidx.compose.runtime.snapshotFlow
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
+import androidx.compose.ui.draw.clipToBounds
+import androidx.compose.ui.geometry.Size
 import androidx.compose.ui.graphics.Color
 import androidx.compose.ui.layout.ContentScale
+import androidx.compose.ui.layout.Layout
+import androidx.compose.ui.unit.Constraints
 import androidx.compose.ui.unit.dp
 import chat.estuary.ui.common.ValueSlider
 import chat.estuary.app.LocalApp
@@ -71,6 +75,9 @@ import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.withContext
 import org.jetbrains.compose.resources.painterResource
 import org.jetbrains.compose.resources.stringResource
+import java.io.File
+import java.net.URI
+import kotlin.math.roundToInt
 
 /**
  * Videos and animated stickers on the desktop: the system's own video player through
@@ -79,6 +86,43 @@ import org.jetbrains.compose.resources.stringResource
  * GStreamer), videos open in another app instead, like before.
  */
 internal object DesktopMediaViews : MediaViews {
+
+    /**
+     * [player]'s picture, filling [modifier] ([crop]) or fitted into it. GStreamer leaves turning
+     * the video to the app ([VideoRotation]), and its surface would squeeze one that lies down into
+     * the shape it has upright: so a turned video is sized here.
+     */
+    @Composable
+    private fun Picture(player: VideoPlayerState, path: String, crop: Boolean, modifier: Modifier) {
+        val rotation by produceState<VideoRotation?>(null, path) {
+            if (DesktopPaths.isLinux) value = withContext(Dispatchers.IO) { VideoRotation.of(File(path)) }
+        }
+        val turn = rotation?.takeIf { it.degrees != 0 }
+        if (turn == null) {
+            VideoPlayerSurface(player, modifier, contentScale = if (crop) ContentScale.Crop else ContentScale.Fit)
+            return
+        }
+        val lying = turn.degrees != 180
+        val shown = if (lying) Size(turn.height.toFloat(), turn.width.toFloat()) else Size(turn.width.toFloat(), turn.height.toFloat())
+        Layout(
+            content = { VideoPlayerSurface(player, Modifier.fillMaxSize(), contentScale = ContentScale.FillBounds) },
+            modifier = modifier.clipToBounds(),
+        ) { measurables, constraints ->
+            val space = Size(constraints.maxWidth.toFloat(), constraints.maxHeight.toFloat())
+            val scale = (if (crop) ContentScale.Crop else ContentScale.Fit).computeScaleFactor(shown, space).scaleX
+            val width = (shown.width * scale).roundToInt()
+            val height = (shown.height * scale).roundToInt()
+            val videos = measurables.map { it.measure(if (lying) Constraints.fixed(height, width) else Constraints.fixed(width, height)) }
+            layout(constraints.maxWidth, constraints.maxHeight) {
+                // Turned about its middle, in the middle of the space.
+                videos.forEach { video ->
+                    video.placeWithLayer((constraints.maxWidth - video.width) / 2, (constraints.maxHeight - video.height) / 2) {
+                        rotationZ = turn.degrees.toFloat()
+                    }
+                }
+            }
+        }
+    }
 
     /** A player, or null where the system's can't be loaded; released when it leaves. */
     @Composable
@@ -143,12 +187,18 @@ internal object DesktopMediaViews : MediaViews {
         LaunchedEffect(player) {
             snapshotFlow { player.sliderPos }.collect { progress?.invoke(it / SLIDER_MAX) }
         }
-        VideoPlayerSurface(player, modifier, contentScale = ContentScale.Crop)
+        Picture(player, path, crop = true, modifier)
     }
 
     /** The viewer's: play and pause (also a click on the picture), position, sound. */
     @Composable
     override fun Player(path: String, loop: Boolean, onControls: (Boolean) -> Unit, modifier: Modifier) {
+        val file = remember(path) { if (path.startsWith("file:")) File(URI(path)).path else path }
+        PlayFile(file, loop, onControls, modifier)
+    }
+
+    @Composable
+    private fun PlayFile(path: String, loop: Boolean, onControls: (Boolean) -> Unit, modifier: Modifier) {
         val player = rememberPlayer()
         if (player == null) {
             PlainMediaViews.Player(path, loop, onControls, modifier)
@@ -175,7 +225,7 @@ internal object DesktopMediaViews : MediaViews {
                         if (player.isPlaying) player.pause() else player.play()
                     },
             ) {
-                VideoPlayerSurface(player, Modifier.fillMaxSize(), contentScale = ContentScale.Fit)
+                Picture(player, path, crop = false, Modifier.fillMaxSize())
                 if (player.isLoading) CircularProgressIndicator(color = Color.White)
             }
             Controls(player)

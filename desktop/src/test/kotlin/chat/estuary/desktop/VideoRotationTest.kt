@@ -29,11 +29,11 @@ class VideoRotationTest {
         return box("trak", box("tkhd", header))
     }
 
-    private fun rotationOf(vararg boxes: ByteArray): Pair<Int, Boolean>? {
+    private fun rotationOf(vararg boxes: ByteArray): Triple<Int, Int, Int>? {
         val file = File.createTempFile("video", ".mp4")
         return try {
             file.writeBytes(boxes.fold(ByteArray(0), ByteArray::plus))
-            VideoRotation.of(file)?.let { it.degrees to it.storedWide }
+            VideoRotation.of(file)?.let { Triple(it.degrees, it.width, it.height) }
         } finally {
             file.delete()
         }
@@ -43,10 +43,10 @@ class VideoRotationTest {
     fun readsTheVideoTracksMatrix() {
         val sound = track(0, 1, 0, 0, 0)
         val start = box("ftyp", ByteArray(8))
-        assertEquals(0 to true, rotationOf(start, box("moov", sound, track(0, 1, 0, 1920, 1080))))
-        assertEquals(90 to true, rotationOf(start, box("mdat", ByteArray(99)), box("moov", sound, track(0, 0, 1, 1920, 1080))))
-        assertEquals(180 to true, rotationOf(box("moov", track(1, -1, 0, 1920, 1080))))
-        assertEquals(270 to false, rotationOf(box("moov", track(1, 0, -1, 1080, 1920))))
+        assertEquals(Triple(0, 1920, 1080), rotationOf(start, box("moov", sound, track(0, 1, 0, 1920, 1080))))
+        assertEquals(Triple(90, 1920, 1080), rotationOf(start, box("mdat", ByteArray(99)), box("moov", sound, track(0, 0, 1, 1920, 1080))))
+        assertEquals(Triple(180, 1920, 1080), rotationOf(box("moov", track(1, -1, 0, 1920, 1080))))
+        assertEquals(Triple(270, 1080, 1920), rotationOf(box("moov", track(1, 0, -1, 1080, 1920))))
     }
 
     @Test

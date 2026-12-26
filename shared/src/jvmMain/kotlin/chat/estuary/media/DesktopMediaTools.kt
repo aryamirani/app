@@ -10,7 +10,6 @@ import kotlinx.coroutines.withContext
 import org.jetbrains.skia.Codec
 import org.jetbrains.skia.Data
 import org.jetbrains.skia.EncodedImageFormat
-import org.jetbrains.skia.EncodedOrigin
 import org.jetbrains.skia.Image
 import org.jetbrains.skia.Rect
 import org.jetbrains.skia.Surface
@@ -26,7 +25,7 @@ class DesktopMediaTools(private val outgoing: File) : MediaTools {
 
     override suspend fun squarePicture(uri: String): String = withContext(Dispatchers.IO) {
         val bytes = fileOf(uri).readBytes()
-        val image = upright(bytes)
+        val image = Image.makeFromEncoded(bytes)
         val side = min(image.width, image.height)
         val size = min(side, AVATAR_SIZE)
         val surface = Surface.makeRasterN32Premul(size, size)
@@ -43,7 +42,7 @@ class DesktopMediaTools(private val outgoing: File) : MediaTools {
     }
 
     override suspend fun scaledPng(uri: String, maxSide: Int): Picture = withContext(Dispatchers.IO) {
-        val image = upright(fileOf(uri).readBytes())
+        val image = Image.makeFromEncoded(fileOf(uri).readBytes())
         val side = maxOf(image.width, image.height)
         val scale = if (side > maxSide) maxSide.toFloat() / side else 1f
         val width = (image.width * scale).toInt().coerceAtLeast(1)
@@ -74,7 +73,7 @@ class DesktopMediaTools(private val outgoing: File) : MediaTools {
             val mime = mimeType(uri) ?: "application/octet-stream"
             val picture = when {
                 edited != null -> Image.makeFromBitmap(edited.asSkiaBitmap())
-                mime.startsWith("image/") && mime != "image/gif" -> runCatching { upright(file.readBytes()) }.getOrNull()
+                mime.startsWith("image/") && mime != "image/gif" -> runCatching { Image.makeFromEncoded(file.readBytes()) }.getOrNull()
                 else -> null
             }
             if (picture != null) {
@@ -115,7 +114,7 @@ class DesktopMediaTools(private val outgoing: File) : MediaTools {
         }
 
     override suspend fun prepareWhatsAppSticker(uri: String, replyTo: String?): MediaUpload = withContext(Dispatchers.IO) {
-        val picture = scaled(upright(fileOf(uri).readBytes()), STICKER_EDGE)
+        val picture = scaled(Image.makeFromEncoded(fileOf(uri).readBytes()), STICKER_EDGE)
         val surface = Surface.makeRasterN32Premul(STICKER_EDGE, STICKER_EDGE)
         surface.canvas.drawImage(picture, (STICKER_EDGE - picture.width) / 2f, (STICKER_EDGE - picture.height) / 2f)
         val webp = surface.makeImageSnapshot().encodeToData(EncodedImageFormat.WEBP, 80) ?: error("the sticker couldn't be encoded")
@@ -137,7 +136,7 @@ class DesktopMediaTools(private val outgoing: File) : MediaTools {
     override suspend fun gifAsVideo(uri: String, caption: String?, replyTo: String?): MediaUpload? = null
 
     override suspend fun decodePicture(uri: String, longEdge: Int): ImageBitmap = withContext(Dispatchers.IO) {
-        scaled(upright(fileOf(uri).readBytes()), longEdge).toComposeImageBitmap()
+        scaled(Image.makeFromEncoded(fileOf(uri).readBytes()), longEdge).toComposeImageBitmap()
     }
 
     override suspend fun videoFrame(uri: String): ImageBitmap? = null
@@ -191,28 +190,6 @@ class DesktopMediaTools(private val outgoing: File) : MediaTools {
         val target = File(outgoing.apply { mkdirs() }, "${System.nanoTime()}_${file.name.replace(Regex("[^A-Za-z0-9._-]"), "_")}")
         file.copyTo(target)
         return target
-    }
-
-    /** The picture turned the way its camera said (EXIF orientation), which Skia doesn't do itself. */
-    private fun upright(bytes: ByteArray): Image {
-        val image = Image.makeFromEncoded(bytes)
-        val origin = runCatching { Codec.makeFromData(Data.makeFromBytes(bytes)).encodedOrigin }.getOrNull()
-        val degrees = when (origin) {
-            EncodedOrigin.RIGHT_TOP -> 90
-            EncodedOrigin.BOTTOM_RIGHT -> 180
-            EncodedOrigin.LEFT_BOTTOM -> 270
-            else -> return image
-        }
-        val turned = degrees % 180 != 0
-        val width = if (turned) image.height else image.width
-        val height = if (turned) image.width else image.height
-        val surface = Surface.makeRasterN32Premul(width, height)
-        surface.canvas.apply {
-            translate(width / 2f, height / 2f)
-            rotate(degrees.toFloat())
-            drawImage(image, -image.width / 2f, -image.height / 2f)
-        }
-        return surface.makeImageSnapshot()
     }
 
     private companion object {

@@ -24,6 +24,7 @@ use matrix_sdk::{
         OwnedEventId, OwnedRoomId, OwnedUserId, UserId,
         events::{
             AnySyncMessageLikeEvent, AnySyncTimelineEvent, SyncMessageLikeEvent,
+            poll::unstable_start::UnstablePollStartEventContent,
             room::message::{MessageType, Relation, sanitize::remove_plain_reply_fallback},
         },
     },
@@ -34,6 +35,7 @@ use tokio::sync::broadcast::error::{RecvError, TryRecvError};
 use tracing::{info, warn};
 
 use estuary_base::{
+    api::types::MessageKind,
     error::CoreError,
     search::{self, MessageMatch, MessageQuery},
     store::Database,
@@ -41,7 +43,8 @@ use estuary_base::{
 
 pub(super) const SEARCH_DB: &str = "search.db";
 
-const MIGRATIONS: &[&str] = &[r"
+const MIGRATIONS: &[&str] = &[
+    r"
     CREATE TABLE messages (
         id INTEGER PRIMARY KEY,
         room_id TEXT NOT NULL,
@@ -76,7 +79,15 @@ const MIGRATIONS: &[&str] = &[r"
         key TEXT PRIMARY KEY NOT NULL,
         value TEXT NOT NULL
     );
-"];
+",
+    r"
+    -- What each message is (`MessageKind::name`). Files without a caption are here too, with an
+    -- empty body: what was cached before is gone through again.
+    ALTER TABLE messages ADD COLUMN kind TEXT NOT NULL DEFAULT 'text';
+    CREATE INDEX messages_by_kind ON messages (kind, timestamp_ms);
+    DELETE FROM meta WHERE key = 'backfilled';
+",
+];
 
 /// Set once every room's cached events have been indexed after the index was created.
 const META_BACKFILLED: &str = "backfilled";
@@ -88,12 +99,13 @@ const BATCH_DELAY: Duration = Duration::from_secs(1);
 /// What one cached event means for the index.
 #[derive(Debug, Clone, PartialEq)]
 enum Change {
-    /// A message with searchable text.
+    /// A message; `body` is its searchable text, empty for a file without a caption.
     Message {
         event_id: OwnedEventId,
         sender: OwnedUserId,
         timestamp_ms: i64,
         body: String,
+        kind: MessageKind,
     },
     /// An edit giving `target` a new text.
     Edit {
@@ -101,6 +113,7 @@ enum Change {
         sender: OwnedUserId,
         timestamp_ms: i64,
         body: String,
+        kind: MessageKind,
     },
     /// `target` was redacted (or the redaction itself).
     Remove { target: OwnedEventId },
@@ -132,6 +145,7 @@ impl MessageIndex {
             .call(move |conn| {
                 let mut alternatives = vec![Vec::new(); query.words.len()];
                 search::add_typo_alternatives(conn, &query.words, &mut alternatives)?;
+                let kinds = query.kinds_sql("m.kind", "m.body");
                 let expression = if alternatives.iter().any(|words| !words.is_empty()) {
                     search::expression_with_alternatives(&query.words, &alternatives)
                 } else {
@@ -148,7 +162,7 @@ impl MessageIndex {
                 };
                 let mut stmt = conn.prepare_cached(&format!(
                     "SELECT m.room_id, m.event_id, m.sender, m.sender_name, m.is_own,
-                            m.timestamp_ms, {snippet}
+                            m.timestamp_ms, {snippet}, m.kind
                      FROM {source}
                      WHERE {matches} AND m.timestamp_ms < ?2
                        AND (?4 IS NULL OR m.room_id = ?4)
@@ -156,6 +170,9 @@ impl MessageIndex {
                        AND (?6 IS NULL OR (lower(?6) = 'me' AND m.is_own)
                             OR (lower(?6) <> 'me' AND (instr(lower(m.sender), lower(?6)) > 0
                                 OR instr(lower(m.sender_name), lower(?6)) > 0)))
+                       AND {kinds}
+                       AND (?7 IS NULL OR m.is_own = ?7)
+                       AND (?8 IS NULL OR m.timestamp_ms >= ?8)
                      ORDER BY m.timestamp_ms DESC, m.id DESC LIMIT ?3"
                 ))?;
                 stmt.query_map(
@@ -166,6 +183,8 @@ impl MessageIndex {
                         query.chat_id,
                         query.chat_filter,
                         query.sender,
+                        query.from_me,
+                        query.since_ms,
                     ],
                     |row| {
                         let sender: String = row.get(2)?;
@@ -184,6 +203,7 @@ impl MessageIndex {
                             is_own,
                             timestamp_ms: row.get(5)?,
                             snippet: search::snippet_spans(&row.get::<_, String>(6)?),
+                            kind: MessageKind::from_name(&row.get::<_, String>(7)?),
                         })
                     },
                 )?
@@ -241,7 +261,7 @@ impl MessageIndex {
         self.db
             .call(move |conn| {
                 let mut stmt = conn.prepare_cached(
-                    "SELECT timestamp_ms, body, edited_ms FROM messages
+                    "SELECT timestamp_ms, body, edited_ms, kind FROM messages
                      WHERE room_id = ?1 AND event_id = ?2",
                 )?;
                 let mut keep = Vec::with_capacity(changes.len());
@@ -250,9 +270,9 @@ impl MessageIndex {
                         Change::Message { event_id, .. } => event_id,
                         Change::Edit { target, .. } | Change::Remove { target } => target,
                     };
-                    let row: Option<(i64, String, Option<i64>)> = stmt
+                    let row: Option<(i64, String, Option<i64>, String)> = stmt
                         .query_row(params![room_id.as_str(), target.as_str()], |r| {
-                            Ok((r.get(0)?, r.get(1)?, r.get(2)?))
+                            Ok((r.get(0)?, r.get(1)?, r.get(2)?, r.get(3)?))
                         })
                         .optional()?;
                     let indexed = match (&change, row) {
@@ -260,11 +280,18 @@ impl MessageIndex {
                         (Change::Message { .. } | Change::Edit { .. }, None) => false,
                         (
                             Change::Message {
-                                timestamp_ms, body, ..
+                                timestamp_ms,
+                                body,
+                                kind,
+                                ..
                             },
-                            Some((ts, text, edited)),
-                        ) => ts == *timestamp_ms && (edited.is_some() || text == *body),
-                        (Change::Edit { timestamp_ms, .. }, Some((_, _, edited))) => {
+                            Some((ts, text, edited, indexed_kind)),
+                        ) => {
+                            ts == *timestamp_ms
+                                && indexed_kind == kind.name()
+                                && (edited.is_some() || text == *body)
+                        }
+                        (Change::Edit { timestamp_ms, .. }, Some((_, _, edited, _))) => {
                             edited.is_some_and(|edited| edited >= *timestamp_ms)
                         }
                     };
@@ -368,20 +395,22 @@ fn apply(
         // creates the row, which the message fills in later without undoing the edit.
         let mut message = tx.prepare_cached(
             "INSERT INTO messages (room_id, event_id, sender, sender_name, is_own, timestamp_ms,
-                 body)
-             VALUES (?1, ?2, ?3, ?4, ?5, ?6, ?7)
+                 body, kind)
+             VALUES (?1, ?2, ?3, ?4, ?5, ?6, ?7, ?8)
              ON CONFLICT (room_id, event_id) DO UPDATE SET
                  sender_name = COALESCE(excluded.sender_name, messages.sender_name),
                  timestamp_ms = excluded.timestamp_ms,
                  body = CASE WHEN messages.edited_ms IS NULL THEN excluded.body
-                             ELSE messages.body END
+                             ELSE messages.body END,
+                 kind = excluded.kind
              WHERE messages.timestamp_ms != excluded.timestamp_ms
+                OR messages.kind != excluded.kind
                 OR (messages.edited_ms IS NULL AND messages.body != excluded.body)",
         )?;
         let mut edit = tx.prepare_cached(
             "INSERT INTO messages (room_id, event_id, sender, sender_name, is_own, timestamp_ms,
-                 body, edited_ms)
-             VALUES (?1, ?2, ?3, ?4, ?5, ?6, ?7, ?6)
+                 body, edited_ms, kind)
+             VALUES (?1, ?2, ?3, ?4, ?5, ?6, ?7, ?6, ?8)
              ON CONFLICT (room_id, event_id) DO UPDATE SET
                  body = excluded.body,
                  edited_ms = excluded.edited_ms
@@ -397,6 +426,7 @@ fn apply(
                     sender,
                     timestamp_ms,
                     body,
+                    kind,
                 } => {
                     message.execute(params![
                         room_id.as_str(),
@@ -406,6 +436,7 @@ fn apply(
                         **sender == *own,
                         timestamp_ms,
                         body,
+                        kind.name(),
                     ])?;
                 }
                 Change::Edit {
@@ -413,6 +444,7 @@ fn apply(
                     sender,
                     timestamp_ms,
                     body,
+                    kind,
                 } => {
                     edit.execute(params![
                         room_id.as_str(),
@@ -422,6 +454,7 @@ fn apply(
                         **sender == *own,
                         timestamp_ms,
                         body,
+                        kind.name(),
                     ])?;
                 }
                 Change::Remove { target } => {
@@ -462,6 +495,7 @@ fn change(event: &TimelineEvent) -> Option<Change> {
         "m.room.redaction" => {
             return redaction_target(event).map(|target| Change::Remove { target });
         }
+        "m.poll.start" | "org.matrix.msc3381.poll.start" => return poll(raw.deserialize().ok()?),
         _ => return None,
     }
     let AnySyncTimelineEvent::MessageLike(AnySyncMessageLikeEvent::RoomMessage(message)) =
@@ -483,13 +517,15 @@ fn change(event: &TimelineEvent) -> Option<Change> {
             target: replacement.event_id,
             sender: message.sender,
             timestamp_ms,
-            body: searchable_text(&replacement.new_content.msgtype)?,
+            kind: kind_of(&replacement.new_content.msgtype)?,
+            body: searchable_text(&replacement.new_content.msgtype),
         }),
         _ => Some(Change::Message {
             event_id: message.event_id,
             sender: message.sender,
             timestamp_ms,
-            body: searchable_text(&message.content.msgtype)?,
+            kind: kind_of(&message.content.msgtype)?,
+            body: searchable_text(&message.content.msgtype),
         }),
     }
 }
@@ -510,22 +546,88 @@ fn redaction_target(event: &TimelineEvent) -> Option<OwnedEventId> {
     redaction.content.redacts.or(redaction.redacts)
 }
 
-/// The text worth searching in a message: its body, a media caption, a file's name.
-fn searchable_text(msgtype: &MessageType) -> Option<String> {
+/// A poll, by its question.
+fn poll(event: AnySyncTimelineEvent) -> Option<Change> {
+    let AnySyncTimelineEvent::MessageLike(event) = event else {
+        return None;
+    };
+    let (event_id, sender, at, question) = match event {
+        AnySyncMessageLikeEvent::UnstablePollStart(SyncMessageLikeEvent::Original(e)) => {
+            let UnstablePollStartEventContent::New(content) = e.content else {
+                return None;
+            };
+            (
+                e.event_id,
+                e.sender,
+                e.origin_server_ts,
+                content.poll_start.question.text,
+            )
+        }
+        AnySyncMessageLikeEvent::UnstablePollStart(SyncMessageLikeEvent::Redacted(e)) => {
+            return Some(Change::Remove { target: e.event_id });
+        }
+        AnySyncMessageLikeEvent::PollStart(SyncMessageLikeEvent::Original(e)) => (
+            e.event_id,
+            e.sender,
+            e.origin_server_ts,
+            e.content.poll.question.text.find_plain()?.to_owned(),
+        ),
+        AnySyncMessageLikeEvent::PollStart(SyncMessageLikeEvent::Redacted(e)) => {
+            return Some(Change::Remove { target: e.event_id });
+        }
+        _ => return None,
+    };
+    Some(Change::Message {
+        event_id,
+        sender,
+        timestamp_ms: i64::from(at.get()),
+        body: question.trim().to_owned(),
+        kind: MessageKind::Poll,
+    })
+}
+
+/// What a message is; `None` for what isn't searched (a verification request, say).
+fn kind_of(msgtype: &MessageType) -> Option<MessageKind> {
+    let mimetype = match msgtype {
+        MessageType::Image(c) => c.info.as_ref().and_then(|i| i.mimetype.as_deref()),
+        MessageType::File(c) => c.info.as_ref().and_then(|i| i.mimetype.as_deref()),
+        _ => None,
+    };
+    Some(match msgtype {
+        MessageType::Text(_)
+        | MessageType::Emote(_)
+        | MessageType::Notice(_)
+        | MessageType::ServerNotice(_) => MessageKind::Text,
+        MessageType::Image(_) if mimetype == Some("image/gif") => MessageKind::Gif,
+        MessageType::Image(_) => MessageKind::Photo,
+        MessageType::Video(_) => MessageKind::Video,
+        MessageType::Audio(_) => MessageKind::Audio,
+        // How contacts are sent (see `send_contact`).
+        MessageType::File(_) if matches!(mimetype, Some("text/vcard" | "text/x-vcard")) => {
+            MessageKind::Contact
+        }
+        MessageType::File(_) => MessageKind::Document,
+        MessageType::Location(_) => MessageKind::Location,
+        _ => return None,
+    })
+}
+
+/// The text worth searching in a message: its body, a media caption, a file's name. Empty if it
+/// has none.
+fn searchable_text(msgtype: &MessageType) -> String {
     let text = match msgtype {
         MessageType::Text(c) => &c.body,
         MessageType::Emote(c) => &c.body,
         MessageType::Notice(c) => &c.body,
         MessageType::ServerNotice(c) => &c.body,
-        MessageType::Image(c) => c.caption()?,
-        MessageType::Video(c) => c.caption()?,
-        MessageType::Audio(c) => c.caption()?,
+        MessageType::Image(c) => c.caption().unwrap_or_default(),
+        MessageType::Video(c) => c.caption().unwrap_or_default(),
+        MessageType::Audio(c) => c.caption().unwrap_or_default(),
         MessageType::File(c) => c.caption().unwrap_or(c.filename()),
-        _ => return None,
+        _ => return String::new(),
     };
     // Replies from older clients quote the message they answer; don't index the quote.
-    let text = remove_plain_reply_fallback(text).trim();
-    (!text.is_empty()).then(|| text.to_owned())
+    remove_plain_reply_fallback(text).trim().to_owned()
 }
 
 fn localpart(user_id: &str) -> String {
@@ -635,6 +737,9 @@ mod tests {
                 chat_id: None,
                 chat_filter: None,
                 sender: None,
+                kinds: Vec::new(),
+                from_me: None,
+                since_ms: None,
                 expression: search::match_expression(text).unwrap(),
                 before_ms: None,
                 limit: 10,
@@ -670,29 +775,52 @@ mod tests {
     fn reads_text_captions_and_file_names() {
         let text = |content| {
             change(&message("$a", 1, content)).map(|c| match c {
-                Change::Message { body, .. } => body,
+                Change::Message { body, kind, .. } => (body, kind),
                 other => panic!("{other:?}"),
             })
         };
         assert_eq!(
             text(json!({"msgtype": "m.text", "body": "> <@bob:x> quoted\n\nreply"})),
-            Some("reply".into())
+            Some(("reply".into(), MessageKind::Text))
         );
         assert_eq!(
             text(json!({"msgtype": "m.image", "body": "IMG_1.jpg", "url": "mxc://x/y"})),
-            None
+            Some((String::new(), MessageKind::Photo))
         );
         assert_eq!(
             text(
                 json!({"msgtype": "m.image", "body": "sunset!", "filename": "IMG_1.jpg",
                         "url": "mxc://x/y"})
             ),
-            Some("sunset!".into())
+            Some(("sunset!".into(), MessageKind::Photo))
         );
         assert_eq!(
             text(json!({"msgtype": "m.file", "body": "report.pdf", "url": "mxc://x/y"})),
-            Some("report.pdf".into())
+            Some(("report.pdf".into(), MessageKind::Document))
         );
+        assert_eq!(
+            text(
+                json!({"msgtype": "m.image", "body": "a.gif", "url": "mxc://x/y",
+                        "info": {"mimetype": "image/gif"}})
+            ),
+            Some((String::new(), MessageKind::Gif))
+        );
+        let poll = event(json!({
+            "type": "org.matrix.msc3381.poll.start", "event_id": "$p",
+            "sender": "@alice:example.org", "origin_server_ts": 5,
+            "content": {
+                "org.matrix.msc1767.text": "Lunch?",
+                "org.matrix.msc3381.poll.start": {
+                    "kind": "org.matrix.msc3381.poll.disclosed", "max_selections": 1,
+                    "question": {"org.matrix.msc1767.text": "Lunch?"},
+                    "answers": [{"id": "1", "org.matrix.msc1767.text": "Yes"}],
+                },
+            },
+        }));
+        assert!(matches!(
+            change(&poll),
+            Some(Change::Message { body, kind: MessageKind::Poll, .. }) if body == "Lunch?"
+        ));
         let redaction = event(json!({
             "type": "m.room.redaction", "event_id": "$r", "sender": "@alice:example.org",
             "origin_server_ts": 5, "content": {"redacts": "$a"},
@@ -703,6 +831,51 @@ mod tests {
                 target: owned_event_id!("$a")
             })
         );
+    }
+
+    #[tokio::test]
+    async fn filters_by_kind_and_links() {
+        let index = index("kinds").await;
+        feed(
+            &index,
+            &[
+                message(
+                    "$p",
+                    10,
+                    json!({"msgtype": "m.image", "body": "a.jpg", "url": "mxc://x/y"}),
+                ),
+                message(
+                    "$l",
+                    20,
+                    json!({"msgtype": "m.text", "body": "see https://example.org"}),
+                ),
+                message("$t", 30, json!({"msgtype": "m.text", "body": "hello"})),
+            ],
+        )
+        .await;
+        let found = async |kinds: &[MessageKind], since_ms| -> Vec<String> {
+            let query = MessageQuery {
+                chat_id: None,
+                chat_filter: None,
+                sender: None,
+                kinds: kinds.to_vec(),
+                from_me: Some(false),
+                since_ms,
+                expression: String::new(),
+                before_ms: None,
+                limit: 10,
+                words: Vec::new(),
+            };
+            let found = index.search(query).await.unwrap();
+            found.into_iter().map(|m| m.event_id).collect()
+        };
+        assert_eq!(found(&[MessageKind::Photo], None).await, ["$p"]);
+        assert_eq!(found(&[MessageKind::Link], None).await, ["$l"]);
+        assert_eq!(
+            found(&[MessageKind::Photo, MessageKind::Link], None).await,
+            ["$l", "$p"]
+        );
+        assert_eq!(found(&[], Some(20)).await, ["$t", "$l"]);
     }
 
     #[tokio::test]
@@ -737,6 +910,9 @@ mod tests {
                 chat_id: None,
                 chat_filter: None,
                 sender: None,
+                kinds: Vec::new(),
+                from_me: None,
+                since_ms: None,
                 expression: search::match_expression("one").unwrap(),
                 before_ms: None,
                 limit: 10,
@@ -752,6 +928,9 @@ mod tests {
                 chat_id: None,
                 chat_filter: Some(r#"["!room:example.org"]"#.into()),
                 sender: Some("ali".into()),
+                kinds: Vec::new(),
+                from_me: None,
+                since_ms: None,
                 expression: String::new(),
                 before_ms: None,
                 limit: 10,

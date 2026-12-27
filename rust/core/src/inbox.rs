@@ -26,8 +26,8 @@ use tracing::warn;
 use crate::{
     api::types::{
         ChatKind, ChatRef, ChatSummary, InboxListener, InboxPage, InboxQuery, MessageBody,
-        MessageSearchHit, MessageSearchPage, NetworkKind, SpaceListListener, SpaceSummary,
-        StarredMessage, UndecryptableReason,
+        MessageFilter, MessageSearchHit, MessageSearchPage, NetworkKind, SpaceListListener,
+        SpaceSummary, StarredMessage, UndecryptableReason,
     },
     error::CoreError,
     networks::{Network, NetworkSpace, StarChange},
@@ -238,10 +238,12 @@ impl Inbox {
         &self,
         networks: Vec<Arc<dyn Network>>,
         text: &str,
+        filter: &MessageFilter,
         before_ms: Option<u64>,
         limit: u32,
     ) -> Result<MessageSearchPage, CoreError> {
-        let parsed = SearchFilters::parse(text);
+        let mut parsed = SearchFilters::parse(text);
+        parsed.messages = filter.clone();
         self.search_with_filters(networks, None, &parsed, before_ms, limit)
             .await
     }
@@ -276,15 +278,17 @@ impl Inbox {
             && filters.sender.is_none()
             && filters.chat.is_none()
             && filters.network.is_none()
+            && filters.messages == MessageFilter::default()
         {
             return Ok(MessageSearchPage {
                 hits: Vec::new(),
                 next_before_ms: None,
             });
         }
-        let chat_ids = if let Some(name) = &filters.chat {
+        let chat_ids = if filters.chat.is_some() || filters.messages.chat_kind.is_some() {
             let inbox_query = InboxQuery {
-                name: Some(name.clone()),
+                name: filters.chat.clone(),
+                kind: filters.messages.chat_kind,
                 ..Default::default()
             };
             let mut by_account = HashMap::<String, Vec<String>>::new();
@@ -303,14 +307,29 @@ impl Inbox {
         let query = MessageQuery {
             expression,
             words: search::search_words(&filters.text),
-            before_ms: before_ms.map(|ms| i64::try_from(ms).unwrap_or(i64::MAX)),
+            before_ms: before_ms
+                .into_iter()
+                .chain(filters.messages.until_ms)
+                .min()
+                .map(|ms| i64::try_from(ms).unwrap_or(i64::MAX)),
             limit: limit + 1,
             chat_id,
             chat_filter: None,
             sender: filters.sender.clone(),
+            kinds: filters.messages.kinds.clone(),
+            from_me: filters.messages.from_me,
+            since_ms: filters
+                .messages
+                .since_ms
+                .map(|ms| i64::try_from(ms).unwrap_or(i64::MAX)),
         };
         let results = futures_util::future::join_all(networks.iter().filter_map(|network| {
-            if filters.network.is_some_and(|kind| kind != network.kind()) {
+            let wanted = [filters.network, filters.messages.network];
+            if wanted
+                .into_iter()
+                .flatten()
+                .any(|kind| kind != network.kind())
+            {
                 return None;
             }
             let mut query = query.clone();
@@ -356,6 +375,7 @@ impl Inbox {
                     sender_name: m.sender_name,
                     is_own: m.is_own,
                     timestamp_ms: u64::try_from(m.timestamp_ms).unwrap_or(0),
+                    kind: m.kind,
                     snippet: m.snippet,
                 })
             })
@@ -652,6 +672,8 @@ struct SearchFilters {
     sender: Option<String>,
     chat: Option<String>,
     network: Option<NetworkKind>,
+    /// What the user picked, rather than typed.
+    messages: MessageFilter,
 }
 
 impl SearchFilters {
@@ -1123,7 +1145,7 @@ mod tests {
     use crate::{
         api::types::{
             Account, AccountDetails, ChatInvite, ChatPreview, ConnectionState, EventContent,
-            MessageBody, TextSpan,
+            MessageBody, MessageKind, TextSpan,
         },
         networks::NetworkTimeline,
         util::watch_stream,
@@ -1302,6 +1324,7 @@ mod tests {
                 sender: Some("me".into()),
                 chat: Some("Project café".into()),
                 network: Some(NetworkKind::WhatsApp),
+                messages: MessageFilter::default(),
             }
         );
         assert_eq!(
@@ -1644,6 +1667,7 @@ mod tests {
             sender_name: None,
             is_own: false,
             timestamp_ms: ts,
+            kind: MessageKind::Text,
             snippet: vec![TextSpan {
                 text: id.into(),
                 highlighted: true,
@@ -1661,14 +1685,20 @@ mod tests {
 
         assert!(
             inbox
-                .search_messages(networks.clone(), " ! ", None, 10)
+                .search_messages(networks.clone(), " ! ", &MessageFilter::default(), None, 10)
                 .await
                 .unwrap()
                 .hits
                 .is_empty()
         );
         let first = inbox
-            .search_messages(networks.clone(), "hello", None, 3)
+            .search_messages(
+                networks.clone(),
+                "hello",
+                &MessageFilter::default(),
+                None,
+                3,
+            )
             .await
             .unwrap();
         let ids: Vec<_> = first.hits.iter().map(|h| h.event_id.as_str()).collect();
@@ -1677,8 +1707,39 @@ mod tests {
         assert_eq!(first.next_before_ms, Some(30));
         assert_eq!(first.hits[0].chat.name, "One");
 
+        // Picked filters: a network, a kind of chat, an end date; alone they search too.
+        let picked = async |filter: MessageFilter| -> Vec<String> {
+            let page = inbox
+                .search_messages(networks.clone(), "", &filter, None, 10)
+                .await
+                .unwrap();
+            page.hits.into_iter().map(|h| h.event_id).collect()
+        };
+        assert_eq!(
+            picked(MessageFilter {
+                network: Some(NetworkKind::Matrix),
+                ..Default::default()
+            })
+            .await,
+            ["m3", "m1"]
+        );
+        assert_eq!(
+            picked(MessageFilter {
+                until_ms: Some(30),
+                ..Default::default()
+            })
+            .await,
+            ["w2", "m1"]
+        );
+
         let second = inbox
-            .search_messages(networks, "hello", first.next_before_ms, 3)
+            .search_messages(
+                networks.clone(),
+                "hello",
+                &MessageFilter::default(),
+                first.next_before_ms,
+                3,
+            )
             .await
             .unwrap();
         let ids: Vec<_> = second.hits.iter().map(|h| h.event_id.as_str()).collect();

@@ -639,11 +639,17 @@ time (with the matching words marked). Matching is by word prefix, ignoring case
   sender's name or id, or `me`), `in:` (a chat's name) and `network:matrix` / `network:whatsapp`,
   with quotes around spaces (`in:"Project chat"`). They work with words or alone, and with them
   only messages are listed, not chats. Search inside one chat takes everything typed as words.
+- **Picked filters** (`MessageFilter` in the core, `SearchFilters.kt` in the UI) look and work like
+  the Chats list's: a filter button with a tick menu on the desktop, chips on phones. Kinds of
+  message (photos, videos, GIFs, documents, audio, links, polls, locations, contacts, WhatsApp
+  events) add up; a date or range of days, from me or from others, people or rooms, and the network
+  narrow it down. Without words they list every message that fits, newest first. Both indexes keep
+  a `kind` column for this; links are found by looking for a web address in the text.
 - **WhatsApp:** `messages.db` gains an FTS5 table over each message's text, caption or poll
-  question, kept in step by triggers (edits, deletions for everyone, identity merges, relinking a
+  question, or the name of a file, event, place or contact, kept in step by triggers (edits, deletions for everyone, identity merges, relinking a
   different number). Existing messages are indexed when the app updates.
 - **Matrix:** `search.db` in the account directory holds a plaintext copy of message text, media
-  captions and file names, fed from matrix-sdk's event cache: new messages from sync, messages
+  captions, file names and poll questions (files without a caption with no text), fed from matrix-sdk's event cache: new messages from sync, messages
   decrypted once their keys arrive, older ones loaded by scrolling back, edits (the latest text is
   indexed) and redactions (removed). At first start it indexes what every room has cached. History
   that never reached the device isn't searchable until it is loaded.

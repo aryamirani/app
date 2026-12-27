@@ -1751,6 +1751,87 @@ pub struct TextSpan {
     pub highlighted: bool,
 }
 
+/// What a message is, for [`MessageFilter::kinds`] and search results.
+#[derive(Debug, Clone, Copy, PartialEq, Eq, estuary_ffi::Enum)]
+pub enum MessageKind {
+    Text,
+    /// A message with a link in its text or caption. Only to filter by: a result says what the
+    /// message itself is.
+    Link,
+    Photo,
+    Video,
+    Gif,
+    /// Any other file.
+    Document,
+    /// Voice messages and other sound.
+    Audio,
+    Sticker,
+    Poll,
+    Location,
+    Contact,
+    Event,
+}
+
+impl MessageKind {
+    /// Its name in the message indexes.
+    pub fn name(self) -> &'static str {
+        match self {
+            Self::Text => "text",
+            Self::Link => "link",
+            Self::Photo => "photo",
+            Self::Video => "video",
+            Self::Gif => "gif",
+            Self::Document => "document",
+            Self::Audio => "audio",
+            Self::Sticker => "sticker",
+            Self::Poll => "poll",
+            Self::Location => "location",
+            Self::Contact => "contact",
+            Self::Event => "event",
+        }
+    }
+
+    pub fn from_name(name: &str) -> Self {
+        [
+            Self::Photo,
+            Self::Video,
+            Self::Gif,
+            Self::Document,
+            Self::Audio,
+            Self::Sticker,
+            Self::Poll,
+            Self::Location,
+            Self::Contact,
+            Self::Event,
+        ]
+        .into_iter()
+        .find(|kind| kind.name() == name)
+        .unwrap_or(Self::Text)
+    }
+}
+
+/// Which messages a search looks through. All conditions apply together.
+#[derive(Debug, Clone, Default, PartialEq, estuary_ffi::Record)]
+pub struct MessageFilter {
+    /// Only messages that are one of these; all if empty.
+    #[uniffi(default = [])]
+    pub kinds: Vec<MessageKind>,
+    /// Only the user's own messages, or only others'.
+    #[uniffi(default = None)]
+    pub from_me: Option<bool>,
+    #[uniffi(default = None)]
+    pub network: Option<NetworkKind>,
+    /// Only in direct chats, or only in groups.
+    #[uniffi(default = None)]
+    pub chat_kind: Option<ChatKind>,
+    /// Only messages sent at this time or later (Unix ms).
+    #[uniffi(default = None)]
+    pub since_ms: Option<u64>,
+    /// Only messages sent before this time (Unix ms).
+    #[uniffi(default = None)]
+    pub until_ms: Option<u64>,
+}
+
 /// A message found by [`crate::api::EstuaryCore::search_messages`].
 #[derive(Debug, Clone, PartialEq, estuary_ffi::Record)]
 pub struct MessageSearchHit {
@@ -1760,7 +1841,9 @@ pub struct MessageSearchHit {
     pub sender_name: Option<String>,
     pub is_own: bool,
     pub timestamp_ms: u64,
-    /// The part of the message around the matched words (on one line).
+    pub kind: MessageKind,
+    /// The part of the message around the matched words (on one line); empty for a file without
+    /// a caption.
     pub snippet: Vec<TextSpan>,
 }
 

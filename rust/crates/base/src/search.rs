@@ -12,7 +12,7 @@
 use rusqlite::{Connection, OptionalExtension, params};
 use unicode_normalization::{UnicodeNormalization, char::is_combining_mark};
 
-use crate::api::types::TextSpan;
+use crate::api::types::{MessageKind, TextSpan};
 
 /// FTS5 tokenizer for message text: Unicode words, case- and accent-insensitive. The migrations
 /// spell it out (SQL can't take a constant); tests check they match.
@@ -44,6 +44,37 @@ pub struct MessageQuery {
     pub chat_filter: Option<String>,
     /// A sender name or ID substring, or "me".
     pub sender: Option<String>,
+    /// Only messages that are one of these ([`MessageKind::Link`]: with a link); all if empty.
+    pub kinds: Vec<MessageKind>,
+    /// Only the user's own messages, or only others'.
+    pub from_me: Option<bool>,
+    /// Only messages sent at this time or later (Unix milliseconds).
+    pub since_ms: Option<i64>,
+}
+
+impl MessageQuery {
+    /// SQL for [`Self::kinds`], over the index's columns `kind` and `text`. Only fixed names go in.
+    pub fn kinds_sql(&self, kind: &str, text: &str) -> String {
+        if self.kinds.is_empty() {
+            return "1".to_owned();
+        }
+        let names: Vec<String> = self
+            .kinds
+            .iter()
+            .filter(|k| **k != MessageKind::Link)
+            .map(|k| format!("'{}'", k.name()))
+            .collect();
+        let mut any = Vec::new();
+        if !names.is_empty() {
+            any.push(format!("{kind} IN ({})", names.join(", ")));
+        }
+        if self.kinds.contains(&MessageKind::Link) {
+            any.push(format!(
+                "{text} LIKE '%http://%' OR {text} LIKE '%https://%' OR {text} LIKE '%www.%'"
+            ));
+        }
+        format!("({})", any.join(" OR "))
+    }
 }
 
 /// One message matching a [`MessageQuery`].
@@ -55,6 +86,7 @@ pub struct MessageMatch {
     pub sender_name: Option<String>,
     pub is_own: bool,
     pub timestamp_ms: i64,
+    pub kind: MessageKind,
     pub snippet: Vec<TextSpan>,
 }
 

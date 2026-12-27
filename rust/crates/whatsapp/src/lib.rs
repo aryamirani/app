@@ -4913,6 +4913,7 @@ impl Network for WhatsAppNetwork {
                 sender_id: m.sender,
                 is_own: m.from_me,
                 timestamp_ms: m.timestamp_ms,
+                kind: m.kind,
             })
             .collect())
     }

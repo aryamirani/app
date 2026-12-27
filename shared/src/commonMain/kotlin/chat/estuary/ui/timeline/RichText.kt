@@ -28,6 +28,9 @@ import chat.estuary.ui.common.LruCache
 import chat.estuary.ui.common.SelectableWithMouse
 import chat.estuary.ui.media.LocalMessageGestures
 import chat.estuary.ui.common.htmlToAnnotatedString
+import chat.estuary.ui.common.withEmojiFont
+import chat.estuary.ui.theme.LocalAppearance
+import chat.estuary.platform.systemEmojiFont
 import androidx.compose.ui.text.style.TextDecoration
 import androidx.compose.ui.text.style.TextOverflow
 import androidx.compose.ui.text.withLink
@@ -100,7 +103,9 @@ fun MessageText(
         val link = parseMatrixLink(url)
         if (link == null || matrixLinks?.open(link) != true) openUrl(url)
     }
-    val annotated = remember(parsed, pills, linkColor, prefix, matrixLinks, whatsAppChat, quoteColor) {
+    // Estuary's own font has no emoji, so they already come from the emoji font.
+    val emojiFont = if (LocalAppearance.current.systemFont) systemEmojiFont else null
+    val annotated = remember(parsed, pills, linkColor, prefix, matrixLinks, whatsAppChat, quoteColor, emojiFont) {
         val styles = LinkStyles(
             web = TextLinkStyles(SpanStyle(color = linkColor, textDecoration = TextDecoration.Underline)),
             id = TextLinkStyles(SpanStyle(color = linkColor, fontWeight = FontWeight.Medium)),
@@ -129,7 +134,7 @@ fun MessageText(
             linkify(text, parsed.tokens, pills, styles, matrixLinks != null, open)
         }
         val quoted = body.withQuotes(quoteColor)
-        if (prefix.isEmpty()) quoted else AnnotatedString(prefix) + quoted
+        (if (prefix.isEmpty()) quoted else AnnotatedString(prefix) + quoted).withEmojiFont(emojiFont)
     }
     val accountId = chat?.accountId ?: whatsAppChat?.accountId
     val pictures = remember(pills, parsed, accountId) {

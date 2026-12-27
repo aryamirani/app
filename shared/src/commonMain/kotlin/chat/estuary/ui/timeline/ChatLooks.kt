@@ -1,6 +1,7 @@
 package chat.estuary.ui.timeline
 
 import chat.estuary.platform.isEmojiCluster
+import chat.estuary.platform.systemEmojiFont
 import chat.estuary.platform.previousCharacterStart
 import chat.estuary.prefs.parseArgbColor
 import androidx.compose.foundation.background
@@ -213,5 +214,5 @@ fun LargeEmojiText(text: String, count: Int) {
         2 -> 2.5f
         else -> 2.1f
     }
-    Text(text.trim(), fontSize = base * scale, lineHeight = base * scale * 1.2f)
+    Text(text.trim(), fontSize = base * scale, fontFamily = systemEmojiFont, lineHeight = base * scale * 1.2f)
 }

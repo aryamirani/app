@@ -3,6 +3,10 @@ package chat.estuary.platform
 import androidx.compose.foundation.layout.Box
 import androidx.compose.runtime.Composable
 import androidx.compose.ui.Modifier
+import androidx.compose.ui.text.ExperimentalTextApi
+import androidx.compose.ui.text.font.FontFamily
+import org.jetbrains.skia.FontMgr
+import org.jetbrains.skia.FontStyle
 import java.text.BreakIterator
 
 // Java's character boundaries follow Unicode's grapheme clusters (emoji sequences included).
@@ -22,6 +26,14 @@ actual fun canShowEmoji(emoji: String): Boolean = true
 actual fun unicodeName(codePoint: Int): String? = runCatching { Character.getName(codePoint) }.getOrNull()
 
 actual val systemEmojiStyle: androidx.compose.ui.text.PlatformTextStyle? = null
+
+// "und-Zsye" (emoji presentation) is how fontconfig is asked for a font with colour emoji.
+@OptIn(ExperimentalTextApi::class) // FontFamily by name
+actual val systemEmojiFont: FontFamily? by lazy {
+    if (!System.getProperty("os.name").orEmpty().startsWith("Linux")) return@lazy null
+    FontMgr.default.matchFamilyStyleCharacter(null, FontStyle.NORMAL, arrayOf("und-Zsye"), 0x1F600)
+        ?.use { FontFamily(it.familyName) }
+}
 
 // Emoji by code point range (Unicode 15's Extended_Pictographic blocks, near enough for "is this
 // message only emoji"): the JVM's Character has these properties only from Java 21.

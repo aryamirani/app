@@ -1382,6 +1382,26 @@ impl WhatsAppNetwork {
         }
     }
 
+    /// Whose message an edit or deletion may touch: the library only checks whose it claims to be.
+    /// `None`: anyone's (the user's other devices, and deletions the server says are an admin's).
+    async fn must_be_by(
+        &self,
+        info: &MessageInfo,
+        chat: &str,
+    ) -> Result<Option<String>, CoreError> {
+        use whatsapp_rust::wacore::types::message::EditAttribute;
+        let source = &info.source;
+        if source.is_from_me || info.edit == EditAttribute::AdminRevoke {
+            Ok(None)
+        } else if source.chat.is_group() {
+            self.identity(&source.sender, source.sender_alt.as_ref())
+                .await
+                .map(Some)
+        } else {
+            Ok(Some(chat.to_owned()))
+        }
+    }
+
     /// Stores (or applies) one message. `forwarded`: its forwarding score (0: not forwarded);
     /// `expiration`: its disappearing-messages timer; `post`: the announcement it answers.
     #[allow(clippy::too_many_arguments)]
@@ -1500,7 +1520,7 @@ impl WhatsAppNetwork {
                         NewMessage {
                             chat: chat.clone(),
                             id: info.id.to_string(),
-                            sender,
+                            sender: sender.clone(),
                             sender_name: push_name,
                             from_me: source.is_from_me,
                             timestamp_ms: info.timestamp.as_millis(),
@@ -1525,8 +1545,14 @@ impl WhatsAppNetwork {
                     self.name_group_later(&chat);
                 }
                 if let Some(seconds) = expiration {
-                    self.note_expiration(&chat, &info.id, info.timestamp.as_millis(), seconds)
-                        .await;
+                    self.note_expiration(
+                        &chat,
+                        &info.id,
+                        sender,
+                        info.timestamp.as_millis(),
+                        seconds,
+                    )
+                    .await;
                 }
                 if let Some((sender, sender_name, body)) = notify {
                     self.notify(
@@ -1540,9 +1566,9 @@ impl WhatsAppNetwork {
                     .await;
                 }
             }
-            // Message ids are random per message, so (chat, id) finds the edited message.
             Incoming::Edit { target, body } => {
-                self.store.edit(&chat, &target, body).await?;
+                let author = self.must_be_by(info, &chat).await?;
+                self.store.edit(&chat, &target, author, body).await?;
             }
             Incoming::MemberLabel { label, at_ms } if is_group => {
                 let member = if source.is_from_me {
@@ -1558,8 +1584,12 @@ impl WhatsAppNetwork {
             }
             Incoming::MemberLabel { .. } => {}
             Incoming::Revoke { target } => {
-                self.store.edit(&chat, &target, StoredBody::Revoked).await?;
-                if self.removed.receiver_count() > 0 {
+                let author = self.must_be_by(info, &chat).await?;
+                let revoked = self
+                    .store
+                    .edit(&chat, &target, author, StoredBody::Revoked)
+                    .await?;
+                if revoked && self.removed.receiver_count() > 0 {
                     let _ = self.removed.send(estuary_base::api::types::RemovedMessage {
                         chat: ChatRef {
                             account_id: self.handle.id().to_string(),
@@ -3848,6 +3878,7 @@ impl WhatsAppNetwork {
             .edit(
                 chat,
                 id,
+                None,
                 StoredBody::Text {
                     text,
                     preview: None,
@@ -3913,7 +3944,7 @@ impl WhatsAppNetwork {
     pub(crate) async fn revoke(&self, chat: &str, id: &str) -> Result<(), CoreError> {
         self.revoke_on_wire(chat, id).await?;
         self.store
-            .edit(chat, id, StoredBody::Revoked)
+            .edit(chat, id, None, StoredBody::Revoked)
             .await
             .map(drop)
     }
@@ -5356,4 +5387,102 @@ async fn summaries_named(
     rows.into_iter()
         .map(|row| chat_summary_named(account_id, row, &names))
         .collect()
+}
+
+#[cfg(test)]
+mod tests {
+    use whatsapp_rust::wacore::types::message::EditAttribute;
+
+    use super::*;
+
+    const GROUP: &str = "120363000000000000@g.us";
+    const BOB: &str = "15550000001@s.whatsapp.net";
+    const MALLORY: &str = "15550000002@s.whatsapp.net";
+
+    async fn network(name: &str) -> (Arc<WhatsAppNetwork>, estuary_base::accounts::NewAccount) {
+        let dir = std::env::temp_dir().join(format!("estuary-{name}-{}", std::process::id()));
+        let account = estuary_base::accounts::AccountRegistry::new(dir, Vec::new())
+            .begin(NetworkKind::WhatsApp)
+            .await
+            .unwrap();
+        let network = WhatsAppNetwork::create(account.handle().clone()).await.unwrap();
+        *locked(&network.own_id) = Some("me".to_owned());
+        (network, account)
+    }
+
+    fn text(text: &str) -> StoredBody {
+        StoredBody::Text {
+            text: text.into(),
+            preview: None,
+            mentions: Default::default(),
+        }
+    }
+
+    /// `sender` sends `content` to `chat`.
+    async fn receive(
+        network: &Arc<WhatsAppNetwork>,
+        (chat, sender, id): (&str, &str, &str),
+        edit: EditAttribute,
+        content: Incoming,
+        expiration: Option<u32>,
+    ) {
+        let mut info = MessageInfo::default();
+        info.source.chat = chat.parse().unwrap();
+        info.source.is_group = info.source.chat.is_group();
+        info.source.is_from_me = sender == "me";
+        info.source.sender = if sender == "me" { BOB } else { sender }.parse().unwrap();
+        info.id = id.into();
+        info.edit = edit;
+        network
+            .ingest(&info, content, None, None, 0, false, expiration, None)
+            .await
+            .unwrap();
+    }
+
+    async fn bodies(network: &WhatsAppNetwork, chat: &str) -> Vec<(String, String, StoredBody)> {
+        let (rows, _) = network.store.page(chat, None, None, 10).await.unwrap();
+        rows.into_iter().map(|r| (r.id, r.sender, r.body)).collect()
+    }
+
+    #[tokio::test]
+    async fn only_the_author_or_an_admin_changes_a_message() {
+        let (network, _account) = network("author").await;
+        let row = |id: &str, sender: &str, body| (id.to_owned(), sender.to_owned(), body);
+        let new = |t: &str| Incoming::New(text(t));
+        let edit = |t: &str| Incoming::Edit { target: "b".into(), body: text(t) };
+        let revoke = |id: &str| Incoming::Revoke { target: id.into() };
+        receive(&network, (GROUP, BOB, "b"), EditAttribute::Empty, new("pay A"), None).await;
+        let mut removed = network.removed.subscribe();
+
+        let by = |id| (GROUP, MALLORY, id);
+        receive(&network, by("x"), EditAttribute::MessageEdit, edit("pay M"), None).await;
+        receive(&network, by("y"), EditAttribute::SenderRevoke, revoke("b"), None).await;
+        assert_eq!(bodies(&network, GROUP).await, [row("b", BOB, text("pay A"))]);
+        assert!(removed.try_recv().is_err());
+
+        receive(&network, (GROUP, BOB, "z"), EditAttribute::MessageEdit, edit("pay B"), None).await;
+        assert_eq!(bodies(&network, GROUP).await, [row("b", BOB, text("pay B"))]);
+        receive(&network, by("w"), EditAttribute::AdminRevoke, revoke("b"), None).await;
+        assert_eq!(bodies(&network, GROUP).await, [row("b", BOB, StoredBody::Revoked)]);
+        assert!(removed.try_recv().is_ok());
+
+        // A direct chat: the other person can't touch the user's message, the user can.
+        receive(&network, (BOB, "me", "mine"), EditAttribute::Empty, new("no"), None).await;
+        receive(&network, (BOB, BOB, "v"), EditAttribute::SenderRevoke, revoke("mine"), None).await;
+        assert_eq!(bodies(&network, BOB).await, [row("mine", "me", text("no"))]);
+        receive(&network, (BOB, "me", "u"), EditAttribute::SenderRevoke, revoke("mine"), None).await;
+        assert_eq!(bodies(&network, BOB).await, [row("mine", "me", StoredBody::Revoked)]);
+    }
+
+    #[tokio::test]
+    async fn a_reused_id_does_not_expire_someone_elses_message() {
+        let (network, _account) = network("expiry").await;
+        for (sender, expiration) in [(BOB, None), (MALLORY, Some(1))] {
+            let new = Incoming::New(text("hi"));
+            receive(&network, (GROUP, sender, "b"), EditAttribute::Empty, new, expiration).await;
+        }
+        network.store.delete_expired(i64::MAX).await.unwrap();
+        let left = bodies(&network, GROUP).await;
+        assert_eq!(left, [("b".to_owned(), BOB.to_owned(), text("hi"))]);
+    }
 }

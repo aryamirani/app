@@ -1,6 +1,7 @@
 package chat.estuary.media
 
 import androidx.compose.ui.graphics.ImageBitmap
+import androidx.compose.ui.text.TextMeasurer
 import chat.estuary.core.MediaKind
 import chat.estuary.core.MediaUpload
 
@@ -50,6 +51,9 @@ interface MediaTools {
 
     /** A video's first frame, small, for previews; `null` where it can't be read. */
     suspend fun videoFrame(uri: String): ImageBitmap?
+
+    /** Lays text out outside the screen's own (for a picture of it). */
+    val textMeasurer: TextMeasurer
 
     /** A picture's width and height as stored (headers only, nothing decoded); `null` if unreadable. */
     suspend fun pictureSize(uri: String): Pair<Int, Int>?

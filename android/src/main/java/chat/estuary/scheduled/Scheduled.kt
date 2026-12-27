@@ -42,10 +42,11 @@ class AlarmWakeups(private val context: Context) : Wakeups {
     }
 }
 
-/** The alarm for scheduled messages: sends what's due. */
+/** The alarm for scheduled messages: sends what's due (once the app is opened again, if the user stopped it). */
 class ScheduledSendReceiver : BroadcastReceiver() {
     override fun onReceive(context: Context, intent: Intent) {
         val app = context.applicationContext as EstuaryApplication
+        if (app.appStop.stopped) return
         val pending = goAsync()
         app.appScope.launch {
             try {

@@ -4,7 +4,9 @@ import java.io.File
 import java.nio.file.Files
 import org.junit.Test
 import org.junit.Assert.assertEquals
+import org.junit.Assert.assertFalse
 import org.junit.Assert.assertNull
+import org.junit.Assert.assertTrue
 
 class DesktopFilesTest {
     @Test
@@ -19,6 +21,12 @@ class DesktopFilesTest {
         assertNull(safeFileName(".."))
         assertNull(safeFileName("folder/"))
         assertNull(safeFileName(null))
+    }
+
+    @Test
+    fun programsArentOpenedFromAChat() {
+        listOf("setup.exe", "invoice.pdf.EXE", "run.bat", "macro.js", "tool.jar", "install.sh", "evil.exe. .", "a/evil.exe ").forEach { assertTrue(it, isProgram(it)) }
+        listOf("report.pdf", "exe", "notes.txt", "photo.jpg", "table.xlsx", "page.html").forEach { assertFalse(it, isProgram(it)) }
     }
 
     @Test

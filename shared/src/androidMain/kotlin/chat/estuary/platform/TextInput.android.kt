@@ -126,3 +126,6 @@ actual fun IncognitoKeyboard(enabled: Boolean, content: @Composable () -> Unit) 
     }
     InterceptPlatformTextInput(interceptor = interceptor, content = content)
 }
+
+@Composable
+actual fun PlainHtmlClipboard(content: @Composable () -> Unit) = content()

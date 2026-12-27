@@ -204,27 +204,6 @@ fun SettingsScreen(
                 ) { Text(stringResource(Res.string.settings_add_account)) }
             }
 
-            SectionTitle(stringResource(Res.string.preferences_title))
-            SettingsCard {
-                ListItem(
-                    supportingContent = { Text(stringResource(Res.string.settings_appearance_summary)) },
-                    leadingContent = { Icon(painterResource(Res.drawable.ic_palette), contentDescription = null) },
-                    colors = ListItemDefaults.colors(containerColor = Color.Transparent),
-                    modifier = Modifier.clickable(onClick = onOpenAppearance),
-                ) { Text(stringResource(Res.string.settings_appearance_open)) }
-                val whatsApp = accounts.any { it.network == NetworkKind.WHATS_APP }
-                PreferenceSection.entries.forEach { section ->
-                    // Nothing to set there without a WhatsApp account.
-                    if (section == PreferenceSection.WhatsApp && !whatsApp) return@forEach
-                    ListItem(
-                        supportingContent = { Text(stringResource(section.summary)) },
-                        leadingContent = { Icon(painterResource(section.icon), contentDescription = null, modifier = Modifier.size(24.dp)) },
-                        colors = ListItemDefaults.colors(containerColor = Color.Transparent),
-                        modifier = Modifier.clickable { onOpenPreferences(section) },
-                    ) { Text(stringResource(section.title)) }
-                }
-            }
-
             SectionTitle(stringResource(Res.string.settings_section_messages))
             SettingsCard {
                 ListItem(
@@ -245,6 +224,27 @@ fun SettingsScreen(
                     colors = ListItemDefaults.colors(containerColor = Color.Transparent),
                     modifier = Modifier.clickable(onClick = onOpenPacks),
                 ) { Text(stringResource(Res.string.packs_title)) }
+            }
+
+            SectionTitle(stringResource(Res.string.preferences_title))
+            SettingsCard {
+                ListItem(
+                    supportingContent = { Text(stringResource(Res.string.settings_appearance_summary)) },
+                    leadingContent = { Icon(painterResource(Res.drawable.ic_palette), contentDescription = null) },
+                    colors = ListItemDefaults.colors(containerColor = Color.Transparent),
+                    modifier = Modifier.clickable(onClick = onOpenAppearance),
+                ) { Text(stringResource(Res.string.settings_appearance_open)) }
+                val whatsApp = accounts.any { it.network == NetworkKind.WHATS_APP }
+                PreferenceSection.entries.forEach { section ->
+                    // Nothing to set there without a WhatsApp account.
+                    if (section == PreferenceSection.WhatsApp && !whatsApp) return@forEach
+                    ListItem(
+                        supportingContent = { Text(stringResource(section.summary)) },
+                        leadingContent = { Icon(painterResource(section.icon), contentDescription = null, modifier = Modifier.size(24.dp)) },
+                        colors = ListItemDefaults.colors(containerColor = Color.Transparent),
+                        modifier = Modifier.clickable { onOpenPreferences(section) },
+                    ) { Text(stringResource(section.title)) }
+                }
             }
 
             SectionTitle(stringResource(Res.string.settings_section_data))

@@ -2,6 +2,7 @@ package chat.estuary.ui.common
 
 import androidx.compose.runtime.Composable
 import chat.estuary.core.CallOutcome
+import chat.estuary.core.Deletion
 import chat.estuary.core.EventContent
 import chat.estuary.core.MediaKind
 import chat.estuary.core.MembershipChange
@@ -56,6 +57,18 @@ fun formatDateDivider(epochMs: ULong): String = when (daysAgo(epochMs.toLong()))
 /** One-line text for message content, used by inbox previews and bubble fallbacks. */
 @Composable
 fun messageBodyText(body: MessageBody): String = messageBodyUiText(body).text()
+
+/** A deleted message: who deleted it, if it wasn't its sender, and why. */
+@Composable
+fun deletedText(deletion: Deletion?): String {
+    val by = deletion?.by
+    val text = when {
+        deletion?.byYou == true -> stringResource(Res.string.content_redacted_by_you)
+        by != null -> stringResource(Res.string.content_redacted_by, by)
+        else -> stringResource(Res.string.content_redacted)
+    }
+    return deletion?.reason?.let { stringResource(Res.string.content_redacted_reason, text, it) } ?: text
+}
 
 /** [isOwn]: the user's (a call they made reads differently from one they got). */
 @Composable

@@ -108,7 +108,7 @@ object PlainMediaViews : MediaViews {
     override fun Player(path: String, loop: Boolean, onControls: (Boolean) -> Unit, modifier: Modifier) {
         val platform = chat.estuary.app.LocalApp.current.platform
         Box(modifier.fillMaxSize(), contentAlignment = androidx.compose.ui.Alignment.Center) {
-            androidx.compose.material3.FilledTonalButton(onClick = { platform.openFile(path, null) }) {
+            androidx.compose.material3.FilledTonalButton(onClick = { platform.openFile(path, null, null) }) {
                 androidx.compose.material3.Text(org.jetbrains.compose.resources.stringResource(chat.estuary.resources.Res.string.media_play))
             }
         }

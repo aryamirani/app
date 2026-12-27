@@ -346,6 +346,8 @@ fn people_of(event: &EventTimelineItem) -> Vec<OwnedUserId> {
     {
         people.push(sender);
     }
+    // Who deleted it.
+    people.extend(convert::redacted_by(event));
     people.extend(event.read_receipts().keys().cloned());
     people.extend(
         event
@@ -1475,10 +1477,11 @@ impl NetworkTimeline for MatrixTimeline {
             .map_err(|e| CoreError::network(format!("cannot edit the message: {e}")))
     }
 
-    async fn delete(&self, event_id: &str) -> Result<(), CoreError> {
+    async fn delete(&self, event_id: &str, reason: Option<&str>) -> Result<(), CoreError> {
         let item = self.item(event_id).await?;
+        let reason = reason.map(str::trim).filter(|reason| !reason.is_empty());
         self.timeline
-            .redact(&item.identifier(), None)
+            .redact(&item.identifier(), reason)
             .await
             .map_err(|e| CoreError::network(format!("cannot delete the message: {e}")))
     }

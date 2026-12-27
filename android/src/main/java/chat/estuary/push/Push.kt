@@ -201,6 +201,8 @@ object Push {
 
     private fun CoroutineScope.launchSync(app: EstuaryApplication, before: suspend () -> Unit = {}) = launch {
         val _ = runCatching { before() }
+        // The servers hear of it when the user opens the app again.
+        if (app.appStop.stopped) return@launch
         runCatching { sync(app) }.onFailure { Log.w(TAG, "cannot set up push", it) }
     }
 

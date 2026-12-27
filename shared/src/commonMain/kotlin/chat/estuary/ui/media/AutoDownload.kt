@@ -2,6 +2,7 @@ package chat.estuary.ui.media
 
 import chat.estuary.platform.sha256
 import chat.estuary.platform.hex
+import chat.estuary.platform.savedName
 import chat.estuary.app.AppServices
 import chat.estuary.app.LocalApp
 import androidx.compose.runtime.getValue
@@ -62,7 +63,7 @@ private object GallerySaver {
         if (id in saved) return
         prefs.edit { putString(KEY, (saved + id).takeLast(REMEMBERED).joinToString("\n")) }
         app.appScope.launch {
-            val _ = runCatching { app.platform.saveToDevice(file, mime, media.filename) }
+            val _ = runCatching { app.platform.saveToDevice(file, mime, savedName(file, mime, media.filename)) }
         }
     }
 

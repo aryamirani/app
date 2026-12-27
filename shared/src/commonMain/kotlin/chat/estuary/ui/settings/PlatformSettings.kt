@@ -14,7 +14,7 @@ interface PlatformSettings {
     @Composable
     fun StartupPrompts() {}
 
-    /** Settings: a section of what keeps messages coming while the app is closed. */
+    /** Settings: a section of what keeps messages coming while the app is closed, and stopping it. */
     @Composable
     fun BackgroundSection() {}
 

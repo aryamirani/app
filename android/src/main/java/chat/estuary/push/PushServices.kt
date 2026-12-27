@@ -22,6 +22,7 @@ class FirebasePushService : FirebaseMessagingService() {
 
     override fun onMessageReceived(message: RemoteMessage) {
         Push.logArrival("Firebase")
+        if (app.appStop.stopped) return
         runBlocking { Push.awaitDelivery(app, message.data["event_id"]?.takeIf { it.isNotEmpty() }) }
     }
 }
@@ -34,6 +35,7 @@ class UnifiedPushService : PushService() {
 
     override fun onMessage(message: PushMessage, instance: String) {
         Push.logArrival("UnifiedPush")
+        if (app.appStop.stopped) return
         // The Matrix push as the homeserver sent it: {"notification": {"event_id": …, …}}.
         val eventId = runCatching {
             JSONObject(message.content.decodeToString()).optJSONObject("notification")?.optString("event_id")

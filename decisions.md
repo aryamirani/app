@@ -755,6 +755,11 @@ own sessions.
   0.8 stores the secret inside the first added answer it opens as the poll's own, so it can't
   open later ones; Estuary opens those itself with the poll's secret
   (`poll_answers::open_added_answer`).
+- **Send's menu** (`SendButton.kt`): the arrow by Send on the desktop, holding Send on a phone. In
+  WhatsApp chats it offers **View once** (a mark on Send while it's on; the text goes as a photo, as
+  WhatsApp's view once takes only media) and **Send later**, or both; elsewhere it goes straight to
+  the times. A scheduled one is made into a photo when it's due (`MediaTools.textMeasurer` lays text
+  out without a screen), so no picture of it waits on the device.
 - **Scheduled messages** (hold Send): kept on the device (`scheduled/Scheduled.kt`) and sent by
   an alarm (exact if the user allows it) through the core, like a notification reply; failed ones
   are retried a few times, then wait for the user. That stays the default ("From Estuary"). Since
@@ -831,7 +836,9 @@ own sessions.
   unread one, Ctrl+N a new chat, Ctrl+, Settings, F6 / Shift+F6 between the rail, the chat list
   and the message box (`FocusRegions`), Ctrl+/ or F1 the list of them all (`ShortcutsSheet`). In
   search, ↑/↓ move through the results and Enter opens one; an opened chat has the cursor in its
-  message box. Links and files open with Java's Desktop, else (Linux, where it needs GTK)
+  message box. A file opened from a chat is a copy with its own name (`core/opened` in the cache,
+  copies older than a day go): the app's files have no extension, by which Windows picks the app.
+  Programs and scripts are saved instead of run. Links and files open with Java's Desktop, else (Linux, where it needs GTK)
   `xdg-open`, then `gio open`; with no browser at all, the sign-in shows its link to copy, and the
   browser's return still arrives.
 - **Keyboard first (the message box):**
@@ -859,6 +866,9 @@ own sessions.
     shortcuts as possible; emoji stay on `:`.
   - **Pop-ups and focus:**
     - Pop-ups take focus on their first control when opened.
+    - What has focus shows it with a ring, only while the keyboard is used (Tab, arrows, F6; the
+      mouse hides it again), as in browsers (`FocusRings`, `KeyboardUse`). Clicks give focus too,
+      and so can an opening window; Material's shade for it looked like a chosen button.
     - Menus, the chat list and the emoji grid move focus with the arrow keys.
     - The emoji search picks the first result on Enter and goes into the grid on ↓.
     - The media viewer pages with ←/→, zooms with + / − / 0 and closes on Esc.
@@ -1046,6 +1056,11 @@ own sessions.
   (or a right click) offers Open and Copy, and what else fits: a WhatsApp number or an e-mail
   address is copied by itself, and a WhatsApp link opens in Estuary or the browser. Links are
   composables of their own that take the press, so the hold is noticed on its way down to them.
+- **Who deleted a message** (`TimelineEvent.deletion`) shows on it when it wasn't its sender: on
+  Matrix the sender of the redaction the server attaches (`unsigned.redacted_because`), with the
+  reason they gave (deleting asks for one, optional); on WhatsApp the group admin whose revoke it
+  was, kept with the message (`StoredBody::Revoked { by }`). Messages deleted before this version,
+  and channel posts, only say that they were deleted.
 - **Matrix moderators** delete others' messages where the room's power levels allow it (`redact`),
   as WhatsApp group admins could.
 - **People:** tap a name for their profile (About / status, role, Message, Block). Long-press any
@@ -1155,6 +1170,13 @@ Onboarding asks for the notification permission and the
 battery optimisation exemption (without it Android may not restart the service); Settings ›
 Background shows both. When the default network changes, every account reconnects at once
 (`EstuaryCore.reconnect`) instead of waiting for timeouts.
+
+**Stop Estuary** (Settings › Background, `service/AppStop.kt`) is a "force stop" that says goodbye:
+it leaves the call and stops live locations, stops the services (so Android doesn't restart them),
+closes the accounts' connections (`EstuaryCore.stop`), and ends the process. As after a force stop,
+nothing runs until the user opens the app. Pushes, the phone's restart, app updates and scheduled
+messages' alarms still start the process, so a stored flag keeps `EstuaryApplication` from starting
+the core and its followers (`startWork`) until a screen opens.
 
 Notifications come from per-message events of the core (`subscribe_incoming`):
 
@@ -2075,9 +2097,10 @@ on 1.13 unchanged. MapLibre Compose 0.20 didn't (its snapshotter used a 1.12 int
 - **WhatsApp privacy:** "My contacts except…" can't be offered: whatsapp-rust 0.9 can send the
   excluded list but not read it (or its hash) back, so Estuary couldn't show or keep the list.
   Chat themes show as a line only (see "Chats, groups and more"). Scheduling on WhatsApp is text
-  only and not for replies (Estuary's own scheduling does the rest).
+  only and not for replies or view once (Estuary's own scheduling does the rest).
 - **Notifications** need the service: if Android stops it (battery optimisation on, or a
-  "force stop"), nothing arrives until the app is opened again.
+  "force stop") or the user does (Settings › Background › Stop Estuary), nothing arrives until the
+  app is opened again.
 - **App lock:** on Android 12 the last screen can still show in recent apps (hiding it there needs
   Android 13, or "Block screenshots").
 - **Matrix notification defaults** are "all messages" or "mentions and keywords": push rules have

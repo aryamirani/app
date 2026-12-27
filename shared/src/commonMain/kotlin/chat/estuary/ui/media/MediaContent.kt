@@ -8,6 +8,7 @@ import androidx.compose.runtime.setValue
 import chat.estuary.media.Playback
 import chat.estuary.media.Transcript
 import chat.estuary.media.TranscriptFailure
+import chat.estuary.platform.savedName
 import chat.estuary.resources.*
 import kotlinx.coroutines.flow.distinctUntilChanged
 import kotlinx.coroutines.flow.map
@@ -442,7 +443,7 @@ private fun FileRow(media: MediaInfo, accountId: String, kind: MediaKind) {
         val file = handle?.path
         if (openWhenReady && file != null) {
             openWhenReady = false
-            platform.openFile(file, media.mimetype)
+            platform.openFile(file, media.mimetype, media.filename)
         }
     }
     val content = LocalContentColor.current
@@ -453,7 +454,7 @@ private fun FileRow(media: MediaInfo, accountId: String, kind: MediaKind) {
             .background(content.copy(alpha = 0.08f))
             .mediaClickable {
                 val file = handle?.path
-                if (file != null) platform.openFile(file, media.mimetype) else {
+                if (file != null) platform.openFile(file, media.mimetype, media.filename) else {
                     openWhenReady = true
                     handle?.start()
                 }
@@ -498,7 +499,7 @@ private fun FileRow(media: MediaInfo, accountId: String, kind: MediaKind) {
                         if (path == null) {
                             platform.toast(Res.string.media_save_failed)
                         } else {
-                            platform.saveForUser(path, media.mimetype, media.filename)
+                            platform.saveForUser(path, media.mimetype, savedName(path, media.mimetype, media.filename))
                         }
                     }
                 },

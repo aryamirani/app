@@ -54,6 +54,7 @@ import androidx.compose.material3.Icon
 import androidx.compose.material3.ListItem
 import androidx.compose.material3.ListItemDefaults
 import androidx.compose.material3.MaterialTheme
+import androidx.compose.material3.OutlinedTextField
 import androidx.compose.material3.PlainTooltip
 import androidx.compose.material3.Surface
 import androidx.compose.material3.Text
@@ -84,6 +85,8 @@ import chat.estuary.core.NetworkKind
 import chat.estuary.core.ReactionGroup
 import chat.estuary.core.SendState
 import chat.estuary.core.TimelineEvent
+import chat.estuary.platform.copyImageForUser
+import chat.estuary.platform.savedName
 import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.launch
 import kotlinx.coroutines.withContext
@@ -112,8 +115,8 @@ fun TimelineEvent.plainText(): String? = when (val body = (content as? EventCont
  * composer's message commands (`/edit`, `/pin`, …: [CommandSpec.message]) run too.
  */
 enum class MessageCommand {
-    Reply, Copy, Translate, Link, Edit, Retry, Discard, Thread, ReplyPrivately, DeleteForMe, Star,
-    Forward, Save, SaveSticker, Select, Pin, Info, History, Source, Report, Delete,
+    Reply, Copy, CopyImage, Translate, Link, Edit, Retry, Discard, Thread, ReplyPrivately, Star,
+    Forward, Save, SaveSticker, Select, Pin, Info, History, Source, Report, DeleteForMe, Delete,
 
     /** Reacting (the menu's row of emoji, not one of its rows): `/react` without an emoji. */
     React,
@@ -168,11 +171,10 @@ fun messageActions(
     val editable = event.editable()
     // Any file, picture, video, audio or voice message: a copy on the device, downloaded first if
     // need be (Android: Downloads, Pictures, Movies or Music; the desktop: Downloads).
-    val attached = ((event.content as? EventContent.Message)?.body as? MessageBody.Media)?.media
-    // A Matrix photo or sticker: into the user's own sticker pack.
     val picture = (event.content as? EventContent.Message)?.body as? MessageBody.Media
-    val pictureMedia = picture?.media
-    val source = pictureMedia?.source
+    val attached = picture?.media
+    // A Matrix photo or sticker: into the user's own sticker pack.
+    val source = attached?.source
     val actions = ArrayList<MessageAction>()
     fun add(command: MessageCommand, label: String, icon: @Composable () -> Unit, run: () -> Unit) {
         actions += MessageAction(command, label, icon, run)
@@ -184,6 +186,15 @@ fun messageActions(
         add(MessageCommand.Copy, copyLabel, { Icon(painterResource(Res.drawable.ic_copy), null) }) {
             platform.copyText(text, copyLabel)
             platform.toast(Res.string.message_copied)
+        }
+    }
+    // Not what opens once: the viewer doesn't offer it either.
+    if (attached != null && picture.kind == MediaKind.IMAGE && !attached.viewOnce && accountId.isNotEmpty()) {
+        add(MessageCommand.CopyImage, stringResource(Res.string.media_copy_image), { Icon(painterResource(Res.drawable.ic_image), null) }) {
+            app.appScope.launch(Dispatchers.Main) {
+                val path = runCatching { app.core.get().loadMedia(accountId, attached.source) }.getOrNull()
+                if (path == null) platform.toast(Res.string.media_copy_image_failed) else platform.copyImageForUser(path, attached.mimetype)
+            }
         }
     }
     if (text != null && canTranslate) {
@@ -211,9 +222,6 @@ fun messageActions(
     if (onReplyPrivately != null && sent) {
         add(MessageCommand.ReplyPrivately, stringResource(Res.string.message_reply_privately), { Icon(painterResource(Res.drawable.ic_reply), null) }, onReplyPrivately)
     }
-    if (onDeleteForMe != null && sent) {
-        add(MessageCommand.DeleteForMe, stringResource(Res.string.message_delete_for_me), { Icon(Icons.Default.Delete, null) }, onDeleteForMe)
-    }
     if (onStar != null && sent) {
         add(MessageCommand.Star, stringResource(if (isStarred) Res.string.message_unstar else Res.string.message_star), { Icon(Icons.Default.Star, null) }, onStar)
     }
@@ -227,7 +235,7 @@ fun messageActions(
                 if (path == null) {
                     platform.toast(Res.string.media_save_failed)
                 } else {
-                    platform.saveForUser(path, attached.mimetype, attached.filename)
+                    platform.saveForUser(path, attached.mimetype, savedName(path, attached.mimetype, attached.filename, event.timestampMs.toLong()))
                 }
             }
         }
@@ -239,7 +247,7 @@ fun messageActions(
             app.appScope.launch {
                 val result = runCatching {
                     val path = app.core.get().loadMedia(linkChat.accountId, source)
-                    addStickerFromFile(app, linkChat.accountId, path, pictureMedia.filename ?: picture.caption.takeIf { it.isNotBlank() })
+                    addStickerFromFile(app, linkChat.accountId, path, attached.filename ?: picture.caption.takeIf { it.isNotBlank() })
                 }
                 withContext(Dispatchers.Main) {
                     app.platform.toast(if (result.isSuccess) Res.string.sticker_saved else Res.string.sticker_add_failed)
@@ -263,8 +271,12 @@ fun messageActions(
     if (onReport != null && sent && !event.isOwn) {
         add(MessageCommand.Report, stringResource(Res.string.message_report_admins), { Icon(Icons.Default.Warning, null) }, onReport)
     }
+    // The two next to each other, so it's clear which is which.
+    if (onDeleteForMe != null && sent) {
+        add(MessageCommand.DeleteForMe, stringResource(Res.string.message_delete_for_me), { Icon(Icons.Default.Delete, null) }, onDeleteForMe)
+    }
     if (event.canDelete && sent && event.sendState == SendState.Sent) {
-        add(MessageCommand.Delete, stringResource(Res.string.message_delete), { Icon(Icons.Default.Delete, null, tint = MaterialTheme.colorScheme.error) }, onAskDelete)
+        add(MessageCommand.Delete, stringResource(Res.string.selection_delete_everyone), { Icon(Icons.Default.Delete, null, tint = MaterialTheme.colorScheme.error) }, onAskDelete)
     }
     return actions
 }
@@ -428,17 +440,23 @@ fun MessageActionsSheet(
     }
 }
 
-/** "Delete for everyone?", before [onDelete]. */
+/** "Delete for everyone?", before [onDelete]. [askReason]: with room to say why (Matrix). */
 @Composable
-fun DeleteMessageDialog(onDismiss: () -> Unit, onDelete: () -> Unit) {
+fun DeleteMessageDialog(askReason: Boolean, onDismiss: () -> Unit, onDelete: (reason: String?) -> Unit) {
+    var reason by remember { mutableStateOf("") }
     SheetDialog(
         onDismissRequest = onDismiss,
         title = { Text(stringResource(Res.string.message_delete_title)) },
-        text = { Text(stringResource(Res.string.message_delete_text)) },
+        text = {
+            Column {
+                Text(stringResource(Res.string.message_delete_text))
+                if (askReason) DeleteReasonField(reason) { reason = it }
+            }
+        },
         confirmButton = {
             TextButton(onClick = {
                 onDismiss()
-                onDelete()
+                onDelete(reason.trim().ifEmpty { null })
             }) { Text(stringResource(Res.string.message_delete), color = MaterialTheme.colorScheme.error) }
         },
         dismissButton = {
@@ -446,6 +464,21 @@ fun DeleteMessageDialog(onDismiss: () -> Unit, onDelete: () -> Unit) {
         },
     )
 }
+
+/** Why messages are deleted, for the others in the chat to see. */
+@Composable
+internal fun DeleteReasonField(reason: String, onChange: (String) -> Unit) {
+    OutlinedTextField(
+        value = reason,
+        onValueChange = { onChange(it.take(MAX_DELETE_REASON)) },
+        label = { Text(stringResource(Res.string.ci_reason)) },
+        maxLines = 3,
+        modifier = Modifier.fillMaxWidth().padding(top = 12.dp),
+    )
+}
+
+/** As much of a reason as the core shows. */
+private const val MAX_DELETE_REASON = 500
 
 /** The command typed for [command] ("/edit"), if it has one. */
 private fun commandFor(command: MessageCommand): String? =

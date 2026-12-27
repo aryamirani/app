@@ -4,7 +4,9 @@ import android.content.Intent
 import android.provider.Settings
 import androidx.compose.foundation.clickable
 import androidx.compose.foundation.layout.padding
+import androidx.compose.material3.Icon
 import androidx.compose.material3.ListItem
+import androidx.compose.material3.ListItemDefaults
 import androidx.compose.material3.MaterialTheme
 import androidx.compose.material3.Text
 import androidx.compose.material3.TextButton
@@ -16,6 +18,7 @@ import androidx.compose.runtime.remember
 import androidx.compose.runtime.saveable.rememberSaveable
 import androidx.compose.runtime.setValue
 import androidx.compose.ui.Modifier
+import androidx.compose.ui.graphics.Color
 import androidx.compose.ui.platform.LocalContext
 import androidx.compose.ui.unit.dp
 import androidx.lifecycle.compose.collectAsStateWithLifecycle
@@ -28,6 +31,7 @@ import chat.estuary.push.Push
 import chat.estuary.resources.Res
 import chat.estuary.resources.*
 import chat.estuary.ui.common.SheetDialog
+import org.jetbrains.compose.resources.painterResource
 import org.jetbrains.compose.resources.stringResource
 
 /** Android's own settings: battery and notification access, push, full-screen calls, app lock. */
@@ -40,7 +44,40 @@ class AndroidSettings(private val app: EstuaryApplication) : PlatformSettings {
     @Composable
     override fun BackgroundSection() {
         SectionTitle(stringResource(Res.string.settings_background))
-        SettingsCard { BackgroundAccessRows() }
+        SettingsCard {
+            BackgroundAccessRows()
+            StopRow()
+        }
+    }
+
+    /** "Stop Estuary", asked about first: nothing arrives after it. */
+    @Composable
+    private fun StopRow() {
+        val stopping by app.appStop.stopping.collectAsStateWithLifecycle()
+        var asking by rememberSaveable { mutableStateOf(false) }
+        ListItem(
+            supportingContent = { Text(stringResource(Res.string.settings_stop_summary)) },
+            leadingContent = { Icon(painterResource(Res.drawable.ic_power), contentDescription = null) },
+            colors = ListItemDefaults.colors(containerColor = Color.Transparent),
+            modifier = Modifier.clickable { asking = true },
+        ) {
+            Text(stringResource(Res.string.settings_stop))
+        }
+        if (asking) {
+            SheetDialog(
+                onDismissRequest = { if (!stopping) asking = false },
+                title = { Text(stringResource(Res.string.settings_stop_title)) },
+                text = { Text(stringResource(Res.string.settings_stop_message)) },
+                confirmButton = {
+                    TextButton(onClick = app.appStop::stop, enabled = !stopping) {
+                        Text(stringResource(if (stopping) Res.string.settings_stopping else Res.string.settings_stop_confirm))
+                    }
+                },
+                dismissButton = {
+                    TextButton(onClick = { asking = false }, enabled = !stopping) { Text(stringResource(Res.string.action_cancel)) }
+                },
+            )
+        }
     }
 
     /** How Matrix messages arrive while Estuary isn't open: Firebase, UnifiedPush or the connection. */

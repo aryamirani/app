@@ -49,6 +49,7 @@ import io.livekit.android.room.track.screencapture.ScreenCaptureParams
 import kotlinx.coroutines.CancellationException
 import kotlinx.coroutines.CoroutineScope
 import kotlinx.coroutines.Dispatchers
+import kotlinx.coroutines.Job
 import kotlinx.coroutines.NonCancellable
 import kotlinx.coroutines.SupervisorJob
 import kotlinx.coroutines.cancel
@@ -103,6 +104,9 @@ object ActiveCall {
     private var whatsAppVideo: WhatsAppVideo? = null
     private var audioSwitch: AudioSwitch? = null
 
+    /** The last Matrix call being left. */
+    private var leaving: Job? = null
+
     /** The user picked the sound output (it then stays, video or not). */
     private var audioChosen = false
 
@@ -124,6 +128,9 @@ object ActiveCall {
 
     /** A reaction shows this long. */
     private const val REACTION_MS = 4_000L
+
+    /** How long a WhatsApp call's end gets to go out before the app stops. */
+    private const val WHATSAPP_GOODBYE_MS = 750L
 
     /**
      * Joins the call in [chat] (starting it if needed), unless already in it. For WhatsApp,
@@ -778,6 +785,15 @@ object ActiveCall {
     /** Leaves the call. */
     fun hangUp(app: EstuaryApplication) = end(app, null)
 
+    /** Leaves the call, if any, as the app stops (on the main thread): returns once the others were told. */
+    suspend fun leaveForStop(app: EstuaryApplication) {
+        val onWhatsApp = whatsApp != null
+        hangUp(app)
+        leaving?.join()
+        // The core tells WhatsApp in its own time, and doesn't say when it has.
+        if (onWhatsApp) delay(WHATSAPP_GOODBYE_MS)
+    }
+
     private fun end(app: EstuaryApplication, message: String?) {
         val ended = _state.value ?: return
         if (ended.phase is CallPhase.Ended) return
@@ -804,7 +820,7 @@ object ActiveCall {
         waCall?.close()
         CallService.stop(app)
         OngoingCall.ended(ended.chat)
-        app.appScope.launch {
+        leaving = app.appScope.launch {
             withContext(NonCancellable) { call?.leave() }
             call?.close()
         }

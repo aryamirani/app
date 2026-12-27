@@ -245,7 +245,8 @@ class AndroidPlatform(private val app: Application, private val scope: Coroutine
         ExternalLinks.openInBrowser(resumed.get() ?: app, Uri.parse(url))
     }
 
-    override fun openFile(path: String, mimeType: String?) {
+    // The type picks the app here, whatever the file is called.
+    override fun openFile(path: String, mimeType: String?, filename: String?) {
         val intent = Intent(Intent.ACTION_VIEW)
             .setDataAndType(uriFor(path), mimeType ?: "application/octet-stream")
             .addFlags(Intent.FLAG_GRANT_READ_URI_PERMISSION)

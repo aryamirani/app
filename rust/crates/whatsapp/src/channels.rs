@@ -480,7 +480,7 @@ impl WhatsAppNetwork {
         match &post.message {
             // Deleted by its admin.
             None if matches!(post.edit, EditAttribute::AdminRevoke) => {
-                let _ = self.store.edit(chat, &id, None, StoredBody::Revoked).await;
+                let _ = self.store.edit(chat, &id, None, StoredBody::Revoked { by: None }).await;
             }
             None => return Ok(()),
             Some(message) => {
@@ -532,7 +532,7 @@ impl WhatsAppNetwork {
                 self.store.edit(chat, &target, None, body).await?;
             }
             Incoming::Revoke { target } => {
-                self.store.edit(chat, &target, None, StoredBody::Revoked).await?;
+                self.store.edit(chat, &target, None, StoredBody::Revoked { by: None }).await?;
             }
             _ => {}
         }

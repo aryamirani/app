@@ -1506,6 +1506,18 @@ impl EstuaryCore {
         .await
     }
 
+    /// The app is about to end: stops syncing and closes every account's connections, without
+    /// signing out. Nothing starts them again before the next run.
+    pub async fn stop(&self) -> Result<(), CoreError> {
+        let shared = self.shared.clone();
+        runtime::run(async move {
+            let networks = shared.accounts.list();
+            futures_util::future::join_all(networks.iter().map(|n| n.shutdown())).await;
+            Ok(())
+        })
+        .await
+    }
+
     /// `text` as a QR code, e.g. to share an invite link. `None` if it is too long.
     pub fn qr_code(&self, text: String) -> Option<QrMatrix> {
         crate::util::qr_matrix(&text)

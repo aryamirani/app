@@ -80,7 +80,7 @@ fun rememberSlashActions(
                     scope.launch {
                         // What the core downloaded (pictures, files, avatars); not files waiting to be sent.
                         withContext(ioDispatcher) {
-                            listOf("core/media", "core/avatars").forEach { deleteTree(app.platform.cacheDir(it)) }
+                            listOf("core/media", "core/avatars", "core/opened").forEach { deleteTree(app.platform.cacheDir(it)) }
                         }
                         done()
                     }

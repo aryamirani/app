@@ -5,10 +5,12 @@ import kotlinx.coroutines.flow.StateFlow
 import chat.estuary.core.OAuthClient
 import chat.estuary.notifications.ChatTarget
 import chat.estuary.resources.Res
+import chat.estuary.resources.media_copy_image_failed
 import chat.estuary.resources.media_save_failed
 import chat.estuary.resources.media_saved
 import chat.estuary.resources.media_saved_count
 import chat.estuary.resources.media_saved_some
+import chat.estuary.resources.platform_copied
 import org.jetbrains.compose.resources.getPluralString
 import org.jetbrains.compose.resources.getString
 import chat.estuary.ui.common.UiText
@@ -135,8 +137,11 @@ interface Platform {
     /** Hands an event to the calendar app, to add ([endMs] an hour after the start if unknown). */
     fun addToCalendar(title: String, startMs: Long, endMs: Long?, place: String?, details: String?)
 
-    /** Opens the downloaded file at [path] in the app the system picks for [mimeType]. */
-    fun openFile(path: String, mimeType: String?)
+    /**
+     * Opens the downloaded file at [path], sent as [filename] if it had a name, in the app the
+     * system picks for [mimeType].
+     */
+    fun openFile(path: String, mimeType: String?, filename: String?)
 
     /** Offers the file at [path] to other apps (the share sheet; the file manager on the desktop). */
     fun shareFile(path: String, mimeType: String?)
@@ -196,6 +201,10 @@ fun Platform.toast(text: String, long: Boolean = false) = toast(text.asUiText(),
 
 /** [res] filled in with [args] (strings, numbers or UiText). */
 fun Platform.toast(res: StringResource, vararg args: Any, long: Boolean = false) = toast(res.with(*args), long)
+
+/** "Copy image": copies the picture at [path] and says so, or that it couldn't. */
+suspend fun Platform.copyImageForUser(path: String, mimeType: String?) =
+    toast(if (copyImage(path, mimeType)) Res.string.platform_copied else Res.string.media_copy_image_failed)
 
 /** A place on OpenStreetMap's site: a pin at the coordinates, else a search for [label]. */
 fun osmUrl(latitude: Double?, longitude: Double?, label: String?): String =

@@ -447,7 +447,10 @@ fun SelectionBar(
     onClose: () -> Unit,
     onCopy: () -> Unit,
     onForward: () -> Unit,
-    onDelete: (forEveryone: Boolean) -> Unit,
+    /** `reason`: why, if the user said so (see [askReason]). */
+    onDelete: (forEveryone: Boolean, reason: String?) -> Unit,
+    /** Deleting for everyone has room to say why (Matrix). */
+    askReason: Boolean = false,
     /** All selected messages are starred: the star button unstars them. */
     allStarred: Boolean = false,
     onStar: (() -> Unit)? = null,
@@ -456,25 +459,29 @@ fun SelectionBar(
 ) {
     var choosing by remember { mutableStateOf(false) }
     if (choosing) {
+        var reason by remember { mutableStateOf("") }
         SheetDialog(
             onDismissRequest = { choosing = false },
             title = { Text(pluralStringResource(Res.plurals.selection_delete_title, count, count)) },
             text = {
-                Text(
-                    stringResource(if (canDelete) Res.string.selection_delete_text else Res.string.selection_delete_text_mine),
-                )
+                Column {
+                    Text(
+                        stringResource(if (canDelete) Res.string.selection_delete_text else Res.string.selection_delete_text_mine),
+                    )
+                    if (canDelete && askReason) DeleteReasonField(reason) { reason = it }
+                }
             },
             dismissButton = {
                 TextButton(onClick = {
                     choosing = false
-                    onDelete(false)
+                    onDelete(false, null)
                 }) { Text(stringResource(Res.string.message_delete_for_me)) }
             },
             confirmButton = {
                 if (canDelete) {
                     TextButton(onClick = {
                         choosing = false
-                        onDelete(true)
+                        onDelete(true, reason.trim().ifEmpty { null })
                     }) { Text(stringResource(Res.string.selection_delete_everyone), color = MaterialTheme.colorScheme.error) }
                 }
             },

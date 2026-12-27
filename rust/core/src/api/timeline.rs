@@ -408,10 +408,12 @@ impl ChatTimeline {
         runtime::run(async move { inner.edit(&event_id, body, mentions).await }).await
     }
 
-    /// Deletes the user's message `event_id` for everyone (see `TimelineEvent::can_delete`).
-    pub async fn delete(&self, event_id: String) -> Result<(), CoreError> {
+    /// Deletes message `event_id` for everyone (see `TimelineEvent::can_delete`). `reason`: why,
+    /// for the others to see (Matrix; WhatsApp has no such thing and ignores it).
+    #[uniffi::method(default(reason = None))]
+    pub async fn delete(&self, event_id: String, reason: Option<String>) -> Result<(), CoreError> {
         let inner = self.inner.clone();
-        runtime::run(async move { inner.delete(&event_id).await }).await
+        runtime::run(async move { inner.delete(&event_id, reason.as_deref()).await }).await
     }
 
     /// Tells the others whether the user is typing. Call with `false` when they stop or send.

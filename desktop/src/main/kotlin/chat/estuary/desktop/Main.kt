@@ -46,6 +46,7 @@ import org.maplibre.compose.map.rememberDesktopAwtMapPresentationHost
 import chat.estuary.privacy.PasscodeLockHost
 import chat.estuary.resources.tray_lock
 import androidx.compose.runtime.collectAsState
+import chat.estuary.ui.common.KeyboardUse
 import chat.estuary.ui.common.shortcutFor
 import chat.estuary.ui.theme.EstuaryTheme
 import com.sun.jna.platform.win32.Advapi32Util
@@ -54,7 +55,10 @@ import kotlinx.coroutines.runBlocking
 import kotlinx.coroutines.withTimeoutOrNull
 import org.jetbrains.compose.resources.decodeToSvgPainter
 import org.jetbrains.compose.resources.stringResource
+import java.awt.AWTEvent
 import java.awt.Toolkit
+import java.awt.event.KeyEvent
+import java.awt.event.MouseEvent
 
 /** How much of decoded pictures stays in memory (Coil's cache). */
 private const val IMAGE_MEMORY_BYTES = 96L * 1024 * 1024
@@ -98,7 +102,9 @@ fun main(args: Array<String>) {
     SystemNotifications.prepare()
     val app = DesktopApp()
     val errors = WindowErrors(DesktopPaths.dataDir.resolve("core/logs/window-errors.log"), app.crashes) { it === app.platform.window }
+    KeyboardUse.recent = false
     application {
+        LaunchedEffect(Unit) { followKeyboardUse() }
         val icon = remember { estuaryIcon() }
         val name = stringResource(Res.string.app_name)
         // With a tray icon, closing the window keeps Estuary running there (messages still
@@ -232,6 +238,20 @@ fun main(args: Array<String>) {
             }
         }
     }
+}
+
+/** Keeps [KeyboardUse] up to date, from every window of the app. */
+private fun followKeyboardUse() {
+    val moving = setOf(KeyEvent.VK_TAB, KeyEvent.VK_F6, KeyEvent.VK_UP, KeyEvent.VK_DOWN, KeyEvent.VK_LEFT, KeyEvent.VK_RIGHT)
+    Toolkit.getDefaultToolkit().addAWTEventListener(
+        { event ->
+            when (event.id) {
+                MouseEvent.MOUSE_PRESSED -> KeyboardUse.recent = false
+                KeyEvent.KEY_PRESSED -> if ((event as KeyEvent).keyCode in moving) KeyboardUse.recent = true
+            }
+        },
+        AWTEvent.KEY_EVENT_MASK or AWTEvent.MOUSE_EVENT_MASK,
+    )
 }
 
 private const val TRAY_HINT_SHOWN = "tray_hint_shown"

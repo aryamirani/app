@@ -6,6 +6,7 @@ import chat.estuary.core.MediaInfo
 import chat.estuary.core.MessageBody
 import chat.estuary.core.TimelineEvent
 import chat.estuary.platform.FileToSave
+import chat.estuary.platform.savedName
 import kotlinx.coroutines.launch
 
 /** The file of [event] (a picture, video, audio or file message), if it has one. */
@@ -16,12 +17,12 @@ fun TimelineEvent.attachedMedia(): MediaInfo? = ((content as? EventContent.Messa
  * each downloaded first if need be, then one message for all.
  */
 fun saveMediaForUser(app: AppServices, accountId: String, events: List<TimelineEvent>) {
-    val media = events.mapNotNull { it.attachedMedia() }
+    val media = events.mapNotNull { event -> event.attachedMedia()?.let { event to it } }
     if (media.isEmpty() || accountId.isEmpty()) return
     app.appScope.launch {
-        val files = media.mapNotNull { info ->
+        val files = media.mapNotNull { (event, info) ->
             runCatching { app.core.get().loadMedia(accountId, info.source) }.getOrNull()
-                ?.let { path -> FileToSave(path, info.mimetype, info.filename) }
+                ?.let { path -> FileToSave(path, info.mimetype, savedName(path, info.mimetype, info.filename, event.timestampMs.toLong())) }
         }
         app.platform.saveAllForUser(files, total = media.size)
     }

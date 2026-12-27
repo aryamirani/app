@@ -100,6 +100,7 @@
     <string name="schedule_on_whatsapp">On WhatsApp</string>
     <string name="schedule_note_whatsapp">WhatsApp keeps it and sends it then, even with Estuary closed. It reaches the chat now, locked, and opens at that time. Text only, and not as a reply.</string>
     <string name="schedule_whatsapp_reply">Replies can only be scheduled from Estuary.</string>
+    <string name="schedule_whatsapp_view_once">View once messages can only be scheduled from Estuary.</string>
     <string name="scheduled_whatsapp_for">Scheduled on WhatsApp for %1$s</string>
     <!-- In the list of scheduled messages: one WhatsApp keeps. "On WhatsApp · Fri, 12 Dec, 09:00" -->
     <string name="scheduled_on_whatsapp_for">On WhatsApp · %1$s</string>

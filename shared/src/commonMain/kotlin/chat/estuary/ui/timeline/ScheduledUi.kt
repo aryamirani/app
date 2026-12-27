@@ -62,6 +62,7 @@ import androidx.compose.material3.SingleChoiceSegmentedButtonRow
 import androidx.compose.ui.text.font.FontStyle
 import chat.estuary.scheduled.ScheduledMessage
 import chat.estuary.ui.common.PickDateTime
+import org.jetbrains.compose.resources.StringResource
 import org.jetbrains.compose.resources.pluralStringResource
 import org.jetbrains.compose.resources.stringResource
 import kotlinx.coroutines.launch
@@ -72,14 +73,14 @@ fun scheduledTime(atMs: Long): String = localWeekdayDateTimeText(atMs)
 /**
  * "Send later": quick times, or a set date and time. [onPick] gets it as Unix ms. WhatsApp chats
  * ([onPickWhatsApp]) choose who sends it: Estuary (the default), or WhatsApp, which keeps it and
- * sends it even with Estuary closed; not for a reply ([whatsAppUnavailable]).
+ * sends it even with Estuary closed; not for some ([whatsAppUnavailable] says why).
  */
 @Composable
 fun ScheduleSendDialog(
     onPick: (Long) -> Unit,
     onDismiss: () -> Unit,
     onPickWhatsApp: ((Long) -> Unit)? = null,
-    whatsAppUnavailable: Boolean = false,
+    whatsAppUnavailable: StringResource? = null,
 ) {
     val platform = LocalApp.current.platform
     val scheduled = LocalApp.current.scheduled
@@ -129,7 +130,7 @@ fun ScheduleSendDialog(
                         SegmentedButton(
                             selected = onWhatsApp,
                             onClick = { onWhatsApp = true },
-                            enabled = !whatsAppUnavailable,
+                            enabled = whatsAppUnavailable == null,
                             shape = SegmentedButtonDefaults.itemShape(1, 2),
                         ) { Text(stringResource(Res.string.schedule_on_whatsapp), maxLines = 1) }
                     }
@@ -150,7 +151,7 @@ fun ScheduleSendDialog(
                     stringResource(
                         when {
                             onWhatsApp -> Res.string.schedule_note_whatsapp
-                            onPickWhatsApp != null && whatsAppUnavailable -> Res.string.schedule_whatsapp_reply
+                            onPickWhatsApp != null && whatsAppUnavailable != null -> whatsAppUnavailable
                             else -> Res.string.schedule_note
                         },
                     ),
@@ -246,7 +247,7 @@ fun ScheduledSheet(
                             message.failed -> stringResource(Res.string.scheduled_failed)
                             message.attempts > 0 -> stringResource(Res.string.scheduled_retrying)
                             else -> stringResource(Res.string.scheduled_for, scheduledTime(message.atMs))
-                        },
+                        } + if (message.viewOnce) " · " + stringResource(Res.string.media_send_view_once) else "",
                         style = MaterialTheme.typography.labelMedium,
                         color = if (message.attempts > 0) MaterialTheme.colorScheme.error else MaterialTheme.colorScheme.primary,
                     )

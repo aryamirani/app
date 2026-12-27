@@ -683,10 +683,10 @@ class TimelineViewModel(
     }
 
     /** Deletes the selected messages for everyone (those that can be), or for the user only. */
-    fun deleteSelected(forEveryone: Boolean) {
+    fun deleteSelected(forEveryone: Boolean, reason: String? = null) {
         val events = selectedEvents()
         clearSelection()
-        if (forEveryone) events.filter { it.canDelete }.forEach(::delete) else events.forEach(::deleteForMe)
+        if (forEveryone) events.filter { it.canDelete }.forEach { delete(it, reason) } else events.forEach(::deleteForMe)
     }
 
     /** Stars the selected messages, or unstars them all if they all are. */
@@ -715,7 +715,8 @@ class TimelineViewModel(
 
     fun toggleReaction(event: TimelineEvent, key: String) = action(event) { id -> toggleReaction(id, key) }
 
-    fun delete(event: TimelineEvent) = action(event) { id -> delete(id) }
+    /** Deletes [event] for everyone; [reason]: why, for the others to see (Matrix). */
+    fun delete(event: TimelineEvent, reason: String?) = action(event) { id -> delete(id, reason) }
 
     fun vote(event: TimelineEvent, answers: List<String>) = action(event) { id -> vote(id, answers) }
 

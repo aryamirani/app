@@ -43,3 +43,10 @@ expect fun isEmojiCluster(cluster: String): Boolean
  */
 @Composable
 expect fun IncognitoKeyboard(enabled: Boolean, content: @Composable () -> Unit)
+
+/**
+ * [content] (a rich-text editor) pasting copied HTML as it is, without the header Windows' clipboard
+ * puts before it, which showed as text. Elsewhere [content] as it is.
+ */
+@Composable
+expect fun PlainHtmlClipboard(content: @Composable () -> Unit)

@@ -12,9 +12,10 @@ import kotlinx.coroutines.flow.Flow
 import kotlinx.coroutines.flow.MutableSharedFlow
 import androidx.compose.runtime.getValue
 import androidx.compose.runtime.setValue
-import chat.estuary.platform.toast
 import chat.estuary.app.LocalApp
 import chat.estuary.platform.FullScreenDialog
+import chat.estuary.platform.copyImageForUser
+import chat.estuary.platform.savedName
 import chat.estuary.platform.viewerInsets
 import androidx.compose.animation.AnimatedVisibility
 import androidx.compose.animation.fadeIn
@@ -348,10 +349,7 @@ private fun ViewerTopBar(page: ViewerPage, file: String?, onDismiss: () -> Unit)
         if (file != null) {
             if (page.item is ViewerItem.Image && !media.viewOnce) {
                 IconButton(onClick = {
-                    scope.launch {
-                        val copied = platform.copyImage(file, media.mimetype)
-                        platform.toast(if (copied) Res.string.platform_copied else Res.string.media_copy_image_failed)
-                    }
+                    scope.launch { platform.copyImageForUser(file, media.mimetype) }
                 }) {
                     Icon(painterResource(Res.drawable.ic_copy), stringResource(Res.string.media_copy_image), tint = Color.White)
                 }
@@ -360,7 +358,9 @@ private fun ViewerTopBar(page: ViewerPage, file: String?, onDismiss: () -> Unit)
                 Icon(Icons.Default.Share, stringResource(Res.string.media_share), tint = Color.White)
             }
             IconButton(onClick = {
-                scope.launch { platform.saveForUser(file, media.mimetype, media.filename) }
+                scope.launch {
+                    platform.saveForUser(file, media.mimetype, savedName(file, media.mimetype, media.filename, page.timestampMs?.toLong()))
+                }
             }) {
                 Icon(painterResource(Res.drawable.ic_download), stringResource(Res.string.media_save), tint = Color.White)
             }

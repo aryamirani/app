@@ -768,8 +768,9 @@ pub trait NetworkTimeline: Send + Sync {
         mentions: Vec<Mention>,
     ) -> Result<(), CoreError>;
 
-    /// Deletes the user's message `event_id` for everyone.
-    async fn delete(&self, event_id: &str) -> Result<(), CoreError>;
+    /// Deletes message `event_id` for everyone: the user's, or (admins and moderators) someone
+    /// else's. `reason`: why, for the others to see, where the network has that (Matrix).
+    async fn delete(&self, event_id: &str, reason: Option<&str>) -> Result<(), CoreError>;
 
     /// Tells the others whether the user is typing.
     async fn set_typing(&self, typing: bool) -> Result<(), CoreError>;

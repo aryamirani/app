@@ -509,7 +509,7 @@ pub(crate) fn quote_text(body: &StoredBody) -> String {
         StoredBody::GroupInvite { name, .. } => format!("Group invite: {name}"),
         StoredBody::Pending
         | StoredBody::Scheduled { .. }
-        | StoredBody::Revoked
+        | StoredBody::Revoked { .. }
         | StoredBody::Unsupported { .. }
         | StoredBody::Group { .. }
         | StoredBody::Call { .. } => String::new(),
@@ -1056,7 +1056,7 @@ pub(crate) fn message_body(body: &StoredBody, at: Option<(&str, &str)>) -> Messa
                 .collect(),
         },
         StoredBody::ViewOnce { .. } => super::view_once::message_body(body, at),
-        StoredBody::Revoked => MessageBody::Redacted,
+        StoredBody::Revoked { .. } => MessageBody::Redacted,
         StoredBody::Unsupported { kind } => MessageBody::Unsupported {
             event_type: kind.clone(),
         },

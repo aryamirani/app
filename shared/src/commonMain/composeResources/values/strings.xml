@@ -437,6 +437,12 @@
     <string name="settings_background">Background</string>
     <string name="settings_notifications">Notifications</string>
     <string name="settings_battery">Battery optimisation</string>
+    <string name="settings_stop">Stop Estuary</string>
+    <string name="settings_stop_summary">Close the app and its connections until you open it again</string>
+    <string name="settings_stop_title">Stop Estuary?</string>
+    <string name="settings_stop_message">Until you open Estuary again, no messages or calls arrive and scheduled messages wait. A call you're in or a live location you're sharing ends now.</string>
+    <string name="settings_stop_confirm">Stop</string>
+    <string name="settings_stopping">Stopping…</string>
     <string name="chat_option_mute">Mute</string>
     <string name="security_reset_password">Enter your account password to confirm the reset.</string>
     <string name="security_password">Password</string>
@@ -661,6 +667,10 @@
     <string name="content_location_named">Location: %1$s</string>
     <string name="content_contact">Contact: %1$s</string>
     <string name="content_redacted">Message deleted</string>
+    <string name="content_redacted_by">Message deleted by %1$s</string>
+    <string name="content_redacted_by_you">You deleted this message</string>
+    <!-- %1$s: one of the texts above. %2$s: why, as the person who deleted it wrote. -->
+    <string name="content_redacted_reason">%1$s\nReason: %2$s</string>
     <string name="content_unable_to_decrypt">Waiting for this message</string>
     <string name="content_unsupported">Unsupported message</string>
     <string name="media_image">Photo</string>
@@ -845,8 +855,10 @@
     <string name="composer_keyboard">Keyboard</string>
     <string name="media_send_view_once">View once</string>
     <string name="media_view_once_sent">Sent. It can be viewed once.</string>
-    <string name="composer_view_once_image">Send text as a view-once photo</string>
-    <string name="composer_view_once_image_detail">WhatsApp will receive the text in a photo that can be opened once.</string>
+    <!-- The arrow by Send in a WhatsApp chat: "View once" and "Send later". -->
+    <string name="composer_send_options">More ways to send</string>
+    <!-- Under "View once" there. -->
+    <string name="composer_view_once_detail">Sent as a photo that opens once</string>
     <string name="composer_view_once_image_too_long">Shorten the text to fit in one photo.</string>
     <string name="attach_formatting_show">Show formatting</string>
     <string name="attach_formatting_hide">Hide formatting</string>

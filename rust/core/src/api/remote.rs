@@ -28,6 +28,7 @@ estuary_base::__uniffi_remote_MatrixHomeserver!();
 estuary_base::__uniffi_remote_TimelineItem!();
 estuary_base::__uniffi_remote_TimelineItemContent!();
 estuary_base::__uniffi_remote_TimelineEvent!();
+estuary_base::__uniffi_remote_Deletion!();
 estuary_base::__uniffi_remote_ForwardOrigin!();
 estuary_base::__uniffi_remote_ForwardSource!();
 estuary_base::__uniffi_remote_ThreadInfo!();

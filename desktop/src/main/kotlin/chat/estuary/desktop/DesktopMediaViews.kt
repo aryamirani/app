@@ -272,7 +272,7 @@ internal object DesktopMediaViews : MediaViews {
         Column(modifier.fillMaxSize(), horizontalAlignment = Alignment.CenterHorizontally, verticalArrangement = androidx.compose.foundation.layout.Arrangement.Center) {
             Text(stringResource(Res.string.media_cannot_play), color = Color.White)
             Spacer(Modifier.height(12.dp))
-            FilledTonalButton(onClick = { platform.openFile(path, null) }) { Text(stringResource(Res.string.media_open_elsewhere)) }
+            FilledTonalButton(onClick = { platform.openFile(path, null, null) }) { Text(stringResource(Res.string.media_open_elsewhere)) }
         }
     }
 

@@ -608,7 +608,11 @@ pub(crate) enum StoredBody {
     /// Couldn't be decrypted yet; WhatsApp retries, and the real message replaces this.
     Pending,
     /// Deleted for everyone.
-    Revoked,
+    Revoked {
+        /// The group admin who did (their id), as far as known; maybe the sender themselves.
+        #[serde(default, skip_serializing_if = "Option::is_none")]
+        by: Option<String>,
+    },
     Unsupported {
         kind: String,
     },
@@ -1468,7 +1472,7 @@ impl MessageStore {
         body: StoredBody,
     ) -> Result<bool, CoreError> {
         let (chat_owned, id) = (chat.to_owned(), id.to_owned());
-        let edited = !matches!(body, StoredBody::Revoked);
+        let edited = !matches!(body, StoredBody::Revoked { .. });
         let json = to_json(&body)?;
         let changed = self
             .db
@@ -4930,10 +4934,10 @@ mod tests {
         let all = store.since(PN, None, (0, 0)).await.unwrap();
         assert_eq!(all.last().unwrap().status, Status::Read);
 
-        assert!(store.edit(PN, "a", None, StoredBody::Revoked).await.unwrap());
+        assert!(store.edit(PN, "a", None, StoredBody::Revoked { by: None }).await.unwrap());
         assert_eq!(
             store.since(PN, None, (0, 0)).await.unwrap()[0].body,
-            StoredBody::Revoked
+            StoredBody::Revoked { by: None }
         );
     }
 
@@ -5210,7 +5214,7 @@ mod tests {
         );
         assert_eq!(found(&store, "station").await, ["b"]);
         assert_eq!(found(&store, "airport").await, ["a"]);
-        assert!(store.edit(PN, "b", None, StoredBody::Revoked).await.unwrap());
+        assert!(store.edit(PN, "b", None, StoredBody::Revoked { by: None }).await.unwrap());
         assert!(found(&store, "station").await.is_empty());
 
         // Messages stay findable when two identities of a person merge.
@@ -5990,7 +5994,7 @@ mod tests {
         assert_eq!((threads[0].root.as_str(), threads[0].replies), ("post", 3));
         assert_eq!(threads[0].latest.id, "mine");
         store.set_status(GROUP, "mine", Status::Failed, None).await.unwrap();
-        store.edit(GROUP, "two", None, StoredBody::Revoked).await.unwrap();
+        store.edit(GROUP, "two", None, StoredBody::Revoked { by: None }).await.unwrap();
         let threads = store.threads(GROUP, posts()).await.unwrap();
         assert_eq!((threads[0].replies, threads[0].latest.id.as_str()), (1, "one"));
 

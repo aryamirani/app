@@ -38,6 +38,17 @@ internal fun safeFileName(name: String?): String? {
     return if (device in windowsDevices) "_$plain" else plain
 }
 
+/** Whether opening a file saved as [name] ([copyInto]) runs it, on Windows, macOS or Linux. */
+internal fun isProgram(name: String): Boolean =
+    safeFileName(name).orEmpty().substringAfterLast('.', "").lowercase() in programExtensions
+
+private val programExtensions = setOf(
+    "exe", "com", "scr", "pif", "msi", "msp", "msix", "msixbundle", "appx", "appxbundle", "appinstaller", "bat", "cmd",
+    "ps1", "vbs", "vbe", "js", "jse", "wsf", "wsh", "hta", "cpl", "msc", "reg", "lnk", "url", "scf", "chm", "application",
+    "jar", "jnlp", "py", "pyw", "pyz", "app", "command", "tool", "terminal", "pkg", "dmg", "workflow", "sh", "run", "desktop", "appimage",
+    "deb", "rpm", "flatpakref",
+)
+
 private val windowsDevices = setOf("CON", "PRN", "AUX", "NUL") + (1..9).flatMap { listOf("COM$it", "LPT$it") }
 
 private fun sameContent(a: File, b: File): Boolean {

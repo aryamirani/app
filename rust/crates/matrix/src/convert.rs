@@ -19,7 +19,7 @@ use matrix_sdk_ui::{
 };
 
 use estuary_base::api::types::{
-    EventContent, MediaInfo, MediaKind, MembershipChange, MessageBody, PollAnswer, PollInfo,
+    Deletion, EventContent, MediaInfo, MediaKind, MembershipChange, MessageBody, PollAnswer, PollInfo,
     ReactionGroup, Reactor, ReadReceipt, ReplyChat, ReplyPreview, SendState, StateChange,
     TimelineDiff, TimelineEvent, TimelineItem, TimelineItemContent, UndecryptableReason,
 };
@@ -256,6 +256,51 @@ pub(super) fn timeline_item(
     }
 }
 
+/// Who deleted `event`, a redacted message, if it wasn't its sender, and why.
+fn deletion(event: &EventTimelineItem, own: Option<&UserId>, names: &Names) -> Option<Deletion> {
+    // The user's own deletion shows before the server has it.
+    let sending = || event.redaction_send_state().and(own).map(ToOwned::to_owned);
+    let by = redacted_by(event)
+        .or_else(sending)
+        .filter(|by| by != event.sender());
+    let reason: Option<String> = event
+        .redaction_reason()
+        .map(str::trim)
+        .filter(|reason| !reason.is_empty())
+        .map(|reason| reason.chars().take(MAX_REASON_CHARS).collect());
+    (by.is_some() || reason.is_some()).then(|| Deletion {
+        by_you: by.is_some() && by.as_deref() == own,
+        by: by.map(|by| name_or_localpart(&by, names)),
+        reason,
+    })
+}
+
+/// How much of a deletion's reason is shown: anyone may write any length.
+const MAX_REASON_CHARS: usize = 500;
+
+/// Who redacted `event`, as the server says; `None` if it isn't redacted.
+pub(super) fn redacted_by(event: &EventTimelineItem) -> Option<OwnedUserId> {
+    redaction_sender(event.original_json()?.json().get())
+}
+
+/// The sender of the redaction an event carries once redacted (`unsigned.redacted_because`).
+fn redaction_sender(event: &str) -> Option<OwnedUserId> {
+    #[derive(serde::Deserialize)]
+    struct Event {
+        unsigned: Option<Unsigned>,
+    }
+    #[derive(serde::Deserialize)]
+    struct Unsigned {
+        redacted_because: Option<Redaction>,
+    }
+    #[derive(serde::Deserialize)]
+    struct Redaction {
+        sender: OwnedUserId,
+    }
+    let event: Event = serde_json::from_str(event).ok()?;
+    Some(event.unsigned?.redacted_because?.sender)
+}
+
 fn timeline_event(event: &EventTimelineItem, own: Option<&UserId>, names: &Names) -> TimelineEvent {
     let mut read_by: Vec<ReadReceipt> = event
         .read_receipts()
@@ -382,6 +427,7 @@ fn timeline_event(event: &EventTimelineItem, own: Option<&UserId>, names: &Names
         mentions_you: event.is_highlighted() && !event.is_own(),
         forwarded_from: forwarded.and_then(|f| f.origin.clone()),
         views: None,
+        deletion: redacted.then(|| deletion(event, own, names)).flatten(),
         reactions,
         // MSC4553: forwards can't be edited.
         can_edit: event.is_editable() && !forwarded.is_some_and(|f| f.is_msc4553),
@@ -874,5 +920,31 @@ fn other_state(state: &OtherState) -> StateChange {
         other => StateChange::Other {
             event_type: other.event_type().to_string(),
         },
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    #[test]
+    fn a_redacted_event_says_who_redacted_it() {
+        let event = |unsigned: serde_json::Value| {
+            serde_json::json!({
+                "type": "m.room.message", "event_id": "$a", "sender": "@bob:example.org",
+                "origin_server_ts": 1, "content": {}, "unsigned": unsigned,
+            })
+            .to_string()
+        };
+        let redacted = event(serde_json::json!({"redacted_because": {
+            "type": "m.room.redaction", "event_id": "$r", "sender": "@alice:example.org",
+            "origin_server_ts": 2, "redacts": "$a", "content": {"reason": "spam"},
+        }}));
+        assert_eq!(
+            redaction_sender(&redacted).as_deref().map(UserId::as_str),
+            Some("@alice:example.org")
+        );
+        assert_eq!(redaction_sender(&event(serde_json::json!({}))), None);
+        assert_eq!(redaction_sender(r#"{"content": {}}"#), None);
     }
 }

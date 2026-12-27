@@ -49,6 +49,7 @@ abstract class EstuaryActivity : FragmentActivity() {
     private lateinit var lockPrompt: LockPrompt
 
     override fun onCreate(savedInstanceState: Bundle?) {
+        app.onOpened()
         super.onCreate(savedInstanceState)
         lockPrompt = LockPrompt(this, app.appLock)
         followWindowPrefs()

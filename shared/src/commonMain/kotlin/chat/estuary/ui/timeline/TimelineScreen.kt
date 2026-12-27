@@ -26,6 +26,7 @@ import chat.estuary.platform.toast
 import chat.estuary.app.LocalApp
 import chat.estuary.platform.AppPermission
 import chat.estuary.platform.MediaChoice
+import chat.estuary.platform.PlainHtmlClipboard
 import chat.estuary.platform.localWeekdayDateText
 import chat.estuary.platform.rememberCameraCapture
 import chat.estuary.platform.rememberDocumentPicker
@@ -39,11 +40,7 @@ import chat.estuary.ui.common.MemberTag
 import chat.estuary.ui.common.SheetDialog
 import chat.estuary.ui.common.AppPopup
 import androidx.compose.material.icons.filled.KeyboardArrowDown
-import androidx.compose.material3.TextButton
-import androidx.compose.material3.AlertDialog
-import androidx.compose.ui.text.rememberTextMeasurer
-import androidx.compose.ui.graphics.ImageBitmap
-import chat.estuary.ui.media.viewOnceTextImage
+import chat.estuary.ui.media.fitsViewOnce
 import chat.estuary.ui.media.sendViewOnceText
 import androidx.compose.material3.Badge
 import androidx.compose.material3.BadgedBox
@@ -201,6 +198,7 @@ import chat.estuary.ui.common.LocalAccountLooks
 import chat.estuary.privacy.LockedChatGate
 import chat.estuary.ui.common.chatTitleStyle
 import chat.estuary.ui.common.coreViewModel
+import chat.estuary.ui.common.deletedText
 import chat.estuary.ui.common.formatDateDivider
 import chat.estuary.ui.common.formatTime
 import chat.estuary.ui.common.identityTextColor
@@ -215,6 +213,7 @@ import kotlinx.coroutines.launch
 import kotlinx.coroutines.withContext
 import kotlinx.coroutines.Dispatchers
 import chat.estuary.core.CoreException
+import chat.estuary.core.Deletion
 import chat.estuary.core.userMessage
 import androidx.compose.foundation.gestures.animateScrollBy
 import chat.estuary.ui.common.focusRegion
@@ -610,7 +609,8 @@ private fun TimelineContent(
                         forwarding = viewModel.selectedEvents()
                         viewModel.clearSelection()
                     },
-                    onDelete = { forEveryone -> viewModel.deleteSelected(forEveryone) },
+                    onDelete = viewModel::deleteSelected,
+                    askReason = chat.network == NetworkKind.MATRIX,
                     allStarred = selectedEvents.isNotEmpty() && selectedEvents.all { it.eventId in state.starred },
                     onStar = { viewModel.starSelected(name) },
                     onSave = if (selectedEvents.any { it.attachedMedia() != null }) {
@@ -779,15 +779,15 @@ private fun TimelineContent(
                 textOnly = textOnly,
                 onSend = viewModel::send,
                 onSendViewOnce = if (!textOnly && chat.network == NetworkKind.WHATS_APP) {
-                    { image ->
+                    { text ->
                         val reply = viewModel.currentReply()
-                        val sent = sendViewOnceText(app, chat, image, reply, threadRoot)
+                        val sent = sendViewOnceText(app, chat, text, reply, threadRoot)
                         if (sent && viewModel.currentReply() == reply) viewModel.takeReply()
                         sent
                     }
                 } else null,
                 onSchedule = if (threadRoot == null) {
-                    { message, at ->
+                    { message, at, viewOnce ->
                         app.scheduled.put(
                             ScheduledMessage(
                                 chat = chat,
@@ -795,6 +795,7 @@ private fun TimelineContent(
                                 text = FormattedText(message.body, message.html, message.markdown, message.emote),
                                 mentions = message.mentions,
                                 replyTo = state.replyTo?.eventId,
+                                viewOnce = viewOnce,
                             ),
                         )
                         viewModel.cancelReply()
@@ -1257,7 +1258,13 @@ private fun TimelineList(
             canReact = looks.canReact,
         )
     }
-    deleting?.let { event -> DeleteMessageDialog(onDismiss = { deleting = null }, onDelete = { viewModel.delete(event) }) }
+    deleting?.let { event ->
+        DeleteMessageDialog(
+            askReason = chat.network == NetworkKind.MATRIX,
+            onDismiss = { deleting = null },
+            onDelete = { reason -> viewModel.delete(event, reason) },
+        )
+    }
     reactingTo?.let { event ->
         EmojiPickerDialog(onDismiss = { reactingTo = null }, packs = imagePacks, accountId = chat.accountId) { emoji ->
             reactingTo = null
@@ -1922,6 +1929,7 @@ private fun MessageBubble(
                                     received = !event.isOwn,
                                     onOpenLocation = LocalOpenLocation.current?.let { open -> { open(event) } },
                                     eventId = event.eventId,
+                                    deletion = event.deletion,
                                 )
                             }
                             val bubbleExtras = LocalBubbleExtras.current
@@ -2089,6 +2097,8 @@ private fun BubbleBody(
     onOpenLocation: (() -> Unit)? = null,
     /** The message's id, for what acts on it (joining a group it invites to). */
     eventId: String? = null,
+    /** A deleted message's: who deleted it, and why. */
+    deletion: Deletion? = null,
 ) {
     val body = (content as? EventContent.Message)?.body ?: return
     val muted = MaterialTheme.colorScheme.onSurfaceVariant
@@ -2119,7 +2129,7 @@ private fun BubbleBody(
                 (body as? MessageBody.UnableToDecrypt)?.reason.let { it == UndecryptableReason.NEEDS_VERIFICATION || it == UndecryptableReason.ONLY_VERIFIED_DEVICES }
             }
             val app = LocalApp.current
-            val text = messageBodyText(body)
+            val text = if (body is MessageBody.Redacted) deletedText(deletion) else messageBodyText(body)
             Text(
                 // "Unsupported message: Group invite · Open in WhatsApp" (the view-once text says so itself).
                 if (inWhatsApp && eventType != "view_once_unavailable") stringResource(Res.string.wa_unsupported_open, text) else text,
@@ -2327,7 +2337,8 @@ private fun ReadMarker() {
 @Composable
 private fun Composer(
     onSend: (ComposedMessage) -> Unit,
-    onSendViewOnce: (suspend (ImageBitmap) -> Boolean)? = null,
+    /** WhatsApp: sends the text as a photo that opens once; `true` once it's sent. */
+    onSendViewOnce: (suspend (String) -> Boolean)? = null,
     /** A slash command that does something instead of sending; `true` once it's been done. */
     onCommand: suspend (SlashAction) -> Boolean,
     /** Says something under the chat (a command's wrong use). */
@@ -2385,8 +2396,8 @@ private fun Composer(
     recentStickers: SendRecentSticker? = null,
     /** WhatsApp groups: contacts not in the group, suggested for "@" too. */
     outsiders: OutsiderMentions? = null,
-    /** Holding Send schedules the message for a time (Unix ms); `null`: it can't be. */
-    onSchedule: ((ComposedMessage, Long) -> Unit)? = null,
+    /** Schedules the message for a time (Unix ms), as view once or not; `null`: it can't be. */
+    onSchedule: ((ComposedMessage, Long, viewOnce: Boolean) -> Unit)? = null,
     /**
      * WhatsApp: has WhatsApp keep the message and send it then instead (`true` once it does: the
      * text stays should it fail). Offered beside Estuary's own [onSchedule].
@@ -2678,7 +2689,32 @@ private fun Composer(
         if (editing == null) drafts.set(draftKey, "")
         load { loadPlain("") }
     }
+    // WhatsApp: the message goes as a photo that opens once (chosen in Send's menu).
+    var viewOnce by rememberSaveable(draftKey) { mutableStateOf(false) }
+    val canViewOnce = onSendViewOnce != null && !onlyAdmins && editing == null
+    val once = viewOnce && canViewOnce
     var sendingOnce by remember { mutableStateOf(false) }
+    // Sends what the field holds, as view once if chosen.
+    fun sendWritten(command: CommandSpec?) {
+        if (!once) {
+            onSend(composeMessage(editor, whatsApp, mentions, command))
+            clear()
+            return
+        }
+        val written = editor.toText()
+        sendingOnce = true
+        commandScope.launch {
+            try {
+                // The text stays if it couldn't be sent, or was changed meanwhile.
+                if (onSendViewOnce(written) && editor.toText() == written) {
+                    viewOnce = false
+                    clear()
+                }
+            } finally {
+                sendingOnce = false
+            }
+        }
+    }
     val send: () -> Unit = send@{
         if (text.isBlank() || sendingOnce) return@send
         when (val slash = parseSlash(text.trim(), whatsApp, mentions)) {
@@ -2705,47 +2741,12 @@ private fun Composer(
                 slash.prefix?.let { prefix ->
                     load { addTextAtIndex(0, if (toText().isBlank()) prefix else "$prefix ") }
                 }
-                onSend(composeMessage(editor, whatsApp, mentions, slash.spec))
-                clear()
+                sendWritten(slash.spec)
             }
-            Slash.None -> {
-                onSend(composeMessage(editor, whatsApp, mentions, null))
-                clear()
-            }
+            Slash.None -> sendWritten(null)
         }
     }
-    var confirmOnce by remember { mutableStateOf(false) }
-    if (confirmOnce && onSendViewOnce != null) {
-        val measurer = rememberTextMeasurer()
-        AlertDialog(
-            onDismissRequest = { confirmOnce = false },
-            title = { Text(stringResource(Res.string.composer_view_once_image)) },
-            text = { Text(stringResource(Res.string.composer_view_once_image_detail)) },
-            dismissButton = {
-                TextButton(onClick = { confirmOnce = false }) { Text(stringResource(Res.string.action_cancel)) }
-            },
-            confirmButton = {
-                TextButton(onClick = {
-                    confirmOnce = false
-                    val original = text
-                    val image = viewOnceTextImage(original, measurer)
-                    if (image == null) {
-                        onNotice(Res.string.composer_view_once_image_too_long.with())
-                    } else {
-                        sendingOnce = true
-                        commandScope.launch {
-                            try {
-                                if (onSendViewOnce(image) && editor.toText() == original) clear()
-                            } finally {
-                                sendingOnce = false
-                            }
-                        }
-                    }
-                }) { Text(stringResource(Res.string.composer_send)) }
-            },
-        )
-    }
-    // "Send later" (hold Send): the message as it would be sent, at the time picked.
+    // "Send later" (Send's menu): the message as it would be sent, at the time picked.
     var scheduling by remember { mutableStateOf(false) }
     val scheduleWith: (Long, (ComposedMessage) -> Unit) -> Unit = schedule@{ at, deliver ->
         if (text.isBlank() || onSchedule == null) return@schedule
@@ -2753,15 +2754,24 @@ private fun Composer(
             onNotice(Res.string.composer_only_admins.with())
             return@schedule
         }
+        val deliverWritten = { command: CommandSpec? ->
+            val written = editor.toText()
+            when {
+                !once -> deliver(composeMessage(editor, whatsApp, mentions, command))
+                // The photo is made when it's due: too late to shorten the text.
+                !services.mediaTools.fitsViewOnce(written) -> onNotice(Res.string.composer_view_once_image_too_long.with())
+                else -> deliver(ComposedMessage(written, html = null, markdown = false, emote = false, mentions = emptyList()))
+            }
+        }
         when (val slash = parseSlash(text.trim(), whatsApp, mentions)) {
             is Slash.Send -> {
                 load { removeTextRange(TextRange(0, slash.length.coerceAtMost(annotatedString.text.length))) }
                 slash.prefix?.let { prefix ->
                     load { addTextAtIndex(0, if (toText().isBlank()) prefix else "$prefix ") }
                 }
-                deliver(composeMessage(editor, whatsApp, mentions, slash.spec))
+                deliverWritten(slash.spec)
             }
-            Slash.None -> deliver(composeMessage(editor, whatsApp, mentions, null))
+            Slash.None -> deliverWritten(null)
             else -> onNotice(Res.string.schedule_command.with())
         }
     }
@@ -2770,7 +2780,8 @@ private fun Composer(
             onPick = { at ->
                 scheduling = false
                 scheduleWith(at) { message ->
-                    onSchedule?.invoke(message, at)
+                    onSchedule?.invoke(message, at, once)
+                    viewOnce = false
                     clear()
                 }
             },
@@ -2781,8 +2792,12 @@ private fun Composer(
                     scheduleWith(at) { message -> commandScope.launch { if (send(message, at)) clear() } }
                 }
             },
-            // WhatsApp's scheduled messages can't answer one.
-            whatsAppUnavailable = replyTo != null,
+            // WhatsApp's scheduled messages are text only, and can't answer one.
+            whatsAppUnavailable = when {
+                once -> Res.string.schedule_whatsapp_view_once
+                replyTo != null -> Res.string.schedule_whatsapp_reply
+                else -> null
+            },
         )
     }
     Column(
@@ -2882,65 +2897,68 @@ private fun Composer(
                 AcceptKeyboardImages(onImage = onKeyboardImage, modifier = Modifier.weight(1f)) {
                     var layout by remember { mutableStateOf<androidx.compose.ui.text.TextLayoutResult?>(null) }
                     val quoteBar = colors.outline
-                    BasicRichTextEditor(
-                        state = editor,
-                        textStyle = MaterialTheme.typography.bodyLarge.copy(color = colors.onSurface),
-                        cursorBrush = SolidColor(colors.primary),
-                        maxLines = 6,
-                        // Enter sends: the keyboard shows a Send key instead of a new line.
-                        keyboardOptions = KeyboardOptions(
-                            capitalization = KeyboardCapitalization.Sentences,
-                            imeAction = if (enterSends) ImeAction.Send else ImeAction.Default,
-                        ),
-                        keyboardActions = KeyboardActions(onSend = { send() }),
-                        onTextLayout = { layout = it },
-                        contentPadding = PaddingValues(horizontal = 16.dp, vertical = 10.dp),
-                        modifier = Modifier
-                            .fillMaxWidth()
-                            .focusRequester(focus)
-                            .suggestionKeys(
-                                count = picks.size,
-                                onMove = { step -> highlighted = (highlight + step).mod(picks.size) },
-                                onPick = { picks.getOrNull(highlight)?.invoke() },
-                            )
-                            // Esc drops the highlight, reply or edit; ↑ past the text goes through the
-                            // messages above.
-                            .composerKeys(
-                                onEscape = when {
-                                    editing != null -> onCancelEdit
-                                    replyTo != null || target != null -> onCancelReply
-                                    else -> null
-                                },
-                                onWalk = onWalk.takeIf { editing == null },
-                                walking = target != null,
-                                atStart = { editor.annotatedString.text.isEmpty() || (editor.selection.collapsed && editor.selection.start == 0) },
-                                empty = { editor.annotatedString.text.isBlank() },
-                                onMenu = onTargetMenu,
-                                onPage = onPage,
-                            )
-                            .sendOnEnter(enterSends, onNewLine = { editor.insertAtCursor("\n") }, onSend = send)
-                            .pasteFiles(onPasteFiles)
-                            // Bold, italic, … over selected text.
-                            .formattingMenu(editor, formatLabels),
-                        decorationBox = { field ->
-                            Box(
-                                contentAlignment = Alignment.CenterStart,
-                                modifier = Modifier
-                                    .heightIn(min = 44.dp)
-                                    .border(1.dp, colors.outlineVariant, RoundedCornerShape(22.dp))
-                                    .padding(horizontal = 16.dp, vertical = 10.dp),
-                            ) {
-                                if (text.isEmpty()) {
-                                    Text(
-                                        stringResource(if (onlyAdmins) Res.string.composer_only_admins_hint else Res.string.composer_placeholder),
-                                        style = MaterialTheme.typography.bodyLarge,
-                                        color = colors.onSurfaceVariant,
-                                    )
+                    // Pasted text, without what Windows puts before copied HTML.
+                    PlainHtmlClipboard {
+                        BasicRichTextEditor(
+                            state = editor,
+                            textStyle = MaterialTheme.typography.bodyLarge.copy(color = colors.onSurface),
+                            cursorBrush = SolidColor(colors.primary),
+                            maxLines = 6,
+                            // Enter sends: the keyboard shows a Send key instead of a new line.
+                            keyboardOptions = KeyboardOptions(
+                                capitalization = KeyboardCapitalization.Sentences,
+                                imeAction = if (enterSends) ImeAction.Send else ImeAction.Default,
+                            ),
+                            keyboardActions = KeyboardActions(onSend = { send() }),
+                            onTextLayout = { layout = it },
+                            contentPadding = PaddingValues(horizontal = 16.dp, vertical = 10.dp),
+                            modifier = Modifier
+                                .fillMaxWidth()
+                                .focusRequester(focus)
+                                .suggestionKeys(
+                                    count = picks.size,
+                                    onMove = { step -> highlighted = (highlight + step).mod(picks.size) },
+                                    onPick = { picks.getOrNull(highlight)?.invoke() },
+                                )
+                                // Esc drops the highlight, reply or edit; ↑ past the text goes through the
+                                // messages above.
+                                .composerKeys(
+                                    onEscape = when {
+                                        editing != null -> onCancelEdit
+                                        replyTo != null || target != null -> onCancelReply
+                                        else -> null
+                                    },
+                                    onWalk = onWalk.takeIf { editing == null },
+                                    walking = target != null,
+                                    atStart = { editor.annotatedString.text.isEmpty() || (editor.selection.collapsed && editor.selection.start == 0) },
+                                    empty = { editor.annotatedString.text.isBlank() },
+                                    onMenu = onTargetMenu,
+                                    onPage = onPage,
+                                )
+                                .sendOnEnter(enterSends, onNewLine = { editor.insertAtCursor("\n") }, onSend = send)
+                                .pasteFiles(onPasteFiles)
+                                // Bold, italic, … over selected text.
+                                .formattingMenu(editor, formatLabels),
+                            decorationBox = { field ->
+                                Box(
+                                    contentAlignment = Alignment.CenterStart,
+                                    modifier = Modifier
+                                        .heightIn(min = 44.dp)
+                                        .border(1.dp, colors.outlineVariant, RoundedCornerShape(22.dp))
+                                        .padding(horizontal = 16.dp, vertical = 10.dp),
+                                ) {
+                                    if (text.isEmpty()) {
+                                        Text(
+                                            stringResource(if (onlyAdmins) Res.string.composer_only_admins_hint else Res.string.composer_placeholder),
+                                            style = MaterialTheme.typography.bodyLarge,
+                                            color = colors.onSurfaceVariant,
+                                        )
+                                    }
+                                    Box(Modifier.clipToBounds().drawBehind { drawQuoteBars(editor, layout, quoteBar) }) { field() }
                                 }
-                                Box(Modifier.clipToBounds().drawBehind { drawQuoteBars(editor, layout, quoteBar) }) { field() }
-                            }
-                        },
-                    )
+                            },
+                        )
+                    }
                 }
             }
             if (desktopRecording && recording) {
@@ -2956,54 +2974,16 @@ private fun Composer(
             } else if ((onlyAdmins || textOnly) && text.isBlank() && editing == null) {
                 // No voice messages either (where only admins write, the field is for commands).
             } else if (text.isNotBlank() || editing != null) {
-                // Tap sends; hold to send later.
-                val haptics = LocalHapticFeedback.current
-                val canSchedule = onSchedule != null && editing == null
                 val desktop = LocalApp.current.platform.mouseAndKeyboard
-                if (onSendViewOnce != null && !onlyAdmins && editing == null) {
-                    IconButton(
-                        onClick = { confirmOnce = true },
-                        enabled = !sendingOnce,
-                        modifier = Modifier.size(32.dp, 44.dp),
-                    ) {
-                        Icon(painterResource(Res.drawable.ic_view_once), stringResource(Res.string.composer_view_once_image))
-                    }
-                }
-                if (desktop && canSchedule) {
-                    IconButton(onClick = { scheduling = true }, modifier = Modifier.size(32.dp, 44.dp)) {
-                        Icon(Icons.Default.KeyboardArrowDown, stringResource(Res.string.schedule_title))
-                    }
-                }
-                Box(
-                    contentAlignment = Alignment.Center,
-                    modifier = Modifier
-                        .padding(start = 8.dp)
-                        .size(44.dp)
-                        .clip(CircleShape)
-                        .background(colors.primary)
-                        // Right-click: schedule, as a long press does.
-                        .onSecondaryClick(if (canSchedule) ({ scheduling = true }) else null)
-                        .combinedClickable(
-                            onClickLabel = stringResource(Res.string.composer_send),
-                            onLongClickLabel = if (canSchedule && !desktop) stringResource(Res.string.schedule_title) else null,
-                            onLongClick = if (canSchedule && !desktop) {
-                                {
-                                    haptics.performHapticFeedback(HapticFeedbackType.LongPress)
-                                    scheduling = true
-                                }
-                            } else {
-                                null
-                            },
-                            onClick = send,
-                        ),
-                ) {
-                    Icon(
-                        Icons.AutoMirrored.Filled.Send,
-                        stringResource(Res.string.composer_send),
-                        tint = colors.onPrimary,
-                        modifier = Modifier.size(20.dp),
-                    )
-                }
+                SendButton(
+                    onSend = send,
+                    onSchedule = if (onSchedule != null && editing == null) ({ scheduling = true }) else null,
+                    onViewOnce = if (canViewOnce) ({ viewOnce = it }) else null,
+                    viewOnce = once,
+                    sending = sendingOnce,
+                    desktop = desktop,
+                    keepCursor = { val _ = runCatching { focus.requestFocus() } },
+                )
             } else if (desktopRecording) {
                 IconButton(onClick = {
                     if (!micPermission.granted) {

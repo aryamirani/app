@@ -19,6 +19,7 @@ import androidx.compose.ui.unit.dp
 import chat.estuary.app.LocalApp
 import chat.estuary.platform.SystemBarsAppearance
 import chat.estuary.platform.systemColorScheme
+import chat.estuary.ui.common.FocusRings
 import chat.estuary.ui.common.ProvideAccountLooks
 import kotlinx.coroutines.flow.MutableStateFlow
 
@@ -71,7 +72,7 @@ fun EstuaryTheme(content: @Composable () -> Unit) {
             typography = typography,
             shapes = EstuaryShapes,
         ) {
-            ProvideAccountLooks(content)
+            FocusRings { ProvideAccountLooks(content) }
         }
     }
 }

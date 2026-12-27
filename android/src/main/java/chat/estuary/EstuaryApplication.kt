@@ -4,6 +4,8 @@ import chat.estuary.ui.settings.AndroidSettings
 import chat.estuary.ui.timeline.AndroidMapViews
 import chat.estuary.ui.timeline.MapViews
 import chat.estuary.ui.timeline.LiveLocationSharing
+import chat.estuary.service.AppStop
+import chat.estuary.ui.media.sendViewOnce
 import chat.estuary.service.LiveLocationService
 import chat.estuary.backup.AndroidBackup
 import chat.estuary.ui.create.AndroidQrScanner
@@ -150,6 +152,9 @@ class EstuaryApplication : Application(), SingletonImageLoader.Factory, AppServi
         override fun release(after: kotlin.time.Duration) = SyncService.release(this@EstuaryApplication, after)
     }
 
+    /** "Stop Estuary" (Settings › Background). */
+    val appStop: AppStop by lazy { AppStop(this) }
+
     /** The app lock (Settings › Privacy); created in [onCreate], on the main thread. */
     lateinit var appLock: AppLock
         private set
@@ -181,7 +186,9 @@ class EstuaryApplication : Application(), SingletonImageLoader.Factory, AppServi
 
     override val pollDrafts: PollDrafts by lazy { PollDrafts(store("poll_drafts")) }
 
-    override val scheduled: ScheduledMessages by lazy { ScheduledMessages(store("scheduled_messages"), core, AlarmWakeups(this)) }
+    override val scheduled: ScheduledMessages by lazy {
+        ScheduledMessages(store("scheduled_messages"), core, AlarmWakeups(this), mediaTools::sendViewOnce)
+    }
 
     override fun preferences(name: String): KeyValueStore = store(name)
 
@@ -237,6 +244,23 @@ class EstuaryApplication : Application(), SingletonImageLoader.Factory, AppServi
         ProcessLifecycleOwner.get().lifecycle.addObserver(object : DefaultLifecycleObserver {
             override fun onStop(owner: LifecycleOwner) = chatLock.relock()
         })
+        // Started by a push, an alarm or the phone's restart after the user stopped the app: it
+        // waits for a screen ([onOpened]).
+        if (!appStop.stopped) startWork()
+    }
+
+    /** A screen of the app opens (on the main thread): it runs again if the user had stopped it. */
+    fun onOpened() {
+        appStop.opened()
+        startWork()
+    }
+
+    private var working = false
+
+    /** Connections, notifications and what else runs with the app, once: this starts the core. */
+    private fun startWork() {
+        if (working) return
+        working = true
         followNetworkChatLocks()
         phonebook.start(appScope)
         // Matrix calls others start (rings only while Matrix calls are on).

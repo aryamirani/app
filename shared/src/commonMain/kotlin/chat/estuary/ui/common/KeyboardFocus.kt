@@ -7,8 +7,14 @@ import androidx.compose.ui.focus.FocusRequester
 import androidx.compose.foundation.focusGroup
 import androidx.compose.ui.focus.focusRequester
 import androidx.compose.foundation.shape.RoundedCornerShape
+import androidx.compose.material3.ExperimentalMaterial3Api
+import androidx.compose.material3.LocalRippleConfiguration
+import androidx.compose.material3.LocalRippleThemeConfiguration
 import androidx.compose.material3.MaterialTheme
+import androidx.compose.material3.RippleConfiguration
+import androidx.compose.material3.RippleDefaults
 import androidx.compose.runtime.Composable
+import androidx.compose.runtime.CompositionLocalProvider
 import androidx.compose.runtime.LaunchedEffect
 import androidx.compose.runtime.getValue
 import androidx.compose.runtime.mutableStateOf
@@ -18,6 +24,7 @@ import androidx.compose.runtime.withFrameNanos
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.focus.FocusDirection
 import androidx.compose.ui.focus.onFocusChanged
+import androidx.compose.ui.graphics.Color
 import androidx.compose.ui.graphics.Shape
 import androidx.compose.ui.input.InputMode
 import androidx.compose.ui.input.key.Key
@@ -35,6 +42,40 @@ import androidx.compose.ui.unit.dp
 
 // Getting around with a keyboard: arrow keys between options, the first one focused when a
 // pop-up opens, and a ring on what has focus where nothing else shows it.
+
+/**
+ * Whether the user last got around with the keyboard (Tab, the arrow keys, F6), not the mouse.
+ * The desktop app keeps it; `null` on phones, where nothing has focus while the screen is touched.
+ */
+object KeyboardUse {
+    var recent by mutableStateOf<Boolean?>(null)
+}
+
+/**
+ * The desktop: buttons and rows in [content] show that they have focus with a ring, and only
+ * while the keyboard is used, as browsers do. A click gives focus too, and so can a window that
+ * opens: Material's shade for it looked as if the button was chosen, and stayed.
+ */
+@OptIn(ExperimentalMaterial3Api::class)
+@Composable
+fun FocusRings(content: @Composable () -> Unit) {
+    val recent = KeyboardUse.recent
+    if (recent == null) {
+        content()
+        return
+    }
+    CompositionLocalProvider(
+        LocalRippleThemeConfiguration provides RippleDefaults.InsetFocusRingThemeConfiguration,
+        LocalRippleConfiguration provides if (recent) ShownRing else HiddenRing,
+        content = content,
+    )
+}
+
+@OptIn(ExperimentalMaterial3Api::class)
+private val ShownRing = RippleConfiguration()
+
+@OptIn(ExperimentalMaterial3Api::class)
+private val HiddenRing = RippleConfiguration(focus = RippleConfiguration.Focus.InsetRing(Color.Transparent, Color.Transparent))
 
 /**
  * The arrow keys move focus between the focusable things inside (a list of options, a row of

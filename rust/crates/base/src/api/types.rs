@@ -261,6 +261,21 @@ pub struct TimelineEvent {
     /// How many saw it, where the network says (WhatsApp channel posts fetched from the server).
     #[uniffi(default = None)]
     pub views: Option<u64>,
+    /// A deleted message ([`MessageBody::Redacted`]): who deleted it or why, if there's more to
+    /// say than that its sender did.
+    #[uniffi(default = None)]
+    pub deletion: Option<Deletion>,
+}
+
+/// Who deleted a message, and why.
+#[derive(Debug, Clone, PartialEq, estuary_ffi::Record)]
+pub struct Deletion {
+    /// The admin or moderator who did, by name; `None` if it was the sender (or nobody says).
+    pub by: Option<String>,
+    /// That was the user.
+    pub by_you: bool,
+    /// Why, in their words (Matrix).
+    pub reason: Option<String>,
 }
 
 /// The original of a forwarded message: its chat (a Matrix room id) and event id.

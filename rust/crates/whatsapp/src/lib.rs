@@ -1509,7 +1509,7 @@ impl WhatsAppNetwork {
                     && !matches!(
                         body,
                         StoredBody::Pending
-                            | StoredBody::Revoked
+                            | StoredBody::Revoked { .. }
                             | StoredBody::Unsupported { .. }
                             | StoredBody::Scheduled { .. }
                     ))
@@ -1586,10 +1586,17 @@ impl WhatsAppNetwork {
                 // The server says it's a group admin's: they may delete (not edit) anyone's.
                 let by_admin = is_group
                     && info.edit == whatsapp_rust::wacore::types::message::EditAttribute::AdminRevoke;
-                let author = if by_admin { None } else { self.must_be_by(info, &chat).await? };
+                let (author, by) = if !by_admin {
+                    (self.must_be_by(info, &chat).await?, None)
+                } else if source.is_from_me {
+                    (None, Some(self.own_id().await?))
+                } else {
+                    let admin = self.identity(&source.sender, source.sender_alt.as_ref());
+                    (None, Some(admin.await?))
+                };
                 let revoked = self
                     .store
-                    .edit(&chat, &target, author, StoredBody::Revoked)
+                    .edit(&chat, &target, author, StoredBody::Revoked { by })
                     .await?;
                 if revoked && self.removed.receiver_count() > 0 {
                     let _ = self.removed.send(estuary_base::api::types::RemovedMessage {
@@ -1903,7 +1910,7 @@ impl WhatsAppNetwork {
             return;
         };
         let body = match &quoted.body {
-            StoredBody::Pending | StoredBody::Revoked => None,
+            StoredBody::Pending | StoredBody::Revoked { .. } => None,
             body => {
                 let names = mentions::names_for(&self.store, mentions::wanted([body])).await;
                 Some(mentions::shown_body(body, Some((chat, target)), &names))
@@ -3951,8 +3958,9 @@ impl WhatsAppNetwork {
     /// Deletes message `id` for everyone.
     pub(crate) async fn revoke(&self, chat: &str, id: &str) -> Result<(), CoreError> {
         self.revoke_on_wire(chat, id).await?;
+        let by = self.own_id().await.ok();
         self.store
-            .edit(chat, id, None, StoredBody::Revoked)
+            .edit(chat, id, None, StoredBody::Revoked { by })
             .await
             .map(drop)
     }
@@ -5474,7 +5482,7 @@ mod tests {
         receive(&network, by("s"), EditAttribute::AdminRevoke, edit("pay M"), None).await;
         assert_eq!(bodies(&network, GROUP).await, [row("b", BOB, text("pay B"))]);
         receive(&network, by("w"), EditAttribute::AdminRevoke, revoke("b"), None).await;
-        assert_eq!(bodies(&network, GROUP).await, [row("b", BOB, StoredBody::Revoked)]);
+        assert_eq!(bodies(&network, GROUP).await, [row("b", BOB, StoredBody::Revoked { by: Some(MALLORY.into()) })]);
         assert!(removed.try_recv().is_ok());
 
         // A direct chat: the other person can't touch the user's message, the user can.
@@ -5484,7 +5492,7 @@ mod tests {
         }
         assert_eq!(bodies(&network, BOB).await, [row("mine", "me", text("no"))]);
         receive(&network, (BOB, "me", "u"), EditAttribute::SenderRevoke, revoke("mine"), None).await;
-        assert_eq!(bodies(&network, BOB).await, [row("mine", "me", StoredBody::Revoked)]);
+        assert_eq!(bodies(&network, BOB).await, [row("mine", "me", StoredBody::Revoked { by: None })]);
     }
 
     #[tokio::test]

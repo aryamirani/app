@@ -494,22 +494,24 @@ fun sendDrafts(app: AppServices, chat: ChatRef, drafts: List<Draft>, hd: Boolean
     }
 }
 
-/** Send the rendered text with no plaintext caption or reusable outgoing file. */
+/** Sends [text] as a photo that opens once, without its text beside it or a file left here; `true` once sent. */
 internal suspend fun sendViewOnceText(
     app: AppServices,
     chat: ChatRef,
-    image: ImageBitmap,
+    text: String,
     reply: ReplyTarget?,
     thread: String?,
 ): Boolean {
     val upload = try {
-        app.mediaTools.prepare("view-once-text.jpg", null, true, image, null)
-            .copy(viewOnce = true)
-            .replying(reply)
+        app.mediaTools.viewOnceText(text, reply)
     } catch (e: CancellationException) {
         throw e
     } catch (_: Exception) {
         app.platform.toast(Res.string.media_prepare_failed, long = true)
+        return false
+    }
+    if (upload == null) {
+        app.platform.toast(Res.string.composer_view_once_image_too_long, long = true)
         return false
     }
     return try {
@@ -525,8 +527,7 @@ internal suspend fun sendViewOnceText(
         toast(app, e.userMessage())
         false
     } finally {
-        app.platform.deleteFile(upload.path)
-        upload.thumbnailPath?.let(app.platform::deleteFile)
+        app.mediaTools.discard(upload)
     }
 }
 

@@ -37,7 +37,7 @@ use super::{
 };
 use estuary_base::{
     api::types::{
-        EventContent, MessageBody, PersonPresence, ReactionGroup, Reactor, ReadReceipt,
+        Deletion, EventContent, MessageBody, PersonPresence, ReactionGroup, Reactor, ReadReceipt,
         ReplyPreview, SendState, TypingActivity,
         StateChange, ThreadInfo,
         TimelineDiff, TimelineEvent, TimelineItem, TimelineItemContent,
@@ -633,7 +633,8 @@ impl NetworkTimeline for WhatsAppTimeline {
         self.network()?.edit_text(&self.chat, event_id, body).await
     }
 
-    async fn delete(&self, event_id: &str) -> Result<(), CoreError> {
+    /// WhatsApp has no reasons for deletions.
+    async fn delete(&self, event_id: &str, _reason: Option<&str>) -> Result<(), CoreError> {
         self.network()?.revoke(&self.chat, event_id).await
     }
 
@@ -871,6 +872,7 @@ fn build_items(
                     is_group,
                     read_by.remove(row.id.as_str()).unwrap_or_default(),
                     reactions_of.remove(row.id.as_str()).unwrap_or_default(),
+                    own,
                     names,
                 ),
             },
@@ -891,6 +893,9 @@ fn people_shown(
     for row in rows.iter().chain(threads.iter().map(|thread| &thread.latest)) {
         people.insert(row.sender.clone());
         people.extend(row.reply_to.as_ref().and_then(|reply| reply.sender.clone()));
+        if let StoredBody::Revoked { by } = &row.body {
+            people.extend(by.clone());
+        }
     }
     people.extend(receipts.iter().map(|receipt| receipt.reader.clone()));
     people.extend(reactions.iter().map(|reaction| reaction.sender.clone()));
@@ -1110,6 +1115,7 @@ fn event(
     is_group: bool,
     read_by: Vec<ReadReceipt>,
     reactions: Vec<ReactionGroup>,
+    own: Option<&str>,
     names: &MentionNames,
 ) -> TimelineEvent {
     let sent = matches!(row.status, Status::Sent | Status::Delivered | Status::Read);
@@ -1119,7 +1125,7 @@ fn event(
         row.body,
         StoredBody::Pending
             | StoredBody::Scheduled { .. }
-            | StoredBody::Revoked
+            | StoredBody::Revoked { .. }
             | StoredBody::Group { .. }
             | StoredBody::Call { .. }
     );
@@ -1137,6 +1143,18 @@ fn event(
     TimelineEvent {
         // Channel posts get theirs from `channels::apply_counts`.
         views: None,
+        // An admin who deletes their own message is just its sender.
+        deletion: match &row.body {
+            StoredBody::Revoked { by: Some(by) } if *by != row.sender => {
+                let by_you = own == Some(by.as_str());
+                (!(by_you && row.from_me)).then(|| Deletion {
+                    by: Some(names.label_of(by)),
+                    by_you,
+                    reason: None,
+                })
+            }
+            _ => None,
+        },
         is_forwarded: row.forwarded > 0,
         // Set by `mark_mentions_you`, which knows the user's ids.
         mentions_you: false,
@@ -1293,6 +1311,32 @@ mod tests {
         };
         assert_eq!(event.sender_name.as_deref(), Some("+15551234567"));
         assert_eq!(event.send_state, SendState::Sent);
+    }
+
+    #[test]
+    fn a_deleted_message_says_which_admin_did() {
+        let deleted = |id: &str, by: Option<&str>| MessageRow {
+            body: StoredBody::Revoked { by: by.map(Into::into) },
+            ..row(id, 1000)
+        };
+        let sender = row("a", 0).sender;
+        let admin = "15557654321@s.whatsapp.net";
+        let rows = [
+            deleted("a", None),
+            deleted("b", Some(&sender)),
+            deleted("c", Some(admin)),
+            deleted("d", Some("me")),
+        ];
+        let items = build_items("g@g.us", &rows, true, &[], &[], Some("me"), &MentionNames::default());
+        let deletions: Vec<_> = items
+            .into_iter()
+            .filter_map(|item| match item.content {
+                TimelineItemContent::Event { event } => Some(event.deletion.map(|d| (d.by, d.by_you))),
+                _ => None,
+            })
+            .collect();
+        let by = |name: &str, you| Some((Some(name.to_owned()), you));
+        assert_eq!(deletions, [None, None, by("+15557654321", false), by("me", true)]);
     }
 
     #[test]

@@ -237,9 +237,32 @@ class DesktopPlatform(private val scope: CoroutineScope, private val dataDir: Fi
         }
     }
 
-    override fun openFile(path: String, mimeType: String?) {
+    /**
+     * Opens a copy under the file's own name: the app's files have names without an extension, by
+     * which Windows and macOS choose the app (Windows asked which one each time). A program isn't
+     * started by a click in a chat: it's saved, and can be opened from there.
+     */
+    override fun openFile(path: String, mimeType: String?, filename: String?) {
         scope.launch(Dispatchers.IO) {
-            if (!systemOpen(path, file = true)) toast(Res.string.media_no_app)
+            val name = savedName(path, mimeType, filename)
+            if (isProgram(name)) {
+                saveForUser(path, mimeType, name)
+                return@launch
+            }
+            val copy = runCatching { copyInto(opened, File(path), name, ::markDownloaded) }.getOrNull()
+            if (copy == null || !systemOpen(copy.path, file = true)) toast(Res.string.media_no_app)
+        }
+    }
+
+    /** The copies [openFile] makes; those of earlier days go when the first one is made. */
+    private val opened by lazy {
+        val dayAgo = System.currentTimeMillis() - 24 * 60 * 60 * 1000
+        File(cacheDir, "core/opened").apply { listFiles()?.forEach { if (it.lastModified() < dayAgo) it.delete() } }
+    }
+
+    private fun openSaved(file: File) {
+        scope.launch(Dispatchers.IO) {
+            if (!systemOpen(file.path, file = true)) toast(Res.string.media_no_app)
         }
     }
 
@@ -286,7 +309,7 @@ class DesktopPlatform(private val scope: CoroutineScope, private val dataDir: Fi
             long = true,
             actions = listOf(
                 ToastQueue.Action(getString(Res.string.media_show_in_folder)) { reveal(saved) },
-                ToastQueue.Action(getString(Res.string.media_open_file)) { openFile(saved.path, mimeType) },
+                ToastQueue.Action(getString(Res.string.media_open_file)) { openSaved(saved) },
             ),
         )
     }

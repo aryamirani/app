@@ -472,6 +472,9 @@ pub(crate) fn wanted<'a>(bodies: impl IntoIterator<Item = &'a StoredBody>) -> Wa
         } else if let StoredBody::Poll { added_by, .. } = body {
             // Who added answers to a poll.
             wanted.people.extend(added_by.values().cloned());
+        } else if let StoredBody::Revoked { by: Some(by) } = body {
+            // The admin who deleted it.
+            wanted.people.push(by.clone());
         } else if let StoredBody::Event { responses, .. } = body {
             // Who answered an event.
             wanted.people.extend(responses.keys().cloned());

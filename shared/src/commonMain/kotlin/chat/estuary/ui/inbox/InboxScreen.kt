@@ -118,13 +118,18 @@ import chat.estuary.core.CoreException
 import chat.estuary.core.ChatList
 import chat.estuary.core.InboxQuery
 import chat.estuary.core.inboxFlow
-import androidx.compose.material3.AlertDialog
-import androidx.compose.material.icons.filled.Done
+import androidx.compose.material3.PlainTooltip
+import androidx.compose.material3.TooltipAnchorPosition
+import androidx.compose.material3.TooltipBox
+import androidx.compose.material3.TooltipDefaults
+import androidx.compose.material3.rememberTooltipState
+import chat.estuary.ui.common.SheetDialog
 import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.flow.first
 import kotlinx.coroutines.delay
 import chat.estuary.ui.notices.InboxNotices
 import chat.estuary.ui.notices.NoticeActions
+import org.jetbrains.compose.resources.painterResource
 import org.jetbrains.compose.resources.stringResource
 
 /**
@@ -177,7 +182,7 @@ fun ChatsTab(
     var confirmReadAll by remember { mutableStateOf(false) }
     var markingAllRead by remember { mutableStateOf(false) }
     if (confirmReadAll) {
-        AlertDialog(
+        SheetDialog(
             onDismissRequest = { confirmReadAll = false },
             title = { Text(stringResource(Res.string.inbox_mark_all_read)) },
             text = { Text(stringResource(Res.string.inbox_mark_all_read_confirm)) },
@@ -281,9 +286,7 @@ fun ChatsTab(
                     )
                 },
                 actions = {
-                    IconButton(enabled = !markingAllRead, onClick = { confirmReadAll = true }) {
-                        Icon(Icons.Default.Done, stringResource(Res.string.inbox_mark_all_read))
-                    }
+                    MarkAllReadButton(enabled = !markingAllRead, onClick = { confirmReadAll = true })
                     if (desktop) {
                         // The desktop: the filters behind a button at the right, not a row of chips
                         // (and Settings is on the rail).
@@ -515,6 +518,20 @@ private fun AccountButton(account: Account?, onClick: () -> Unit, modifier: Modi
             .clickable(role = Role.Button, onClick = onClick)
             .semantics { contentDescription = description },
     )
+}
+
+/** The double tick: marks every chat read ([onClick] asks first). */
+@OptIn(ExperimentalMaterial3Api::class)
+@Composable
+private fun MarkAllReadButton(enabled: Boolean, onClick: () -> Unit) {
+    val label = stringResource(Res.string.inbox_mark_all_read)
+    TooltipBox(
+        positionProvider = TooltipDefaults.rememberTooltipPositionProvider(TooltipAnchorPosition.Below),
+        state = rememberTooltipState(),
+        tooltip = { PlainTooltip { Text(label) } },
+    ) {
+        IconButton(onClick = onClick, enabled = enabled) { Icon(painterResource(Res.drawable.ic_done_all), label) }
+    }
 }
 
 /**

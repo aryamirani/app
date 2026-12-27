@@ -51,4 +51,5 @@
     <string name="ci_make_admin">Make admin</string>
     <string name="ci_make_moderator">Make moderator</string>
     <string name="ci_make_member">Make regular member</string>
+    <string name="share_empty">There’s nothing Estuary can share from this app.</string>
 </resources>

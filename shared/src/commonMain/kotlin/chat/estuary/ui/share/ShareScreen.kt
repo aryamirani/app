@@ -5,6 +5,7 @@ import androidx.compose.runtime.getValue
 import androidx.compose.runtime.setValue
 import chat.estuary.ui.common.with
 import chat.estuary.platform.toast
+import chat.estuary.privacy.ChatLock
 import chat.estuary.app.LocalApp
 import androidx.compose.foundation.clickable
 import androidx.compose.foundation.horizontalScroll
@@ -80,35 +81,44 @@ import org.jetbrains.compose.resources.stringResource
 fun ShareScreen(onBack: () -> Unit, onOpenChat: (ChatSummary) -> Unit, modifier: Modifier = Modifier) {
     val platform = LocalApp.current.platform
     val app = LocalApp.current
-    val share = remember { app.activeShare }
+    val activeShare by app.activeShare.collectAsStateWithLifecycle()
+    val share = activeShare
     if (share == null) {
         // Nothing to share any more (e.g. the app was restarted on this screen).
         LaunchedEffect(Unit) { onBack() }
         return
     }
-    var query by remember { mutableStateOf("") }
-    val chosen = remember { mutableStateListOf<ChatSummary>() }
+    val lockedChats by app.chatLock.chats.collectAsStateWithLifecycle()
+    val unlocked by app.chatLock.unlocked.collectAsStateWithLifecycle()
+    val canShareTo: (ChatSummary) -> Boolean = { chat ->
+        chat.invite == null && (unlocked || ChatLock.key(chat.chat) !in lockedChats)
+    }
+    var query by remember(share) { mutableStateOf("") }
+    val chosen = remember(share) { mutableStateListOf<ChatSummary>() }
     val chatsFlow = remember(query) {
         flow { emitAll(app.core.get().inboxFlow(InboxQuery(name = query.ifBlank { null }), 100)) }
     }
     val page by chatsFlow.collectAsStateWithLifecycle(initialValue = null)
+    val targets = chosen.filter(canShareTo)
     Scaffold(
         modifier = modifier,
         topBar = {
             TopAppBar(
                 navigationIcon = {
-                    IconButton(onClick = onBack) { Icon(Icons.AutoMirrored.Filled.ArrowBack, stringResource(Res.string.action_back)) }
+                    IconButton(onClick = {
+                        app.activeShare.value = null
+                        onBack()
+                    }) { Icon(Icons.AutoMirrored.Filled.ArrowBack, stringResource(Res.string.action_back)) }
                 },
                 title = { Text(stringResource(Res.string.share_to)) },
             )
         },
         floatingActionButton = {
-            if (chosen.isNotEmpty()) {
-                val one = chosen.size == 1
+            if (targets.isNotEmpty()) {
+                val one = targets.size == 1
                 ExtendedFloatingActionButton(
                     onClick = {
-                        val targets = chosen.toList()
-                        app.activeShare = null
+                        app.activeShare.value = null
                         if (one) {
                             deliverToChat(app, targets.single().chat, share)
                             onOpenChat(targets.single())
@@ -122,7 +132,7 @@ fun ShareScreen(onBack: () -> Unit, onOpenChat: (ChatSummary) -> Unit, modifier:
                     text = {
                         Text(
                             if (one) stringResource(Res.string.share_continue)
-                            else pluralStringResource(Res.plurals.share_send_n, chosen.size, chosen.size),
+                            else pluralStringResource(Res.plurals.share_send_n, targets.size, targets.size),
                         )
                     },
                 )
@@ -139,12 +149,12 @@ fun ShareScreen(onBack: () -> Unit, onOpenChat: (ChatSummary) -> Unit, modifier:
                 shape = RoundedCornerShape(24.dp),
                 modifier = Modifier.fillMaxWidth().padding(horizontal = 16.dp, vertical = 8.dp),
             )
-            if (chosen.isNotEmpty()) {
+            if (targets.isNotEmpty()) {
                 Row(
                     horizontalArrangement = Arrangement.spacedBy(6.dp),
                     modifier = Modifier.fillMaxWidth().horizontalScroll(rememberScrollState()).padding(horizontal = 16.dp),
                 ) {
-                    chosen.forEach { chat ->
+                    targets.forEach { chat ->
                         InputChip(
                             selected = true,
                             onClick = { chosen.removeAll { it.chat == chat.chat } },
@@ -155,7 +165,7 @@ fun ShareScreen(onBack: () -> Unit, onOpenChat: (ChatSummary) -> Unit, modifier:
                 }
             }
             LazyColumn(contentPadding = PaddingValues(bottom = 96.dp), modifier = Modifier.fillMaxSize()) {
-                items(page?.chats.orEmpty().filter { it.invite == null }, key = { "${it.chat.accountId}/${it.chat.id}" }) { chat ->
+                items(page?.chats.orEmpty().filter(canShareTo), key = { "${it.chat.accountId}/${it.chat.id}" }) { chat ->
                     val selected = chosen.any { it.chat == chat.chat }
                     Row(
                         verticalAlignment = Alignment.CenterVertically,

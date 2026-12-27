@@ -7,4 +7,4 @@ import chat.estuary.notifications.ChatTarget
  * picked from Direct Share (a conversation shortcut) instead of the app. [uris]: the files, as
  * URIs (`content:` on Android, `file:` on the desktop).
  */
-data class SharePayload(val text: String?, val uris: List<String>, val target: ChatTarget?)
+class SharePayload(val text: String?, val uris: List<String>, val target: ChatTarget?)

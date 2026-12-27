@@ -250,6 +250,11 @@ class NavViewModel(private val startRoute: Route, then: Route? = null) : ViewMod
         if (backStack.size > 1) backStack.removeAt(backStack.lastIndex)
     }
 
+    /** Closes [route] if it's open, whatever is on top now: safe to ask more than once. */
+    fun close(route: Route) {
+        if (backStack.size > 1) backStack.remove(route)
+    }
+
     /** Leaves the add-account flow, back to where it was started. */
     fun finishAddAccount() {
         backStack.removeAll {
@@ -287,7 +292,9 @@ fun MainNavigation(modifier: Modifier = Modifier) {
     val nav = rememberNav("nav:main", Route.Home) {
         val share = app.shareRequests.value
         if (share != null && share.target == null && app.consumeShare(share)) {
-            app.activeShare = share
+            app.activeShare.value = share
+            Route.Share
+        } else if (app.activeShare.value != null) {
             Route.Share
         } else {
             // The first account, just signed in to: its verification, before anything else.
@@ -325,6 +332,7 @@ fun MainNavigation(modifier: Modifier = Modifier) {
     LaunchedEffect(nav) {
         app.openChatRequests.filterNotNull().collect { target ->
             if (app.consumeOpenChat(target)) {
+                app.activeShare.value = null
                 nav.openChat(Route.Chat(target.chat, target.name, target.isDirect))
             }
         }
@@ -335,17 +343,17 @@ fun MainNavigation(modifier: Modifier = Modifier) {
             if (!app.consumeShare(share)) return@collect
             val target = share.target
             if (target != null) {
+                app.activeShare.value = null
                 deliverToChat(app, target.chat, share)
                 nav.openChat(Route.Chat(target.chat, target.name, target.isDirect))
             } else {
-                app.activeShare = share
-                nav.backStack.removeAll { it == Route.Share }
-                nav.push(Route.Share)
+                app.activeShare.value = share
+                nav.show(Route.Share)
             }
         }
     }
     // Questions of the app's own, one after another: not over signing in.
-    if (nav.backStack.none { it is Route.VerifyAfterSignIn }) {
+    if (nav.backStack.none { it is Route.VerifyAfterSignIn || it == Route.Share }) {
         app.platformSettings.StartupPrompts()
         val whatsNew by app.releaseNotes.pending.collectAsStateWithLifecycle()
         val crash by app.crashes.pending.collectAsStateWithLifecycle()
@@ -405,7 +413,10 @@ fun MainNavigation(modifier: Modifier = Modifier) {
     CompositionLocalProvider(LocalFocusRegions provides regions) {
     NavDisplay(
         backStack = nav.backStack,
-        onBack = nav::pop,
+        onBack = {
+            if (nav.backStack.lastOrNull() == Route.Share) app.activeShare.value = null
+            nav.pop()
+        },
         sceneStrategies = listOf(listDetail),
         entryDecorators = listOf(
             rememberSaveableStateHolderNavEntryDecorator(),
@@ -493,7 +504,9 @@ fun MainNavigation(modifier: Modifier = Modifier) {
                 ScanQrScreen(onBack = nav::pop, onOpenChat = nav::openChat)
             }
             entry<Route.Share>(metadata = pane) {
-                ShareScreen(onBack = nav::pop, onOpenChat = nav::openChat)
+                // Not pop(): the share ends as its chat opens, and this screen, on its way out, sees
+                // there's nothing left to share and closes itself; that would close the chat.
+                ShareScreen(onBack = { nav.close(Route.Share) }, onOpenChat = nav::openChat)
             }
             entry<Route.Chat>(metadata = ListDetailSceneStrategy.detailPane()) { route ->
                 TimelineScreen(

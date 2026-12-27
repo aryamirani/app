@@ -57,7 +57,12 @@ class AndroidMediaTools(private val context: Context) : MediaTools {
         File(path).delete()
     }
 
-    override fun mimeType(uri: String): String? = context.contentResolver.getType(Uri.parse(uri))
+    /** `null` also for a file another app shared without letting Estuary read it. */
+    override fun mimeType(uri: String): String? = try {
+        context.contentResolver.getType(Uri.parse(uri))
+    } catch (_: SecurityException) {
+        null
+    }
 
     override suspend fun prepare(uri: String, caption: String?, hd: Boolean, edited: ImageBitmap?, replyTo: String?): MediaUpload =
         MediaPrep.prepare(context, Uri.parse(uri), caption, hd, edited?.asAndroidBitmap(), replyTo)

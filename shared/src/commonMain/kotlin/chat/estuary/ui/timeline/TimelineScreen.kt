@@ -1055,10 +1055,16 @@ private fun TimelineList(
     // Near the oldest loaded message (end of the reversed list): fetch older history. Once a page
     // is in, the next one if that's still so: a page can hold nothing this chat shows (reactions,
     // room events, other threads' messages), and a thread's first ones often do.
-    val emptyPages = remember { intArrayOf(0) }
-    LaunchedEffect(rows.size) { emptyPages[0] = 0 }
-    LaunchedEffect(listState, rows.size, state.paginating) {
-        if (state.paginating) return@LaunchedEffect
+    val emptyPages = remember(viewModel) { intArrayOf(0) }
+    val loadedRows = rows.firstOrNull { it is TimelineRow.Bubble }?.key to rows.size
+    val loadedHistory = remember(viewModel) { arrayOf(loadedRows) }
+    val fillingThread = threadRoot != null && rows.size < THREAD_FIRST_ROWS
+    LaunchedEffect(listState, loadedRows, state.paginating, state.reachedStart) {
+        if (loadedHistory[0] != loadedRows) {
+            emptyPages[0] = 0
+            loadedHistory[0] = loadedRows
+        }
+        if (state.paginating || state.reachedStart) return@LaunchedEffect
         // Going on by itself, not because the user scrolled: a moment for the page to show up
         // first, and not after an error, nor for ever.
         var alone = true
@@ -1067,7 +1073,7 @@ private fun TimelineList(
             .collect { lastVisible ->
                 val scrolled = !alone
                 alone = false
-                if (lastVisible < rows.size - PAGINATION_THRESHOLD) return@collect
+                if (!fillingThread && lastVisible < rows.size - PAGINATION_THRESHOLD) return@collect
                 if (!scrolled) {
                     if (viewModel.state.value.olderFailed || emptyPages[0] >= MAX_EMPTY_PAGES) return@collect
                     if (emptyPages[0] > 0) kotlinx.coroutines.delay(PAGE_SETTLE_MS)
@@ -1584,6 +1590,12 @@ private fun TimelineList(
                     Box(Modifier.fillMaxWidth().padding(16.dp), contentAlignment = Alignment.Center) {
                         CircularProgressIndicator(Modifier.size(24.dp), strokeWidth = 2.dp)
                     }
+                } else if (threadRoot != null && !state.reachedStart) {
+                    Box(Modifier.fillMaxWidth(), contentAlignment = Alignment.Center) {
+                        androidx.compose.material3.TextButton(onClick = viewModel::loadOlder) {
+                            Text(stringResource(Res.string.thread_load_older))
+                        }
+                    }
                 }
             }
         }
@@ -1636,6 +1648,7 @@ private fun JumpToLatestButton(newCount: Int, target: DownTarget, onClick: () ->
 }
 
 private const val PAGINATION_THRESHOLD = 10
+private const val THREAD_FIRST_ROWS = 32
 
 /** Pages in a row that add nothing to the chat, before it waits for the user to scroll. */
 private const val MAX_EMPTY_PAGES = 20

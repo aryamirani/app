@@ -120,6 +120,7 @@
     <string name="threads_title">Threads</string>
     <string name="threads_empty">No threads in this room</string>
     <string name="threads_unreadable">Message not available</string>
+    <string name="thread_load_older">Load older replies</string>
     <plurals name="threads_replies">
         <item quantity="one">%1$d reply</item>
         <item quantity="other">%1$d replies</item>

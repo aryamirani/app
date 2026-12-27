@@ -58,6 +58,7 @@ import androidx.compose.ui.graphics.Color
 import androidx.compose.ui.semantics.Role
 import androidx.compose.ui.semantics.contentDescription
 import androidx.compose.ui.semantics.semantics
+import chat.estuary.platform.systemEmojiFont
 import chat.estuary.platform.systemEmojiStyle
 import androidx.compose.ui.text.TextStyle
 import androidx.compose.ui.unit.dp
@@ -552,7 +553,7 @@ private fun SkinTonePicker() {
                     Box(contentAlignment = Alignment.Center) {
                         Text(
                             WAVE + (if (index == 0) "" else SKIN_TONES[index - 1]),
-                            style = TextStyle(fontSize = 26.sp, platformStyle = systemEmojiStyle),
+                            style = TextStyle(fontSize = 26.sp, fontFamily = systemEmojiFont, platformStyle = systemEmojiStyle),
                         )
                     }
                 }

@@ -76,6 +76,8 @@ actual fun unicodeName(codePoint: Int): String? = runCatching { android.icu.lang
 actual val systemEmojiStyle: androidx.compose.ui.text.PlatformTextStyle? =
     androidx.compose.ui.text.PlatformTextStyle(emojiSupportMatch = androidx.compose.ui.text.EmojiSupportMatch.None)
 
+actual val systemEmojiFont: androidx.compose.ui.text.font.FontFamily? = null
+
 actual fun isEmojiCluster(cluster: String): Boolean {
     var pictographic = false
     var i = 0

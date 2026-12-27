@@ -84,6 +84,7 @@ import androidx.compose.ui.Modifier
 import androidx.compose.ui.draw.clip
 import androidx.compose.ui.semantics.contentDescription
 import androidx.compose.ui.semantics.semantics
+import chat.estuary.platform.systemEmojiFont
 import chat.estuary.platform.systemEmojiStyle
 import androidx.compose.ui.text.TextStyle
 import androidx.compose.ui.unit.IntOffset
@@ -345,7 +346,7 @@ private fun toned(item: EmojiItem, tone: Int): String? {
 }
 
 /** Emoji as the phone's emoji font draws them (no EmojiCompat replacement). */
-private val EMOJI_STYLE = TextStyle(fontSize = 28.sp, platformStyle = systemEmojiStyle)
+private val EMOJI_STYLE = TextStyle(fontSize = 28.sp, fontFamily = systemEmojiFont, platformStyle = systemEmojiStyle)
 
 /**
  * Every emoji by category, with Recent first and a row of category icons to jump between them.

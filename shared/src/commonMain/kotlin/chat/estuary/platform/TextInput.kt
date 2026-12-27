@@ -3,6 +3,7 @@ package chat.estuary.platform
 import androidx.compose.runtime.Composable
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.text.PlatformTextStyle
+import androidx.compose.ui.text.font.FontFamily
 import java.util.Locale
 
 /**
@@ -32,6 +33,13 @@ fun countryNames(code: String): String {
 
 /** Text drawn with the system's own emoji font (on Android: no EmojiCompat replacement). */
 expect val systemEmojiStyle: PlatformTextStyle?
+
+/**
+ * The system's colour emoji font, where text in the system's font has to ask for it: Linux, where
+ * the older emoji can otherwise come from another font that has them as outlines (DejaVu Sans).
+ * `null` where emoji come in colour anyway.
+ */
+expect val systemEmojiFont: FontFamily?
 
 /** Whether one character as the user sees it ([cluster]) is an emoji, and nothing else. */
 expect fun isEmojiCluster(cluster: String): Boolean

@@ -998,6 +998,11 @@ own sessions.
   of group chats and notify everyone: Matrix through `m.mentions.room`, which the server honours
   only for people the room's "notify everyone" power level allows; Estuary offers it either way.
   An incoming "@all" counts as a mention of you.
+- **Emoji on Linux** (`systemEmojiFont`): in text in the system's font, an emoji comes from
+  whichever font fontconfig finds first with it. DejaVu Sans, installed on many systems, has the
+  older emoji as outlines and can come before the colour emoji font. The emoji panel, large emoji
+  and, with the system's font chosen, the emoji in messages name that font (fontconfig's for
+  "und-Zsye"). Quicksand has no emoji, so text in it needs nothing.
 - **Composer:** an emoji panel in the keyboard's place (emoji drawn with the phone's own font from
   androidx emoji2's lists, Recent, search by name (Android's Unicode names, word endings ignored
   so "smile" finds "smiling", a few everyday words like "lol" or "thanks"; flags by country; it

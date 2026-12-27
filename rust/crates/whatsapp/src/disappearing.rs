@@ -56,7 +56,7 @@ impl WhatsAppNetwork {
             return options;
         }
         let at = now_ms().saturating_add(i64::from(seconds) * 1000);
-        if let Err(e) = self.store.set_expiry(chat, id, at).await {
+        if let Err(e) = self.store.set_expiry(chat, id, None, at).await {
             warn!("cannot store when a WhatsApp message disappears: {e}");
         }
         options.with_ephemeral_expiration(seconds)
@@ -98,14 +98,21 @@ impl WhatsAppNetwork {
         default
     }
 
-    /// A message in `chat`, sent at `sent_ms`, disappears after `seconds`. Its timer is also the
-    /// chat's, unless a later setting is known.
-    pub(super) async fn note_expiration(&self, chat: &str, id: &str, sent_ms: i64, seconds: u32) {
+    /// A message of `sender` in `chat`, sent at `sent_ms`, disappears after `seconds`. Its timer
+    /// is also the chat's, unless a later setting is known.
+    pub(super) async fn note_expiration(
+        &self,
+        chat: &str,
+        id: &str,
+        sender: String,
+        sent_ms: i64,
+        seconds: u32,
+    ) {
         if seconds == 0 {
             return;
         }
         let at = sent_ms.saturating_add(i64::from(seconds) * 1000);
-        if let Err(e) = self.store.set_expiry(chat, id, at).await {
+        if let Err(e) = self.store.set_expiry(chat, id, Some(sender), at).await {
             warn!("cannot store when a WhatsApp message disappears: {e}");
         }
         self.note_timer(chat, seconds, sent_ms).await;

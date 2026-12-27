@@ -1416,7 +1416,7 @@ impl MessageStore {
                         set_timer_tx(&tx, &jid, seconds, set_at_ms)?;
                     }
                     for (id, at_ms) in &chat.expiries {
-                        set_expiry_tx(&tx, &jid, id, *at_ms)?;
+                        set_expiry_tx(&tx, &jid, id, None, *at_ms)?;
                     }
                     changed.push(jid);
                 }
@@ -1458,12 +1458,13 @@ impl MessageStore {
     }
 
     /// Replaces the body of message `id` (an edit, or a deletion with [`StoredBody::Revoked`]).
-    /// Message ids are random per message, so the chat and id identify it. Returns `false` if it
-    /// isn't stored.
+    /// `author`: only if they sent it (senders choose their ids, so an id alone proves nothing).
+    /// Returns `false` if it isn't stored.
     pub(crate) async fn edit(
         &self,
         chat: &str,
         id: &str,
+        author: Option<String>,
         body: StoredBody,
     ) -> Result<bool, CoreError> {
         let (chat_owned, id) = (chat.to_owned(), id.to_owned());
@@ -1478,8 +1479,9 @@ impl MessageStore {
                     tx.execute(
                         "INSERT INTO edits (chat, id, body, timestamp_ms)
                          SELECT chat, id, body, CAST(strftime('%s', 'now') AS INTEGER) * 1000
-                         FROM messages WHERE chat = ?1 AND id = ?2",
-                        params![chat_owned, id],
+                         FROM messages
+                         WHERE chat = ?1 AND id = ?2 AND (?3 IS NULL OR sender = ?3)",
+                        params![chat_owned, id, author],
                     )?;
                 }
                 // A disappearing message keeps its expiry (see `set_expiry`).
@@ -1489,8 +1491,8 @@ impl MessageStore {
                              ELSE json_set(?3, '$.expires_ms', json_extract(body, '$.expires_ms'))
                          END,
                          edited = ?4, media = NULL
-                     WHERE chat = ?1 AND id = ?2",
-                    params![chat_owned, id, json, edited],
+                     WHERE chat = ?1 AND id = ?2 AND (?5 IS NULL OR sender = ?5)",
+                    params![chat_owned, id, json, edited, author],
                 )?;
                 tx.commit()?;
                 Ok(changed)
@@ -3254,7 +3256,7 @@ impl MessageStore {
             },
             _ => return Ok(()),
         };
-        self.edit(chat, event, body).await.map(drop)
+        self.edit(chat, event, None, body).await.map(drop)
     }
 
     /// Events in every chat that start (or, without a start, were set up) at `after_ms` or
@@ -3829,16 +3831,17 @@ impl MessageStore {
         Ok(changed)
     }
 
-    /// Message `id` of `chat` disappears at `at_ms` (Unix ms).
+    /// Message `id` of `chat` disappears at `at_ms` (Unix ms). `author`: as in [`Self::edit`].
     pub(crate) async fn set_expiry(
         &self,
         chat: &str,
         id: &str,
+        author: Option<String>,
         at_ms: i64,
     ) -> Result<(), CoreError> {
         let (chat, id) = (chat.to_owned(), id.to_owned());
         self.db
-            .call(move |conn| set_expiry_tx(conn, &chat, &id, at_ms))
+            .call(move |conn| set_expiry_tx(conn, &chat, &id, author.as_deref(), at_ms))
             .await
     }
 
@@ -3849,17 +3852,29 @@ impl MessageStore {
             .db
             .call(move |conn| {
                 let tx = conn.transaction()?;
-                let expired: Vec<(String, String)> = tx
+                let expired: Vec<(String, String, String)> = tx
                     .prepare(
                         // messages_by_expiry: the same expression, and its condition.
-                        "SELECT chat, id FROM messages
+                        "SELECT chat, id, sender FROM messages
                          WHERE json_extract(body, '$.expires_ms') IS NOT NULL
                            AND json_extract(body, '$.expires_ms') <= ?1",
                     )?
-                    .query_map([now_ms], |r| Ok((r.get(0)?, r.get(1)?)))?
+                    .query_map([now_ms], |r| Ok((r.get(0)?, r.get(1)?, r.get(2)?)))?
                     .collect::<rusqlite::Result<_>>()?;
                 let mut chats = std::collections::BTreeSet::new();
-                for (chat, id) in expired {
+                for (chat, id, sender) in expired {
+                    tx.execute(
+                        "DELETE FROM messages WHERE chat = ?1 AND id = ?2 AND sender = ?3",
+                        params![chat, id, sender],
+                    )?;
+                    // Someone else's message with the same id stays, with all that hangs off it.
+                    if tx
+                        .prepare_cached("SELECT 1 FROM messages WHERE chat = ?1 AND id = ?2")?
+                        .exists(params![chat, id])?
+                    {
+                        chats.insert(chat);
+                        continue;
+                    }
                     delete_message_tx(&tx, &chat, &id)?;
                     for sql in [
                         "DELETE FROM reactions WHERE chat = ?1 AND target = ?2",
@@ -3984,12 +3999,18 @@ fn set_timer_tx(
     Ok(current.is_none_or(|(s, _)| s != seconds))
 }
 
-fn set_expiry_tx(conn: &Connection, chat: &str, id: &str, at_ms: i64) -> rusqlite::Result<()> {
+fn set_expiry_tx(
+    conn: &Connection,
+    chat: &str,
+    id: &str,
+    author: Option<&str>,
+    at_ms: i64,
+) -> rusqlite::Result<()> {
     conn.prepare_cached(
         "UPDATE messages SET body = json_set(body, '$.expires_ms', ?3)
-         WHERE chat = ?1 AND id = ?2",
+         WHERE chat = ?1 AND id = ?2 AND (?4 IS NULL OR sender = ?4)",
     )?
-    .execute(params![chat, id, at_ms])?;
+    .execute(params![chat, id, at_ms, author])?;
     Ok(())
 }
 
@@ -4909,7 +4930,7 @@ mod tests {
         let all = store.since(PN, None, (0, 0)).await.unwrap();
         assert_eq!(all.last().unwrap().status, Status::Read);
 
-        assert!(store.edit(PN, "a", StoredBody::Revoked).await.unwrap());
+        assert!(store.edit(PN, "a", None, StoredBody::Revoked).await.unwrap());
         assert_eq!(
             store.since(PN, None, (0, 0)).await.unwrap()[0].body,
             StoredBody::Revoked
@@ -5177,6 +5198,7 @@ mod tests {
                 .edit(
                     PN,
                     "a",
+                    None,
                     StoredBody::Text {
                         text: "at the airport".into(),
                         preview: None,
@@ -5188,7 +5210,7 @@ mod tests {
         );
         assert_eq!(found(&store, "station").await, ["b"]);
         assert_eq!(found(&store, "airport").await, ["a"]);
-        assert!(store.edit(PN, "b", StoredBody::Revoked).await.unwrap());
+        assert!(store.edit(PN, "b", None, StoredBody::Revoked).await.unwrap());
         assert!(found(&store, "station").await.is_empty());
 
         // Messages stay findable when two identities of a person merge.
@@ -5463,6 +5485,7 @@ mod tests {
             .edit(
                 group,
                 "m1",
+                None,
                 StoredBody::Text {
                     text: "changed".into(),
                     preview: None,
@@ -5520,13 +5543,14 @@ mod tests {
                 .await
                 .unwrap();
         }
-        store.set_expiry(PN, "a", 100).await.unwrap();
-        store.set_expiry(PN, "b", 200).await.unwrap();
+        store.set_expiry(PN, "a", None, 100).await.unwrap();
+        store.set_expiry(PN, "b", None, 200).await.unwrap();
         // An edit keeps the expiry, and the body still reads as before.
         store
             .edit(
                 PN,
                 "b",
+                None,
                 StoredBody::Text {
                     text: "b2".into(),
                     preview: None,
@@ -5966,7 +5990,7 @@ mod tests {
         assert_eq!((threads[0].root.as_str(), threads[0].replies), ("post", 3));
         assert_eq!(threads[0].latest.id, "mine");
         store.set_status(GROUP, "mine", Status::Failed, None).await.unwrap();
-        store.edit(GROUP, "two", StoredBody::Revoked).await.unwrap();
+        store.edit(GROUP, "two", None, StoredBody::Revoked).await.unwrap();
         let threads = store.threads(GROUP, posts()).await.unwrap();
         assert_eq!((threads[0].replies, threads[0].latest.id.as_str()), (1, "one"));
 

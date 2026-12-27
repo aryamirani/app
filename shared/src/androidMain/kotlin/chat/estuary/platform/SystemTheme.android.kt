@@ -1,6 +1,5 @@
 package chat.estuary.platform
 
-import android.app.Activity
 import androidx.compose.material3.ColorScheme
 import androidx.compose.material3.dynamicDarkColorScheme
 import androidx.compose.material3.dynamicLightColorScheme
@@ -25,6 +24,12 @@ actual fun systemColorScheme(dark: Boolean): ColorScheme? {
 
 actual val systemColorsFromAccent: Boolean = false
 
+actual val interfaceScales: ClosedFloatingPointRange<Float> = 0.85f..1.3f
+
+/** The activity's view is made at that scale (EstuaryActivity): a pop-up starts from its context's, not from what's set here. */
+@Composable
+actual fun InterfaceScale(scale: Float, content: @Composable () -> Unit) = content()
+
 actual val hasSystemColors: Boolean = true
 
 @Composable
@@ -32,7 +37,7 @@ actual fun SystemBarsAppearance(dark: Boolean) {
     val view = LocalView.current
     if (view.isInEditMode) return
     SideEffect {
-        val window = (view.context as? Activity)?.window ?: return@SideEffect
+        val window = view.context.findActivity()?.window ?: return@SideEffect
         WindowCompat.getInsetsController(window, view).apply {
             isAppearanceLightStatusBars = !dark
             isAppearanceLightNavigationBars = !dark

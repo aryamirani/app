@@ -824,7 +824,7 @@ own sessions.
 - **New:** chat (people search in Matrix user directories and WhatsApp contacts), room or group,
   space or community, room directory, QR code scanner (matrix.to, wa.me and WhatsApp group invite
   links), and an invite link with its QR code.
-- **Appearance:** theme, pure black, font, text size, density, preview lines, avatar shape,
+- **Appearance:** theme, pure black, font, interface size, text size, density, preview lines, avatar shape,
   network badges, bubble color and corners, where message times show, tab labels. Colors: Estuary
   orange, a color of the user's ("fidelity", which keeps it as chosen), or the system's: Material
   You from the wallpaper on Android; on the desktop its accent color (Windows' DWM accent; on
@@ -833,6 +833,15 @@ own sessions.
   user chooses, and only a choice is stored (`color_chosen`). Before 0.10.0 Android started orange
   and stored that with any other change to the looks, so an orange stored back then doesn't count
   as a choice there.
+- **Interface size** (`Appearance.interfaceScale`; 75 to 150 % on the desktop, 85 to 130 % on
+  Android, in steps of 5 %; Ctrl+plus, Ctrl+minus by 10 %, Ctrl+0 normal): scales text, icons and
+  spacing alike; the text size comes on top. On the desktop `InterfaceScale` in `EstuaryTheme`
+  scales the density, which pop-ups and dialogs take over, and the windows' smallest sizes grow with
+  it (`InterfaceSize.kt`). On Android a pop-up's density comes from its view's context, so the
+  activity's view gets a context with a scaled display size (`EstuaryActivity.setAppContent`) and
+  the activity is made anew when the size changes; a call's screen only takes it when it opens.
+  So the context there isn't the activity itself: use `findActivity()`. Not scaled: what widgets
+  and the maps draw.
 - **The desktop:** pop-ups are centred dialogs; long lists of options in them scroll
   (`AppPopup(scrollable = true)`, only for content that doesn't scroll itself). The Spaces tab's
   filters are a menu behind a filter button at the right of the title bar, marked while any are on
@@ -1102,9 +1111,10 @@ own sessions.
 - **Earlier messages shared with a group** (`accept_history_impl`, `history::import_shared`): any
   member can send such a bundle, with anything in it. It shows as a card, and nothing is added until
   the user taps Add messages. What's added keeps who shared it (`messages.shared_by`, in message
-  info), carries a small warning sign and never counts as sent by the user. Messages from after the
+  info), carries a small warning sign and never counts as sent by the user. The sign says why when
+  the mouse is on it, or it's held (`TimelineEvent.unverified`). Messages from after the
   user joined are left out, if WhatsApp says when that was. Matrix messages carry the same sign
-  (`TimelineEvent.unverified`) when matrix-sdk's shield, in its lax mode, isn't empty; that includes
+  when matrix-sdk's shield, in its lax mode, isn't empty, with the shield's reason; that includes
   messages whose key came from the key backup.
 - **Answers to a community's announcements** (0.10.0, `rust/crates/whatsapp/src/comments.rs`): only
   admins write in an announcement group, but anyone may answer a post, which WhatsApp sends as a
@@ -2054,6 +2064,7 @@ Android (exact versions in `gradle/libs.versions.toml`):
 | JNA (AAR) | 5.19.1 | Apache-2.0 / LGPL-2.1 (used under Apache-2.0) |
 | org.rustls:rustls-platform-verifier | 0.2.0 | MIT OR Apache-2.0 |
 | Navigation 3 | 1.2.2 | Apache-2.0 |
+| AndroidX NavigationEvent (back gestures; named for its fix of a crash when a pop-up closes during one) | 1.2.0 | Apache-2.0 |
 | Material 3 adaptive (navigation3) | 1.3.0 | Apache-2.0 |
 | AndroidX Lifecycle (incl. process, viewmodel-navigation3) | 2.11.1 | Apache-2.0 |
 | AndroidX Browser (Custom Tabs) | 1.10.0 | Apache-2.0 |

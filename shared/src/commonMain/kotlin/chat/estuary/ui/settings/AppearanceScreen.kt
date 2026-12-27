@@ -3,6 +3,7 @@
 package chat.estuary.ui.settings
 
 import chat.estuary.platform.hasSystemColors
+import chat.estuary.platform.interfaceScales
 import chat.estuary.platform.systemColorsFromAccent
 import kotlin.time.Clock
 import androidx.compose.runtime.getValue
@@ -143,6 +144,17 @@ fun AppearanceScreen(onBack: () -> Unit, modifier: Modifier = Modifier) {
             }
 
             Section(stringResource(Res.string.appearance_color)) { ColorSettings(appearance, store) }
+
+            Section(stringResource(Res.string.appearance_size)) {
+                Stepper(
+                    title = stringResource(Res.string.appearance_interface_size),
+                    valueLabel = "${(appearance.interfaceScale * 100).roundToInt()}%",
+                    value = appearance.interfaceScale,
+                    range = interfaceScales,
+                    steps = ((interfaceScales.endInclusive - interfaceScales.start) * 20).roundToInt() - 1,
+                    onChange = { v -> store.update { it.copy(interfaceScale = (v * 20).roundToInt() / 20f) } },
+                )
+            }
 
             Section(stringResource(Res.string.appearance_text)) {
                 Segmented(

@@ -7,6 +7,13 @@ import androidx.compose.runtime.Composable
 @Composable
 expect fun systemColorScheme(dark: Boolean): ColorScheme?
 
+/** How small and how large the user can make the whole interface here (1: as the system has it). */
+expect val interfaceScales: ClosedFloatingPointRange<Float>
+
+/** Shows [content], and what opens over it, [scale] times as large, unless its screen is already ([interfaceScales]). */
+@Composable
+expect fun InterfaceScale(scale: Float, content: @Composable () -> Unit)
+
 /** Whether [systemColorScheme] has colours here, so the wallpaper option can be offered. */
 expect val hasSystemColors: Boolean
 

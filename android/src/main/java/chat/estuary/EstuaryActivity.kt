@@ -1,13 +1,17 @@
 package chat.estuary
 
+import android.content.Context
 import android.content.Intent
 import android.content.res.Configuration
 import android.os.Build
 import android.os.Bundle
+import android.view.ContextThemeWrapper
 import android.view.KeyEvent
 import android.view.KeyboardShortcutGroup
 import android.view.KeyboardShortcutInfo
 import android.view.Menu
+import android.view.ViewGroup
+import android.view.ViewGroup.LayoutParams.MATCH_PARENT
 import android.view.WindowManager
 import chat.estuary.resources.Res
 import chat.estuary.resources.app_name
@@ -24,17 +28,23 @@ import org.jetbrains.compose.resources.StringResource
 import androidx.activity.compose.setContent
 import androidx.compose.runtime.Composable
 import androidx.compose.runtime.CompositionLocalProvider
+import androidx.compose.ui.platform.ComposeView
 import androidx.fragment.app.FragmentActivity
+import androidx.lifecycle.Lifecycle
 import androidx.lifecycle.lifecycleScope
+import androidx.lifecycle.repeatOnLifecycle
 import chat.estuary.app.LocalApp
 import chat.estuary.prefs.AppPrefs
 import chat.estuary.privacy.AppLockHost
 import chat.estuary.privacy.LockPrompt
 import chat.estuary.ui.common.AppLinks
+import chat.estuary.ui.theme.Appearance
 import chat.estuary.ui.theme.EstuaryTheme
 import kotlinx.coroutines.flow.distinctUntilChanged
+import kotlinx.coroutines.flow.first
 import kotlinx.coroutines.flow.map
 import kotlinx.coroutines.launch
+import kotlin.math.roundToInt
 
 /**
  * What the app's screens ([MainActivity], [BubbleActivity]) share: the theme, links opened per
@@ -48,6 +58,13 @@ abstract class EstuaryActivity : FragmentActivity() {
 
     private lateinit var lockPrompt: LockPrompt
 
+    /** The interface size ([Appearance.interfaceScale]) this screen was made at, and the system's display size then. */
+    private var shownScale = 1f
+    private var shownDpi = 0
+
+    /** Whether a changed interface size makes this screen anew; else it shows from the next time it opens. */
+    protected open val followsInterfaceScale: Boolean get() = true
+
     override fun onCreate(savedInstanceState: Bundle?) {
         app.onOpened()
         super.onCreate(savedInstanceState)
@@ -57,13 +74,44 @@ abstract class EstuaryActivity : FragmentActivity() {
 
     /** Shows [content] in the app's theme, behind the app lock, with the app's link handling. */
     protected fun setAppContent(content: @Composable () -> Unit) {
-        setContent {
+        val scaled = scaledContext()
+        val themed = @Composable {
             CompositionLocalProvider(LocalApp provides app) {
                 EstuaryTheme {
                     AppLinks {
                         AppLockHost(app.appLock, lockPrompt, content)
                     }
                 }
+            }
+        }
+        if (scaled == null) {
+            setContent(content = themed)
+        } else {
+            setContentView(ComposeView(scaled).apply { setContent(themed) }, ViewGroup.LayoutParams(MATCH_PARENT, MATCH_PARENT))
+        }
+        if (followsInterfaceScale) followInterfaceScale()
+    }
+
+    /**
+     * This activity at the user's interface size, or `null` at the normal one. Views and pop-ups
+     * made from it take its display size, where a scale set inside Compose stops at each pop-up.
+     */
+    private fun scaledContext(): Context? {
+        shownScale = app.appearance.state.value.interfaceScale
+        shownDpi = resources.configuration.densityDpi
+        if (shownScale == 1f) return null
+        val theme = packageManager.getActivityInfo(componentName, 0).themeResource
+        return ContextThemeWrapper(this, theme).apply {
+            applyOverrideConfiguration(Configuration().apply { densityDpi = (shownDpi * shownScale).roundToInt() })
+        }
+    }
+
+    /** Makes the screen anew when the interface size changes; where the user is stays (its saved state). */
+    private fun followInterfaceScale() {
+        lifecycleScope.launch {
+            repeatOnLifecycle(Lifecycle.State.RESUMED) {
+                app.appearance.state.map { it.interfaceScale }.first { it != shownScale }
+                recreate()
             }
         }
     }
@@ -77,6 +125,8 @@ abstract class EstuaryActivity : FragmentActivity() {
     override fun onConfigurationChanged(newConfig: Configuration) {
         super.onConfigurationChanged(newConfig)
         app.platform.screenChanged(this)
+        // Another display, or another display size in the system's settings: scaled from that.
+        if (followsInterfaceScale && shownScale != 1f && resources.configuration.densityDpi != shownDpi) recreate()
     }
 
     /**

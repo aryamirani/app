@@ -1,7 +1,6 @@
 package chat.estuary.links
 
 import chat.estuary.resources.*
-import android.app.Activity
 import android.content.ActivityNotFoundException
 import android.content.ComponentName
 import android.content.Context
@@ -9,6 +8,7 @@ import android.content.Intent
 import android.content.pm.PackageManager
 import android.net.Uri
 import chat.estuary.app.AppServices
+import chat.estuary.platform.findActivity
 import chat.estuary.platform.toast
 import chat.estuary.resources.Res
 import chat.estuary.resources.link_no_browser
@@ -47,7 +47,7 @@ object ExternalLinks {
                 arrayOf(ComponentName(context.packageName, MAIN_ACTIVITY)),
             )
         }
-        if (context !is Activity) intent.addFlags(Intent.FLAG_ACTIVITY_NEW_TASK)
+        if (context.findActivity() == null) intent.addFlags(Intent.FLAG_ACTIVITY_NEW_TASK)
         try {
             context.startActivity(intent)
         } catch (_: ActivityNotFoundException) {

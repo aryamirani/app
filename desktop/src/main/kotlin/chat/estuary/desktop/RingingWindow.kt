@@ -37,7 +37,7 @@ internal fun RingingWindow(app: DesktopApp, icon: Painter) {
     if (call == null) return
     Window(
         onCloseRequest = { app.ringer.silence(call) },
-        state = rememberWindowState(size = DpSize(380.dp, 560.dp), position = WindowPosition(androidx.compose.ui.Alignment.Center)),
+        state = rememberWindowState(size = DpSize(380.dp, 560.dp) * interfaceScale(app), position = WindowPosition(androidx.compose.ui.Alignment.Center)),
         title = call.chatName,
         icon = icon,
         alwaysOnTop = true,

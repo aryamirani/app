@@ -460,6 +460,13 @@ impl Wanted {
     pub(crate) fn people(&self) -> &[String] {
         &self.people
     }
+
+    /// Looks `jids` up too.
+    pub(crate) fn add_people(&mut self, jids: impl IntoIterator<Item = String>) {
+        self.people.extend(jids);
+        self.people.sort_unstable();
+        self.people.dedup();
+    }
 }
 
 /// Who `bodies` may mention.

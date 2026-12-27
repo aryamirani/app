@@ -35,6 +35,7 @@ import chat.estuary.resources.shortcuts_search
 import chat.estuary.resources.shortcuts_search_chat
 import chat.estuary.resources.shortcuts_send
 import chat.estuary.resources.shortcuts_settings
+import chat.estuary.resources.shortcuts_size
 import chat.estuary.resources.shortcuts_tabs
 import chat.estuary.resources.shortcuts_title
 import org.jetbrains.compose.resources.StringResource
@@ -50,6 +51,7 @@ private val shortcuts: List<Pair<StringResource, List<Pair<String, StringResourc
         "Ctrl+1 · 2 · 3" to Res.string.shortcuts_tabs,
         "Alt+↑ · Alt+↓" to Res.string.shortcuts_next_chat,
         "Alt+Shift+↑ · ↓" to Res.string.shortcuts_next_unread,
+        "Ctrl++ · − · 0" to Res.string.shortcuts_size,
         "F6 · Shift+F6" to Res.string.shortcuts_regions,
         "↑ · ↓ · Enter" to Res.string.shortcuts_results,
         "Shift+F10 · Menu" to Res.string.shortcuts_row_options,

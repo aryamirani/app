@@ -17,6 +17,7 @@ import androidx.compose.ui.text.TextStyle
 import androidx.compose.ui.text.font.FontFamily
 import androidx.compose.ui.unit.dp
 import chat.estuary.app.LocalApp
+import chat.estuary.platform.InterfaceScale
 import chat.estuary.platform.SystemBarsAppearance
 import chat.estuary.platform.systemColorScheme
 import chat.estuary.ui.common.FocusRings
@@ -34,7 +35,7 @@ private val EstuaryShapes = Shapes(
 
 /**
  * The app theme, from the user's [Appearance]: colors (Estuary orange, the wallpaper, or a
- * custom color), light / dark / system, pure black, font and text size. The appearance itself is
+ * custom color), light / dark / system, pure black, sizes and font. The appearance itself is
  * available to composables as [LocalAppearance].
  */
 @Composable
@@ -67,12 +68,14 @@ fun EstuaryTheme(content: @Composable () -> Unit) {
     SystemBarsAppearance(darkTheme)
 
     CompositionLocalProvider(LocalAppearance provides appearance) {
-        MaterialTheme(
-            colorScheme = colorScheme,
-            typography = typography,
-            shapes = EstuaryShapes,
-        ) {
-            FocusRings { ProvideAccountLooks(content) }
+        InterfaceScale(appearance.interfaceScale) {
+            MaterialTheme(
+                colorScheme = colorScheme,
+                typography = typography,
+                shapes = EstuaryShapes,
+            ) {
+                FocusRings { ProvideAccountLooks(content) }
+            }
         }
     }
 }

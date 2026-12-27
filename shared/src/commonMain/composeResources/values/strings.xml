@@ -364,6 +364,9 @@
     <string name="appearance_theme_dark">Dark</string>
     <string name="appearance_pure_black">Pure black</string>
     <string name="appearance_pure_black_summary">Black backgrounds in dark mode, easier on OLED screens</string>
+    <string name="appearance_size">Size</string>
+    <!-- Everything: text, icons, spacing. "Text size" below is for the text alone. -->
+    <string name="appearance_interface_size">Interface size</string>
     <string name="appearance_text">Text</string>
     <string name="appearance_text_size">Text size</string>
     <string name="appearance_chat_list">Chat list</string>
@@ -770,7 +773,15 @@
     <string name="history_card_title">Earlier messages</string>
     <string name="history_card_note">Shared from this group. Estuary can't check who wrote them.</string>
     <string name="history_card_add">Add messages</string>
-    <string name="timeline_unverified">Can't verify who sent this</string>
+    <!-- Why a message has a warning sign: shown when the mouse is on it. -->
+    <string name="unverified_shared">%1$s shared this message with the group. Estuary can't check who wrote it.</string>
+    <string name="unverified_key">The key to this message came from a backup or another device, so Estuary can't check who sent it.</string>
+    <string name="unverified_unknown_device">Sent from a device that's unknown or was removed since.</string>
+    <string name="unverified_device">Sent from a device its owner hasn't verified.</string>
+    <string name="unverified_sender">You haven't verified the sender.</string>
+    <string name="unverified_sender_changed">The sender's identity has changed since you verified them.</string>
+    <string name="unverified_other_device">Sent from a device that doesn't belong to the sender.</string>
+    <string name="unverified_not_encrypted">This message wasn't encrypted, though the chat is.</string>
     <string name="content_group_invite">Group invitation: %1$s</string>
     <string name="sticker_add">Add</string>
     <string name="sticker_adding">Adding…</string>

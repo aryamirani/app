@@ -54,7 +54,7 @@ internal fun McpApprovalWindow(app: DesktopApp, icon: Painter) {
     val asked = approval ?: return
     Window(
         onCloseRequest = { asked.answer(false) },
-        state = rememberWindowState(size = DpSize(440.dp, 360.dp), position = WindowPosition(Alignment.Center)),
+        state = rememberWindowState(size = DpSize(440.dp, 360.dp) * interfaceScale(app), position = WindowPosition(Alignment.Center)),
         title = stringResource(Res.string.mcp_title),
         icon = icon,
         alwaysOnTop = true,

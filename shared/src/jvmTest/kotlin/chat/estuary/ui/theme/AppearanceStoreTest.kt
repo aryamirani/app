@@ -1,5 +1,6 @@
 package chat.estuary.ui.theme
 
+import chat.estuary.platform.interfaceScales
 import chat.estuary.prefs.PropertiesFileStore
 import org.junit.Assert.assertEquals
 import org.junit.Assert.assertFalse
@@ -29,6 +30,36 @@ class AppearanceStoreTest {
         } finally {
             dir.deleteRecursively()
         }
+    }
+
+    @Test
+    fun theInterfaceSizeIsKeptWithinWhatThisSystemOffers() {
+        val dir = Files.createTempDirectory("estuary-appearance-test").toFile()
+        try {
+            val stored = PropertiesFileStore(dir.resolve("appearance.properties"))
+            assertEquals(1f, AppearanceStore(stored).state.value.interfaceScale)
+            AppearanceStore(stored).update { it.copy(interfaceScale = 1.25f) }
+            assertEquals(1.25f, AppearanceStore(stored).state.value.interfaceScale)
+
+            stored.edit { putFloat("interface_scale", 9f) }
+            assertEquals(interfaceScales.endInclusive, AppearanceStore(stored).state.value.interfaceScale)
+            stored.edit { putFloat("interface_scale", 0f) }
+            assertEquals(interfaceScales.start, AppearanceStore(stored).state.value.interfaceScale)
+        } finally {
+            dir.deleteRecursively()
+        }
+    }
+
+    /** Ctrl+plus and Ctrl+minus: by full 10 %, up to the largest and smallest size. */
+    @Test
+    fun theInterfaceSizeGoesInSteps() {
+        fun sizes(from: Float, up: Boolean) = generateSequence(from) { size ->
+            AppearanceStore.nextScale(size, up).takeIf { it != size }
+        }.toList()
+        assertEquals(listOf(0.75f, 0.8f, 0.9f, 1f, 1.1f, 1.2f, 1.3f, 1.4f, 1.5f), sizes(0.75f, up = true))
+        assertEquals(listOf(1.5f, 1.4f, 1.3f, 1.2f, 1.1f, 1f, 0.9f, 0.8f, 0.75f), sizes(1.5f, up = false))
+        assertEquals(1.1f, AppearanceStore.nextScale(1.05f, up = true))
+        assertEquals(1f, AppearanceStore.nextScale(1.05f, up = false))
     }
 
     /** Colours stored before 0.10.0, along with any other change. */

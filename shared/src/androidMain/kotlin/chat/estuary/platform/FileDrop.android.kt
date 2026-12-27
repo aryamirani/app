@@ -55,7 +55,8 @@ actual fun Modifier.fileDropTarget(onHover: (Boolean) -> Unit, onFiles: (List<St
     )
 }
 
-private tailrec fun Context.findActivity(): Activity? = when (this) {
+/** The activity this context is, or is made from (at another interface size, say). */
+tailrec fun Context.findActivity(): Activity? = when (this) {
     is Activity -> this
     is ContextWrapper -> baseContext.findActivity()
     else -> null

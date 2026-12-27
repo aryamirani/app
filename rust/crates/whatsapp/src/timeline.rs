@@ -40,7 +40,7 @@ use estuary_base::{
         Deletion, EventContent, MessageBody, PersonPresence, ReactionGroup, Reactor, ReadReceipt,
         ReplyPreview, SendState, TypingActivity,
         StateChange, ThreadInfo,
-        TimelineDiff, TimelineEvent, TimelineItem, TimelineItemContent,
+        TimelineDiff, TimelineEvent, TimelineItem, TimelineItemContent, Unverified,
     },
     error::CoreError,
     networks::{NetworkTimeline, diff::diff_items},
@@ -320,10 +320,12 @@ impl NetworkTimeline for WhatsAppTimeline {
                         };
                         // Who the messages (and the ones they quote) mention, to name them.
                         let latest = threads.iter().map(|thread| &thread.latest);
-                        let wanted = mentions::wanted(rows.iter().chain(latest).flat_map(|r| {
+                        let mut wanted = mentions::wanted(rows.iter().chain(latest).flat_map(|r| {
                             std::iter::once(&r.body)
                                 .chain(r.reply_to.as_ref().and_then(|q| q.body.as_ref()))
                         }));
+                        // Who shared them, for those that didn't come from their sender.
+                        wanted.add_people(rows.iter().filter_map(|r| r.shared_by.clone()));
                         people = people_shown(&rows, &threads, &receipts, &reactions, &votes);
                         people.extend(wanted.people().iter().cloned());
                         let mut names = mentions::names_for(&store, wanted).await;
@@ -1184,7 +1186,9 @@ fn event(
             }
             _ => None,
         },
-        unverified: row.shared_by.is_some(),
+        unverified: row.shared_by.as_deref().map(|by| Unverified::SharedBy {
+            name: names.label_of(by),
+        }),
         is_forwarded: row.forwarded > 0,
         // Set by `mark_mentions_you`, which knows the user's ids.
         mentions_you: false,
@@ -1368,6 +1372,24 @@ mod tests {
             .collect();
         let by = |name: &str, you| Some((Some(name.to_owned()), you));
         assert_eq!(deletions, [None, None, by("+15557654321", false), by("me", true)]);
+    }
+
+    #[test]
+    fn a_shared_message_says_who_shared_it() {
+        let shared = MessageRow {
+            shared_by: Some("15557654321@s.whatsapp.net".into()),
+            ..row("a", 1000)
+        };
+        let items = build_items("g@g.us", &[shared, row("b", 2000)], true, &[], &[], None, &MentionNames::default());
+        let reasons: Vec<_> = items
+            .into_iter()
+            .filter_map(|item| match item.content {
+                TimelineItemContent::Event { event } => Some(event.unverified),
+                _ => None,
+            })
+            .collect();
+        let by = Unverified::SharedBy { name: "+15557654321".into() };
+        assert_eq!(reasons, [Some(by), None]);
     }
 
     #[test]

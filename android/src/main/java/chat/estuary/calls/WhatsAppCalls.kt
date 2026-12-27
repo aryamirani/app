@@ -1,7 +1,6 @@
 package chat.estuary.calls
 
 import android.Manifest
-import android.app.Activity
 import android.content.ActivityNotFoundException
 import android.content.ContentUris
 import android.content.Context
@@ -15,6 +14,7 @@ import androidx.core.content.ContextCompat
 import chat.estuary.EstuaryApplication
 import chat.estuary.R
 import chat.estuary.core.ChatRef
+import chat.estuary.platform.findActivity
 import chat.estuary.prefs.whatsAppCallsInEstuary
 import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.withContext
@@ -148,7 +148,7 @@ object WhatsAppCalls {
     }.getOrDefault(false)
 
     private fun start(context: Context, intent: Intent): Boolean {
-        if (context !is Activity) intent.addFlags(Intent.FLAG_ACTIVITY_NEW_TASK)
+        if (context.findActivity() == null) intent.addFlags(Intent.FLAG_ACTIVITY_NEW_TASK)
         return try {
             context.startActivity(intent)
             true

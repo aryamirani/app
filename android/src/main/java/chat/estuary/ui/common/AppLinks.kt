@@ -2,7 +2,6 @@ package chat.estuary.ui.common
 
 import android.content.ActivityNotFoundException
 import android.content.Context
-import android.content.ContextWrapper
 import android.content.Intent
 import androidx.browser.customtabs.CustomTabColorSchemeParams
 import androidx.browser.customtabs.CustomTabsIntent
@@ -22,6 +21,7 @@ import chat.estuary.links.DeepLinks
 import chat.estuary.links.ExternalLinks
 import chat.estuary.links.isWhatsAppHost
 import chat.estuary.links.parseWhatsAppLink
+import chat.estuary.platform.findActivity
 import chat.estuary.prefs.AppPrefs
 import chat.estuary.prefs.AppPrefsStore
 import chat.estuary.ui.timeline.parseMatrixLink
@@ -111,10 +111,4 @@ private class AppUriHandler(
     private companion object {
         val WEB_SCHEMES = setOf("http", "https")
     }
-}
-
-private tailrec fun Context.findActivity(): android.app.Activity? = when (this) {
-    is android.app.Activity -> this
-    is ContextWrapper -> baseContext.findActivity()
-    else -> null
 }

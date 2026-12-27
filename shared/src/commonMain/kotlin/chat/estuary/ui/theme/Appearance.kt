@@ -7,12 +7,14 @@ import androidx.compose.ui.graphics.Color
 import androidx.compose.ui.graphics.Shape
 import androidx.compose.ui.graphics.toArgb
 import chat.estuary.platform.hasSystemColors
+import chat.estuary.platform.interfaceScales
 import chat.estuary.platform.systemColorsFromAccent
 import chat.estuary.prefs.KeyValueStore
 import kotlinx.coroutines.flow.MutableStateFlow
 import kotlinx.coroutines.flow.StateFlow
 import kotlinx.coroutines.flow.asStateFlow
 import kotlinx.coroutines.flow.updateAndGet
+import kotlin.math.roundToInt
 
 /** Where the app's colors come from. */
 enum class ColorSource {
@@ -63,7 +65,9 @@ data class Appearance(
     val density: ListDensity = ListDensity.Comfortable,
     /** Lines of the latest message under each chat: 0 to 2. */
     val previewLines: Int = 2,
-    /** Text size relative to the default, 0.85 to 1.3. */
+    /** The size of everything (text, icons, spacing) relative to the default, within [interfaceScales]. */
+    val interfaceScale: Float = 1f,
+    /** Text size relative to the default, 0.85 to 1.3; on top of [interfaceScale]. */
     val textScale: Float = 1f,
     /** The phone's font instead of Quicksand. */
     val systemFont: Boolean = false,
@@ -113,9 +117,22 @@ class AppearanceStore(private val stored: KeyValueStore) {
         save(stored, _state.updateAndGet(change))
     }
 
+    /** Makes everything larger ([up]) or smaller, to the next full 10 %. */
+    fun stepInterfaceScale(up: Boolean) = update { it.copy(interfaceScale = nextScale(it.interfaceScale, up)) }
+
     fun reset() = update { Appearance() }
 
     internal companion object {
+        /** [scale] in whole steps of 5 %, within [interfaceScales]. */
+        fun scaleNear(scale: Float): Float = ((scale * 20).roundToInt() / 20f).coerceIn(interfaceScales)
+
+        /** The full 10 % after [scale] ([up]) or before it, within [interfaceScales]. */
+        fun nextScale(scale: Float, up: Boolean): Float {
+            val twentieths = (scale * 20).roundToInt()
+            val tenths = if (up) twentieths / 2 + 1 else (twentieths + 1) / 2 - 1
+            return scaleNear(tenths / 10f)
+        }
+
         /**
          * The colors stored as [source], if the user chose them ([chosen], stored since 0.10.0).
          * Before, any change to the looks stored the colors in use too: where those started as
@@ -140,6 +157,7 @@ class AppearanceStore(private val stored: KeyValueStore) {
             putBoolean("network_badges", value.networkBadges)
             putString("density", value.density.name)
             putInt("preview_lines", value.previewLines)
+            putFloat("interface_scale", value.interfaceScale)
             putFloat("text_scale", value.textScale)
             putBoolean("system_font", value.systemFont)
             putInt("bubble_radius", value.bubbleRadius)
@@ -164,6 +182,7 @@ class AppearanceStore(private val stored: KeyValueStore) {
                 networkBadges = stored.getBoolean("network_badges", d.networkBadges),
                 density = stored.enum("density", d.density),
                 previewLines = stored.getInt("preview_lines", d.previewLines).coerceIn(0, 2),
+                interfaceScale = scaleNear(stored.getFloat("interface_scale", d.interfaceScale)),
                 textScale = stored.getFloat("text_scale", d.textScale).coerceIn(0.85f, 1.3f),
                 systemFont = stored.getBoolean("system_font", d.systemFont),
                 bubbleRadius = stored.getInt("bubble_radius", d.bubbleRadius).coerceIn(4, 28),

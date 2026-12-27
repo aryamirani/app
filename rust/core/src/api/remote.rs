@@ -133,6 +133,7 @@ estuary_base::__uniffi_remote_GalleryWidget!();
 estuary_base::__uniffi_remote_DeviceVerification!();
 estuary_base::__uniffi_remote_OtherDevice!();
 estuary_base::__uniffi_remote_UndecryptableReason!();
+estuary_base::__uniffi_remote_Unverified!();
 estuary_base::__uniffi_remote_RecoveryStatus!();
 estuary_base::__uniffi_remote_SecurityState!();
 estuary_base::__uniffi_remote_VerificationEmoji!();

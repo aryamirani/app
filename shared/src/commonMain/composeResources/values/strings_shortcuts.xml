@@ -15,6 +15,7 @@
     <string name="shortcuts_walk_commands">Act on the chosen message (/help lists every command)</string>
     <string name="shortcuts_page">Scroll the messages</string>
     <string name="shortcuts_escape">Cancel the chosen message, a reply or an edit; go back</string>
+    <string name="shortcuts_size">Larger, smaller or normal size</string>
     <string name="shortcuts_regions">Between the side bar, the chat list and the chat</string>
     <string name="shortcuts_viewer">Pictures: previous or next, zoom in or out, whole</string>
     <string name="shortcuts_section_anywhere">Anywhere</string>

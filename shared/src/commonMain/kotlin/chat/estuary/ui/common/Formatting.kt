@@ -8,6 +8,7 @@ import chat.estuary.core.MediaKind
 import chat.estuary.core.MembershipChange
 import chat.estuary.core.MessageBody
 import chat.estuary.core.UndecryptableReason
+import chat.estuary.core.Unverified
 import chat.estuary.core.StateChange
 import chat.estuary.platform.localLongDateText
 import chat.estuary.platform.localShortDateText
@@ -57,6 +58,19 @@ fun formatDateDivider(epochMs: ULong): String = when (daysAgo(epochMs.toLong()))
 /** One-line text for message content, used by inbox previews and bubble fallbacks. */
 @Composable
 fun messageBodyText(body: MessageBody): String = messageBodyUiText(body).text()
+
+/** Why nothing proves who wrote a message. */
+@Composable
+fun unverifiedText(why: Unverified): String = when (why) {
+    is Unverified.SharedBy -> stringResource(Res.string.unverified_shared, why.name)
+    is Unverified.KeyNotFromSender -> stringResource(Res.string.unverified_key)
+    is Unverified.UnknownDevice -> stringResource(Res.string.unverified_unknown_device)
+    is Unverified.UnverifiedDevice -> stringResource(Res.string.unverified_device)
+    is Unverified.UnverifiedSender -> stringResource(Res.string.unverified_sender)
+    is Unverified.SenderChanged -> stringResource(Res.string.unverified_sender_changed)
+    is Unverified.OtherSendersDevice -> stringResource(Res.string.unverified_other_device)
+    is Unverified.NotEncrypted -> stringResource(Res.string.unverified_not_encrypted)
+}
 
 /** A deleted message: who deleted it, if it wasn't its sender, and why. */
 @Composable

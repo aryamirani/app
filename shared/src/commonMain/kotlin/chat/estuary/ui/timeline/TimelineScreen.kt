@@ -191,6 +191,7 @@ import chat.estuary.core.UndecryptableReason
 import chat.estuary.core.SendState
 import chat.estuary.core.TimelineEvent
 import chat.estuary.core.TypingActivity
+import chat.estuary.core.Unverified
 import chat.estuary.notifications.ChatTarget
 import chat.estuary.ui.common.InitialsAvatar
 import chat.estuary.ui.common.LocalAccountLooks
@@ -202,6 +203,7 @@ import chat.estuary.ui.common.formatDateDivider
 import chat.estuary.ui.common.formatTime
 import chat.estuary.ui.common.identityTextColor
 import chat.estuary.ui.common.messageBodyText
+import chat.estuary.ui.common.unverifiedText
 import chat.estuary.ui.common.stateChangeText
 import kotlinx.coroutines.flow.Flow
 import kotlinx.coroutines.flow.collectLatest
@@ -2169,13 +2171,13 @@ private fun ColumnScope.BubbleFooter(
     pill: Boolean = false,
     /** How many saw it (WhatsApp channel posts). */
     views: ULong? = null,
-    /** Nothing proves who wrote it. */
-    unverified: Boolean = false,
+    /** Why nothing proves who wrote it, if so. */
+    unverified: Unverified? = null,
 ) {
     val muted = LocalContentColor.current.copy(alpha = 0.7f)
     // No tick for sent messages: "Seen by …" under the bubble says more.
     val status = own && sendState != SendState.Sent
-    if (!showTime && !edited && !status && views == null && !unverified) return
+    if (!showTime && !edited && !status && views == null && unverified == null) return
     Row(
         verticalAlignment = Alignment.CenterVertically,
         horizontalArrangement = Arrangement.spacedBy(4.dp),
@@ -2192,14 +2194,7 @@ private fun ColumnScope.BubbleFooter(
                 },
             ),
     ) {
-        if (unverified) {
-            Icon(
-                Icons.Default.Warning,
-                contentDescription = stringResource(Res.string.timeline_unverified),
-                tint = muted,
-                modifier = Modifier.size(12.dp),
-            )
-        }
+        if (unverified != null) UnverifiedSign(unverifiedText(unverified), muted)
         if (views != null) {
             Text(stringResource(Res.string.channel_views, compactCount(views)), style = MaterialTheme.typography.labelSmall, color = muted)
         }
@@ -2221,6 +2216,20 @@ private fun ColumnScope.BubbleFooter(
                 )
             }
         }
+    }
+}
+
+/** The sign on a message whose sender can't be checked, with [why] when the mouse is on it or it's held. */
+@OptIn(ExperimentalMaterial3Api::class)
+@Composable
+private fun UnverifiedSign(why: String, color: Color) {
+    TooltipBox(
+        positionProvider = TooltipDefaults.rememberTooltipPositionProvider(TooltipAnchorPosition.Above),
+        state = rememberTooltipState(),
+        tooltip = { PlainTooltip { Text(why) } },
+    ) {
+        // Larger than it looks, to be easier to point at.
+        Icon(Icons.Default.Warning, contentDescription = why, tint = color, modifier = Modifier.size(16.dp).padding(2.dp))
     }
 }
 

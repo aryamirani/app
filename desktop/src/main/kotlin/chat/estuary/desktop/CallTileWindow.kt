@@ -71,7 +71,7 @@ internal fun CallTileWindow(app: DesktopApp, state: CallState, tileId: String, i
             }
         },
     ) {
-        window.minimumSize = java.awt.Dimension(200, 150)
+        window.keepAtLeast(200, 150, interfaceScale(app))
         CompositionLocalProvider(LocalApp provides app) {
             EstuaryTheme {
                 WindowFrameColors()

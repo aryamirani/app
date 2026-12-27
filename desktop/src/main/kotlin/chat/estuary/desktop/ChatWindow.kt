@@ -34,14 +34,14 @@ internal fun ChatWindow(app: DesktopApp, target: ChatTarget, icon: Painter, onCl
     val chat = rememberStandaloneChatState()
     Window(
         onCloseRequest = onClose,
-        state = rememberWindowState(size = DpSize(520.dp, 760.dp)),
+        state = rememberWindowState(size = DpSize(520.dp, 760.dp) * interfaceScale(app)),
         title = target.name,
         icon = icon,
         onPreviewKeyEvent = { event ->
             event.type == KeyEventType.KeyDown && event.key == Key.Escape && chat.back()
         },
     ) {
-        window.minimumSize = java.awt.Dimension(360, 480)
+        window.keepAtLeast(360, 480, interfaceScale(app))
         // Asked for again: forward.
         LaunchedEffect(target.chat) {
             app.platform.chatWindowToFront.collect { asked ->

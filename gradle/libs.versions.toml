@@ -9,6 +9,9 @@ androidxAnnotation = "1.11.0"
 coreKtx = "1.20.0"
 lifecycle = "2.11.1"
 activityCompose = "1.13.1"
+# Back gestures, which Activity, Compose and Navigation 3 bring at 1.1.1. Named here for 1.2.0: a
+# back event that comes just after its pop-up closed does nothing, where 1.1.1 crashed.
+navigationEvent = "1.2.0"
 # Compose 1.13.1 (needs compileSdk 37.1: SDK Platform 37.1, which AGP downloads when missing).
 composeBom = "2026.12.00"
 # The BOM's own Material 3 (the rich-text editor below was built against a 1.5.0 alpha).
@@ -133,6 +136,7 @@ androidx-compose-material3 = { group = "androidx.compose.material3", name = "mat
 androidx-compose-material-icons-core = { group = "androidx.compose.material", name = "material-icons-core" }
 androidx-compose-material3-adaptive-navigation3 = { group = "androidx.compose.material3.adaptive", name = "adaptive-navigation3", version.ref = "material3Adaptive" }
 androidx-navigation3-runtime = { group = "androidx.navigation3", name = "navigation3-runtime", version.ref = "navigation3" }
+androidx-navigationevent-compose = { group = "androidx.navigationevent", name = "navigationevent-compose", version.ref = "navigationEvent" }
 androidx-navigation3-ui = { group = "androidx.navigation3", name = "navigation3-ui", version.ref = "navigation3" }
 androidx-lifecycle-viewmodel-navigation3 = { group = "androidx.lifecycle", name = "lifecycle-viewmodel-navigation3", version.ref = "lifecycle" }
 androidx-browser = { group = "androidx.browser", name = "browser", version.ref = "browser" }

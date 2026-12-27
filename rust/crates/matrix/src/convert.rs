@@ -13,6 +13,7 @@ use matrix_sdk_ui::{
         AnyOtherStateEventContentChange, EncryptedMessage, EventSendState, EventTimelineItem,
         InReplyToDetails, MemberProfileChange, MembershipChange as SdkMembershipChange,
         MsgLikeKind, OtherState, Profile, RoomMembershipChange, TimelineDetails,
+        TimelineEventShieldState, TimelineEventShieldStateCode,
         TimelineItem as SdkTimelineItem, TimelineItemContent as SdkContent, TimelineItemKind,
         VirtualTimelineItem,
     },
@@ -21,7 +22,7 @@ use matrix_sdk_ui::{
 use estuary_base::api::types::{
     Deletion, EventContent, MediaInfo, MediaKind, MembershipChange, MessageBody, PollAnswer, PollInfo,
     ReactionGroup, Reactor, ReadReceipt, ReplyChat, ReplyPreview, SendState, StateChange,
-    TimelineDiff, TimelineEvent, TimelineItem, TimelineItemContent, UndecryptableReason,
+    TimelineDiff, TimelineEvent, TimelineItem, TimelineItemContent, UndecryptableReason, Unverified,
 };
 
 use super::{
@@ -275,6 +276,23 @@ fn deletion(event: &EventTimelineItem, own: Option<&UserId>, names: &Names) -> O
     })
 }
 
+/// Why `shield` (matrix-sdk's verdict on a message's encryption) warns, if it does.
+fn unverified(shield: TimelineEventShieldState) -> Option<Unverified> {
+    use TimelineEventShieldStateCode as Code;
+    let (TimelineEventShieldState::Red { code } | TimelineEventShieldState::Grey { code }) = shield else {
+        return None;
+    };
+    Some(match code {
+        Code::AuthenticityNotGuaranteed => Unverified::KeyNotFromSender,
+        Code::UnknownDevice => Unverified::UnknownDevice,
+        Code::UnsignedDevice => Unverified::UnverifiedDevice,
+        Code::UnverifiedIdentity => Unverified::UnverifiedSender,
+        Code::VerificationViolation => Unverified::SenderChanged,
+        Code::MismatchedSender => Unverified::OtherSendersDevice,
+        Code::SentInClear => Unverified::NotEncrypted,
+    })
+}
+
 /// How much of a deletion's reason is shown: anyone may write any length.
 const MAX_REASON_CHARS: usize = 500;
 
@@ -429,7 +447,7 @@ fn timeline_event(event: &EventTimelineItem, own: Option<&UserId>, names: &Names
         views: None,
         deletion: redacted.then(|| deletion(event, own, names)).flatten(),
         // Known already: asks no server.
-        unverified: event.get_shield(false) != matrix_sdk_ui::timeline::TimelineEventShieldState::None,
+        unverified: unverified(event.get_shield(false)),
         reactions,
         // MSC4553: forwards can't be edited.
         can_edit: event.is_editable() && !forwarded.is_some_and(|f| f.is_msc4553),
@@ -928,6 +946,18 @@ fn other_state(state: &OtherState) -> StateChange {
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    #[test]
+    fn a_warning_shield_says_why() {
+        use TimelineEventShieldState::{Grey, None as NoShield, Red};
+        use TimelineEventShieldStateCode as Code;
+        assert_eq!(unverified(NoShield), None);
+        // A key from the backup only gets the milder shield.
+        let backup = Grey { code: Code::AuthenticityNotGuaranteed };
+        assert_eq!(unverified(backup), Some(Unverified::KeyNotFromSender));
+        assert_eq!(unverified(Red { code: Code::SentInClear }), Some(Unverified::NotEncrypted));
+        assert_eq!(unverified(Red { code: Code::VerificationViolation }), Some(Unverified::SenderChanged));
+    }
 
     #[test]
     fn a_redacted_event_says_who_redacted_it() {

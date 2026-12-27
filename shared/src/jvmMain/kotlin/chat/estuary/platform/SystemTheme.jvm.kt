@@ -2,8 +2,11 @@ package chat.estuary.platform
 
 import androidx.compose.material3.ColorScheme
 import androidx.compose.runtime.Composable
+import androidx.compose.runtime.CompositionLocalProvider
 import androidx.compose.runtime.remember
 import androidx.compose.ui.graphics.Color
+import androidx.compose.ui.platform.LocalDensity
+import androidx.compose.ui.unit.Density
 import chat.estuary.ui.theme.accentColorScheme
 import java.io.File
 import java.util.concurrent.TimeUnit
@@ -16,6 +19,14 @@ import kotlin.concurrent.thread
 actual fun systemColorScheme(dark: Boolean): ColorScheme? {
     val accent = SystemAccent.color ?: return null
     return remember(accent, dark) { accentColorScheme(accent, dark) }
+}
+
+actual val interfaceScales: ClosedFloatingPointRange<Float> = 0.75f..1.5f
+
+@Composable
+actual fun InterfaceScale(scale: Float, content: @Composable () -> Unit) {
+    val density = LocalDensity.current
+    CompositionLocalProvider(LocalDensity provides Density(density.density * scale, density.fontScale), content = content)
 }
 
 actual val hasSystemColors: Boolean get() = SystemAccent.color != null

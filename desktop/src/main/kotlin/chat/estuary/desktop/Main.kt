@@ -227,7 +227,7 @@ fun main(args: Array<String>) {
                     // Keyboard shortcuts, before the focused field sees the keys (ui/common/Shortcuts.kt).
                     onPreviewKeyEvent = { event -> shortcutFor(event)?.let { app.onShortcut(it) } != null },
                 ) {
-                    window.minimumSize = java.awt.Dimension(420, 560)
+                    window.keepAtLeast(420, 560, interfaceScale(app))
                     app.platform.window = window
                     chat.estuary.platform.FileDialogs.owner = window
                     TaskbarBadgeEffect(app, window, shown)

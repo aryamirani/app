@@ -58,7 +58,7 @@ internal fun CallWindow(app: DesktopApp, icon: Painter) {
             app.calls.dismissEnded()
         }
     }
-    val windowState = rememberWindowState(size = DpSize(720.dp, 560.dp))
+    val windowState = rememberWindowState(size = DpSize(720.dp, 560.dp) * interfaceScale(app))
     val windowing = remember(windowState) { FullScreenWindow(windowState) }
     Window(
         onCloseRequest = { if (phase is CallPhase.Ended) app.calls.dismissEnded() else app.calls.hangUp() },
@@ -84,7 +84,7 @@ internal fun CallWindow(app: DesktopApp, icon: Painter) {
             }
         },
     ) {
-        window.minimumSize = java.awt.Dimension(360, 420)
+        window.keepAtLeast(360, 420, interfaceScale(app))
         CompositionLocalProvider(LocalApp provides app) {
             EstuaryTheme {
                 WindowFrameColors()

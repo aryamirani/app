@@ -323,6 +323,9 @@ fun MainNavigation(modifier: Modifier = Modifier) {
                 Shortcut.ShowShortcuts -> shortcutsShown = true
                 Shortcut.NextRegion -> regions.cycle(1)
                 Shortcut.PreviousRegion -> regions.cycle(-1)
+                Shortcut.LargerInterface -> app.appearance.stepInterfaceScale(up = true)
+                Shortcut.SmallerInterface -> app.appearance.stepInterfaceScale(up = false)
+                Shortcut.NormalInterface -> app.appearance.update { it.copy(interfaceScale = 1f) }
                 else -> Unit
             }
         }

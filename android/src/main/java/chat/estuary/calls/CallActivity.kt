@@ -36,6 +36,7 @@ import chat.estuary.core.ChatRef
 import chat.estuary.notifications.ChatTarget
 import chat.estuary.notifications.from
 import chat.estuary.notifications.writeTo
+import chat.estuary.platform.findActivity
 import kotlinx.coroutines.delay
 import kotlinx.coroutines.flow.drop
 import kotlinx.coroutines.launch
@@ -61,7 +62,7 @@ class CallActivity : EstuaryActivity() {
         /** Starts or joins the call in [chat]. */
         fun start(context: Context, chat: ChatRef, name: String, isDirect: Boolean, video: Boolean) {
             val intent = intent(context, ACTION_CALL, ChatTarget(chat, name, isDirect), video, null)
-            if (context !is Activity) intent.addFlags(Intent.FLAG_ACTIVITY_NEW_TASK)
+            if (context.findActivity() == null) intent.addFlags(Intent.FLAG_ACTIVITY_NEW_TASK)
             context.startActivity(intent)
         }
 
@@ -69,7 +70,7 @@ class CallActivity : EstuaryActivity() {
         fun joinLink(context: Context, accountId: String, link: String, name: String, video: Boolean) {
             val target = ChatTarget(callLinkChat(accountId, link), name, isDirect = false)
             val intent = intent(context, ACTION_CALL, target, video, callLinkAnswer(link))
-            if (context !is Activity) intent.addFlags(Intent.FLAG_ACTIVITY_NEW_TASK)
+            if (context.findActivity() == null) intent.addFlags(Intent.FLAG_ACTIVITY_NEW_TASK)
             context.startActivity(intent)
         }
 
@@ -81,6 +82,9 @@ class CallActivity : EstuaryActivity() {
 
     /** A call that rings, shown until answered or declined; [caller]: who rings a group. */
     private data class Ringing(val target: ChatTarget, val video: Boolean, val eventId: String?, val caller: String?)
+
+    /** Never made anew during a call. */
+    override val followsInterfaceScale: Boolean get() = false
 
     private val controls by lazy { AndroidCallControls(app) }
     private var ringing by mutableStateOf<Ringing?>(null)

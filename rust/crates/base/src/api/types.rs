@@ -265,10 +265,30 @@ pub struct TimelineEvent {
     /// say than that its sender did.
     #[uniffi(default = None)]
     pub deletion: Option<Deletion>,
-    /// Nothing proves the sender wrote it: shared by someone else (WhatsApp group history), or
-    /// from a device or key that can't be verified (Matrix).
-    #[uniffi(default = false)]
-    pub unverified: bool,
+    /// Why nothing proves that the sender wrote it, if so.
+    #[uniffi(default = None)]
+    pub unverified: Option<Unverified>,
+}
+
+/// Why nothing proves that a message's sender wrote it.
+#[derive(Debug, Clone, PartialEq, estuary_ffi::Enum)]
+pub enum Unverified {
+    /// WhatsApp: someone in the group shared it, among its earlier messages.
+    SharedBy { name: String },
+    /// Matrix: its key came from the key backup or another device, not from the sender's.
+    KeyNotFromSender,
+    /// Matrix: sent from a device that isn't known, or no longer.
+    UnknownDevice,
+    /// Matrix: sent from a device its owner hasn't verified.
+    UnverifiedDevice,
+    /// Matrix: the user hasn't verified the sender.
+    UnverifiedSender,
+    /// Matrix: the user had verified the sender, whose identity has changed since.
+    SenderChanged,
+    /// Matrix: sent from a device that isn't the sender's.
+    OtherSendersDevice,
+    /// Matrix: not encrypted, in a chat that is.
+    NotEncrypted,
 }
 
 /// Who deleted a message, and why.

@@ -90,6 +90,9 @@ interface Platform {
     /** The files on the clipboard as URIs, a copied picture saved as a PNG first. */
     suspend fun clipboardFiles(): List<String> = emptyList()
 
+    /** The platform has a native dialog for sharing with other apps. */
+    val canShareExternally: Boolean get() = false
+
     /** Offers [text] to other apps (the share sheet); where there's none, copies it and says so. */
     fun shareText(text: String)
 
@@ -143,8 +146,14 @@ interface Platform {
      */
     fun openFile(path: String, mimeType: String?, filename: String?)
 
-    /** Offers the file at [path] to other apps (the share sheet; the file manager on the desktop). */
-    fun shareFile(path: String, mimeType: String?)
+    /**
+     * Offers the file at [path], sent as [filename] if it had a name, to other apps (the share
+     * sheet; the file manager on Linux and macOS).
+     */
+    fun shareFile(path: String, mimeType: String?, filename: String?)
+
+    /** Shows the file at [path] in the file manager, to drag or pick from there; offers it to other apps where there's none. */
+    fun showFile(path: String, mimeType: String?) = shareFile(path, mimeType, null)
 
     /**
      * Copies the file at [path] to where the user keeps their files (Pictures, Movies, Music or

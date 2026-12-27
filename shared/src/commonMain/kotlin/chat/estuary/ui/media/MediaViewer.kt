@@ -347,6 +347,7 @@ private fun ViewerTopBar(page: ViewerPage, file: String?, onDismiss: () -> Unit)
             }
         }
         if (file != null) {
+            val name = { savedName(file, media.mimetype, media.filename, page.timestampMs?.toLong()) }
             if (page.item is ViewerItem.Image && !media.viewOnce) {
                 IconButton(onClick = {
                     scope.launch { platform.copyImageForUser(file, media.mimetype) }
@@ -354,12 +355,12 @@ private fun ViewerTopBar(page: ViewerPage, file: String?, onDismiss: () -> Unit)
                     Icon(painterResource(Res.drawable.ic_copy), stringResource(Res.string.media_copy_image), tint = Color.White)
                 }
             }
-            IconButton(onClick = { platform.shareFile(file, media.mimetype) }) {
+            IconButton(onClick = { platform.shareFile(file, media.mimetype, name()) }) {
                 Icon(Icons.Default.Share, stringResource(Res.string.media_share), tint = Color.White)
             }
             IconButton(onClick = {
                 scope.launch {
-                    platform.saveForUser(file, media.mimetype, savedName(file, media.mimetype, media.filename, page.timestampMs?.toLong()))
+                    platform.saveForUser(file, media.mimetype, name())
                 }
             }) {
                 Icon(painterResource(Res.drawable.ic_download), stringResource(Res.string.media_save), tint = Color.White)

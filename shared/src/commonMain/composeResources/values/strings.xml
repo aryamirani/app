@@ -1099,6 +1099,8 @@
     <!-- Desktop: Windows doesn't let apps know where the computer is (the place picker's "Where you are") -->
     <string name="location_off_desktop">Windows isn't letting apps know where this computer is</string>
     <string name="location_open_settings">Location settings</string>
+    <string name="settings_file_manager_menu">Share from the file manager</string>
+    <string name="settings_file_manager_menu_summary">Adds “Share with Estuary” to the right-click menu of files</string>
     <string name="settings_start_at_login">Start with the computer</string>
     <string name="settings_start_at_login_summary">Opens in the tray when you sign in, so messages arrive</string>
     <string name="settings_start_at_login_windows">Opens in the tray when you sign in. Windows keeps this switch: Settings › Apps › Startup</string>

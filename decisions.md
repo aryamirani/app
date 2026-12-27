@@ -855,7 +855,7 @@ own sessions.
   unread one, Ctrl+N a new chat, Ctrl+, Settings, F6 / Shift+F6 between the rail, the chat list
   and the message box (`FocusRegions`), Ctrl+/ or F1 the list of them all (`ShortcutsSheet`). In
   search, ↑/↓ move through the results and Enter opens one; an opened chat has the cursor in its
-  message box. A file opened from a chat is a copy with its own name (`core/opened` in the cache,
+  message box. A file opened or shared from a chat is a copy with its own name (`core/opened` in the cache,
   copies older than a day go): the app's files have no extension, by which Windows picks the app.
   Programs and scripts are saved instead of run. Links and files open with Java's Desktop, else (Linux, where it needs GTK)
   `xdg-open`, then `gio open`; with no browser at all, the sign-in shows its link to copy, and the
@@ -1671,6 +1671,31 @@ lets it. On by default, no setting (the user's call: tested and shipped directly
 - **Not yet:** camera and microphone for widgets, "always on screen" widgets, and Element's
   widget layout (`io.element.widgets.layout`, which pins widgets to the top of a room).
 
+### Sharing on the desktop
+
+**From Estuary** (`WindowsShare.kt`, `rust/core/src/windows_share.rs`): on Windows, Share opens the
+system's share dialog; elsewhere the file is shown in the file manager.
+
+**To Estuary** (`desktop/…/ShareTarget.kt`): what other programs share opens the same chat picker as on
+Android. Each share starts the app anew, and that launch hands it to the running Estuary through
+`SingleInstance`, or keeps it for itself if none runs.
+
+- **Windows:** the share dialog (Share in Explorer, Photos, browsers) lists only apps with a package
+  identity, so Estuary is in it when installed from the MSIX, not from the MSI or the EXE. The
+  manifest (`MsixTask.kt`) takes text, links and any file; the content is the process's activation
+  (`AppInstance.GetActivatedEventArgs`), read by `rust/core/src/windows_share_target.rs`. Files from
+  AppData\Local, which other apps may delete once the share is done, are copied to the cache for a
+  day. Giving the MSI's app an identity needs a second, signed package ("packaging with external
+  location"): not done.
+- **Linux** has no share dialog. Settings › Share from the file manager adds "Share with Estuary" to
+  the right-click menu of files in Nemo, Dolphin, Nautilus (under Scripts) and Thunar (under Send
+  To), whichever are there (`FileManagerMenu.kt`: a file for each in the user's folder, naming the
+  launcher). Off until turned on. It runs `estuary --share <file>…`, which works by hand too. No
+  MIME types in the menu entry: Estuary could become the app that opens pictures.
+- **macOS:** Finder's Open With, and files dropped on the Dock icon (`CFBundleDocumentTypes`, as an
+  alternate, so files never open in it by themselves). The Share menu takes a native app extension,
+  signed with the app: not done.
+
 ### WhatsApp links
 
 Links clicked anywhere in Estuary (and links from other apps, once allowed in Android's "Open by
@@ -2004,6 +2029,7 @@ already resolves, so nothing is compiled twice):
 | tokio | 1.55.0 | MIT |
 | rustls-platform-verifier (+ `-android` 0.2.0) | 0.7.1 | MIT OR Apache-2.0 |
 | jni | 0.22.5 | MIT OR Apache-2.0 |
+| windows, windows-collections (Windows' share dialog, both ways; versions other crates already bring) | 0.62.2 / 0.3.2 | MIT OR Apache-2.0 |
 | chacha20poly1305 / hkdf / sha2 / zeroize | 0.11.0 / 0.13.0 / 0.11.3 / 1.9.2 | MIT OR Apache-2.0 |
 | serde / serde_json / futures-util / async-trait / thiserror | 1.0.230 / 1.0.157 / 0.3.34 / 0.1.92 / 2.0.21 | MIT OR Apache-2.0 |
 | tracing / tracing-subscriber / paranoid-android | 0.1.45 / 0.3.24 / 0.2.2 | MIT |

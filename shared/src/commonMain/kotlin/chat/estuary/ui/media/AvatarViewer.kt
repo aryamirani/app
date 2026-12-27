@@ -91,7 +91,7 @@ fun AvatarViewer(accountId: String, avatarUrl: String, name: String, small: Stri
                     }
                     Text(name, color = Color.White, maxLines = 1, modifier = Modifier.weight(1f))
                     if (file != null) {
-                        IconButton(onClick = { platform.shareFile(file, "image/jpeg") }) {
+                        IconButton(onClick = { platform.shareFile(file, "image/jpeg", null) }) {
                             Icon(Icons.Default.Share, stringResource(Res.string.media_share), tint = Color.White)
                         }
                     }

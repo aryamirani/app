@@ -236,6 +236,8 @@ class AndroidPlatform(private val app: Application, private val scope: Coroutine
         return (0 until clip.itemCount).mapNotNull { clip.getItemAt(it).uri?.toString() }
     }
 
+    override val canShareExternally: Boolean get() = true
+
     override fun shareText(text: String) {
         val send = Intent(Intent.ACTION_SEND).setType("text/plain").putExtra(Intent.EXTRA_TEXT, text)
         startOverApp(Intent.createChooser(send, null))
@@ -259,7 +261,7 @@ class AndroidPlatform(private val app: Application, private val scope: Coroutine
         }
     }
 
-    override fun shareFile(path: String, mimeType: String?) {
+    override fun shareFile(path: String, mimeType: String?, filename: String?) {
         val intent = Intent(Intent.ACTION_SEND)
             .setType(mimeType ?: "application/octet-stream")
             .putExtra(Intent.EXTRA_STREAM, uriFor(path))

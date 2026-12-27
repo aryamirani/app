@@ -12,6 +12,7 @@ import java.nio.channels.FileChannel
 import java.nio.channels.FileLock
 import java.nio.file.StandardOpenOption
 import java.security.SecureRandom
+import java.util.Base64
 
 /**
  * One Estuary per data directory: two cores on the same stores would corrupt them. The first
@@ -24,6 +25,15 @@ import java.security.SecureRandom
 internal object SingleInstance {
     private var lock: FileLock? = null
 
+    private val given = Channel<SharedIn>(Channel.UNLIMITED)
+
+    /** What other programs share with Estuary, by later launches or this one: each once. */
+    val shares: Flow<SharedIn> = given.receiveAsFlow()
+
+    fun share(shared: SharedIn) {
+        given.trySend(shared)
+    }
+
     private val asked = Channel<Unit>(Channel.CONFLATED)
 
     /**
@@ -35,9 +45,9 @@ internal object SingleInstance {
     /**
      * Takes the data directory for this process and returns true; later launches then come
      * through [activations]. False if another Estuary has it: that one was asked to show its
-     * window, and this process should quit.
+     * window, and given what this launch was to [share], and this process should quit.
      */
-    fun acquire(dataDir: File): Boolean {
+    fun acquire(dataDir: File, share: SharedIn? = null): Boolean {
         dataDir.mkdirs()
         val channel = FileChannel.open(
             dataDir.resolve("instance.lock").toPath(),
@@ -48,10 +58,11 @@ internal object SingleInstance {
         val portFile = dataDir.resolve("instance.port")
         if (held == null) {
             channel.close()
-            activateRunning(portFile)
+            activateRunning(portFile, share)
             return false
         }
         lock = held
+        share?.let(::share)
         listen(portFile)
         return true
     }
@@ -73,19 +84,24 @@ internal object SingleInstance {
                     it.soTimeout = 2_000
                     val line = runCatching { it.getInputStream().bufferedReader().readLine() }.getOrNull()
                     if (line == "$token $SHOW") asked.trySend(Unit)
+                    line?.takeIf { it.startsWith("$token $SHARE ") }?.substringAfterLast(' ')?.let { encoded ->
+                        runCatching { Base64.getDecoder().decode(encoded).decodeToString() }.getOrNull()
+                            ?.let(SharedIn::fromJson)?.let(::share)
+                    }
                 }
             }
         }, "single instance").apply { isDaemon = true }.start()
     }
 
     /** Asks the running Estuary to show its window (it may still be starting: a few tries). */
-    private fun activateRunning(portFile: File) {
+    private fun activateRunning(portFile: File, share: SharedIn?) {
+        val request = share?.let { "$SHARE ${Base64.getEncoder().encodeToString(it.toJson().toByteArray())}" } ?: SHOW
         repeat(20) {
             val sent = runCatching {
                 val (port, token) = portFile.readText().trim().split(' ', limit = 2)
                 Socket().use { socket ->
                     socket.connect(InetSocketAddress(InetAddress.getByName(HOST), port.toInt()), 1_000)
-                    socket.getOutputStream().write("$token $SHOW\n".toByteArray())
+                    socket.getOutputStream().write("$token $request\n".toByteArray())
                 }
             }.isSuccess
             if (sent) return
@@ -95,4 +111,5 @@ internal object SingleInstance {
 
     private const val HOST = "127.0.0.1"
     private const val SHOW = "show"
+    private const val SHARE = "share"
 }

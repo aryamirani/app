@@ -49,6 +49,8 @@ class DesktopPlatform(private val scope: CoroutineScope, private val dataDir: Fi
 
     private val isWindows = System.getProperty("os.name").orEmpty().startsWith("Windows")
 
+    override val canShareExternally: Boolean get() = isWindows
+
     // Windows' location service (Linux's GeoClue isn't asked yet).
     override val canLocate: Boolean get() = isWindows
 
@@ -249,12 +251,15 @@ class DesktopPlatform(private val scope: CoroutineScope, private val dataDir: Fi
                 saveForUser(path, mimeType, name)
                 return@launch
             }
-            val copy = runCatching { copyInto(opened, File(path), name, ::markDownloaded) }.getOrNull()
+            val copy = namedCopy(path, name)
             if (copy == null || !systemOpen(copy.path, file = true)) toast(Res.string.media_no_app)
         }
     }
 
-    /** The copies [openFile] makes; those of earlier days go when the first one is made. */
+    private fun namedCopy(path: String, name: String): File? =
+        runCatching { copyInto(opened, File(path), name, ::markDownloaded) }.getOrNull()
+
+    /** The copies [openFile] and [shareFile] make; those of earlier days go when the first one is made. */
     private val opened by lazy {
         val dayAgo = System.currentTimeMillis() - 24 * 60 * 60 * 1000
         File(cacheDir, "core/opened").apply { listFiles()?.forEach { if (it.lastModified() < dayAgo) it.delete() } }
@@ -266,8 +271,15 @@ class DesktopPlatform(private val scope: CoroutineScope, private val dataDir: Fi
         }
     }
 
-    /** No share sheet: the file is shown in the file manager, to drag or attach from there. */
-    override fun shareFile(path: String, mimeType: String?) = reveal(File(path))
+    /** A copy under the file's own name, as for [openFile]: the other app sees what it is. */
+    override fun shareFile(path: String, mimeType: String?, filename: String?) {
+        scope.launch(Dispatchers.IO) {
+            val file = (namedCopy(path, savedName(path, mimeType, filename)) ?: File(path)).absoluteFile
+            if (isWindows) WindowsShare.show(file.path, isFile = true) { reveal(file) } else reveal(file)
+        }
+    }
+
+    override fun showFile(path: String, mimeType: String?) = reveal(File(path))
 
     /**
      * Shows [file] picked out in the file manager: Explorer on Windows; on Linux, a file manager
@@ -405,9 +417,12 @@ class DesktopPlatform(private val scope: CoroutineScope, private val dataDir: Fi
     /** Desktops are taken as unmetered (Wi-Fi or Ethernet). */
     override val unmeteredNetwork: StateFlow<Boolean> = MutableStateFlow(true)
 
-    /** Desktops have no share sheet: copied, to paste where it should go. */
     override fun shareText(text: String) {
-        copyText(text)
-        toast(Res.string.platform_copied)
+        val copy = {
+            copyText(text)
+            toast(Res.string.platform_copied)
+        }
+        if (isWindows) WindowsShare.show(text, isFile = false, onUnavailable = copy)
+        else copy()
     }
 }

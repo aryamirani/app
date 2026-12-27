@@ -197,6 +197,8 @@ compose.desktop {
                 // What macOS shows when Estuary first asks for the microphone or camera; without
                 // them macOS ends the app as soon as it opens either. Screen sharing needs no key
                 // (macOS asks for Screen Recording itself).
+                // Files: Estuary in Finder's Open With, and files dropped on its Dock icon
+                // (ShareTarget.kt); never the app they open in by themselves (Alternate).
                 infoPlist {
                     extraKeysRawXml = """
                         <key>NSMicrophoneUsageDescription</key>
@@ -205,6 +207,21 @@ compose.desktop {
                         <string>Estuary uses the camera for video calls.</string>
                         <key>NSCameraUseContinuityCameraDeviceType</key>
                         <true/>
+                        <key>CFBundleDocumentTypes</key>
+                        <array>
+                            <dict>
+                                <key>CFBundleTypeName</key>
+                                <string>File</string>
+                                <key>CFBundleTypeRole</key>
+                                <string>Viewer</string>
+                                <key>LSHandlerRank</key>
+                                <string>Alternate</string>
+                                <key>LSItemContentTypes</key>
+                                <array>
+                                    <string>public.data</string>
+                                </array>
+                            </dict>
+                        </array>
                     """.trimIndent()
                 }
             }

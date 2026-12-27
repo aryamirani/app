@@ -47,6 +47,7 @@ import androidx.compose.material.icons.filled.Edit
 import androidx.compose.material.icons.filled.Warning
 import androidx.compose.material.icons.filled.Info
 import androidx.compose.material.icons.filled.Star
+import androidx.compose.material.icons.filled.Share
 import androidx.compose.material3.DropdownMenu
 import androidx.compose.material3.DropdownMenuItem
 import androidx.compose.material3.ExperimentalMaterial3Api
@@ -115,7 +116,7 @@ fun TimelineEvent.plainText(): String? = when (val body = (content as? EventCont
  * composer's message commands (`/edit`, `/pin`, …: [CommandSpec.message]) run too.
  */
 enum class MessageCommand {
-    Reply, Copy, CopyImage, Translate, Link, Edit, Retry, Discard, Thread, ReplyPrivately, Star,
+    Reply, Copy, CopyImage, Share, Translate, Link, Edit, Retry, Discard, Thread, ReplyPrivately, Star,
     Forward, Save, SaveSticker, Select, Pin, Info, History, Source, Report, DeleteForMe, Delete,
 
     /** Reacting (the menu's row of emoji, not one of its rows): `/react` without an emoji. */
@@ -195,6 +196,11 @@ fun messageActions(
                 val path = runCatching { app.core.get().loadMedia(accountId, attached.source) }.getOrNull()
                 if (path == null) platform.toast(Res.string.media_copy_image_failed) else platform.copyImageForUser(path, attached.mimetype)
             }
+        }
+    }
+    if (text != null && platform.canShareExternally && attached?.viewOnce != true) {
+        add(MessageCommand.Share, stringResource(Res.string.share_action), { Icon(Icons.Default.Share, null) }) {
+            platform.shareText(text)
         }
     }
     if (text != null && canTranslate) {

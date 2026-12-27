@@ -219,20 +219,44 @@ fn newest_messages(
     messages
 }
 
+/// How long after someone joins WhatsApp lets members share a group's history with them.
+const SHARE_WINDOW_SECS: i64 = 30 * 24 * 60 * 60;
+
+/// Whether history shared at `shared` is for someone who had just joined (at `joined`, if the
+/// server says; both Unix seconds).
+pub(crate) fn just_joined(joined: Option<u64>, shared: i64) -> bool {
+    joined
+        .and_then(|joined| i64::try_from(joined).ok())
+        .is_some_and(|joined| shared.saturating_sub(joined) <= SHARE_WINDOW_SECS)
+}
+
 /// Adds the recent messages someone shared when adding the user to `group` (a WhatsApp history
 /// bundle) to the group's chat, leaving the chat's own state (pinned, archived, timer) as it is.
-/// How many were new to it.
+/// `sharer` can put anything in it, so messages said to be the user's (`is_own`) or sent after
+/// they joined (`joined`, Unix seconds) are left out. How many were added.
 pub(crate) async fn import_shared(
     store: &MessageStore,
     group: &str,
     messages: &[wa::WebMessageInfo],
-    own_id: &str,
+    sharer: &Jid,
+    joined: u64,
+    is_own: impl Fn(&Jid) -> bool,
 ) -> Result<usize, CoreError> {
     let current = store.chat(group).await?;
     let (pinned, archived) = current.as_ref().map_or((false, false), |c| (c.pinned, c.archived));
     let new: Vec<NewMessage> = messages
         .iter()
-        .filter_map(|info| history_message(info, group, true, own_id))
+        .filter(|info| info.message_timestamp.is_some_and(|at| at <= joined))
+        .filter_map(|info| {
+            let mut info = info.clone();
+            // "Me" is whoever shared them.
+            let key = info.key.as_option_mut()?;
+            if key.from_me.take() == Some(true) {
+                key.participant = Some(sharer.to_non_ad().to_string());
+            }
+            history_message(&info, group, true, "")
+        })
+        .filter(|message| !message.sender.parse().is_ok_and(|jid| is_own(&jid)))
         .collect();
     let count = new.len();
     if count == 0 {
@@ -407,5 +431,35 @@ mod tests {
         assert_eq!(messages[1].id, "m299");
         assert_eq!(messages[1].thread_root, None);
         assert_eq!(messages.last().unwrap().id, "m100");
+    }
+
+    #[tokio::test]
+    async fn shared_history_cannot_speak_for_the_user_or_come_after_they_joined() {
+        const GROUP: &str = "120363000000000000@g.us";
+        const SHARER: &str = "15550000002@s.whatsapp.net";
+        const OWN: &str = "15550000003@s.whatsapp.net";
+        let path = std::env::temp_dir().join(format!("estuary-shared-{}.db", std::process::id()));
+        let _ = std::fs::remove_file(&path);
+        let store = MessageStore::open(path).await.unwrap();
+        let mut sharers = info("sharers", 90, None);
+        sharers.key.as_option_mut().unwrap().from_me = Some(true);
+        let mut forged = info("forged", 91, None);
+        forged.key.as_option_mut().unwrap().participant = Some(OWN.to_owned());
+        let bundle = [info("real", 92, None), sharers, forged, info("late", 101, None)];
+        let sharer = SHARER.parse().unwrap();
+        import_shared(&store, GROUP, &bundle, &sharer, 100, |jid| jid.to_string() == OWN)
+            .await
+            .unwrap();
+        let (rows, _) = store.page(GROUP, None, None, 10).await.unwrap();
+        let rows: Vec<_> = rows.iter().map(|r| (r.id.as_str(), r.sender.as_str(), r.from_me)).collect();
+        assert_eq!(rows, [("sharers", SHARER, false), ("real", "15551234567@s.whatsapp.net", false)]);
+    }
+
+    #[test]
+    fn history_is_only_shared_with_people_who_just_joined() {
+        assert!(just_joined(Some(100), 100));
+        assert!(just_joined(Some(100), 100 + SHARE_WINDOW_SECS));
+        assert!(!just_joined(Some(100), 101 + SHARE_WINDOW_SECS));
+        assert!(!just_joined(None, 100));
     }
 }

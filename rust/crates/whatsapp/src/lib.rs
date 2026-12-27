@@ -1223,9 +1223,9 @@ impl WhatsAppNetwork {
         use whatsapp_rust::prelude::MessageExt as _;
         if let Some(bundle) = message.get_base_message().message_history_bundle.as_option() {
             let (this, bundle) = (self.clone(), bundle.clone());
-            let group = info.source.chat.to_non_ad();
+            let info = info.clone();
             runtime::handle().spawn(async move {
-                if let Err(e) = this.import_shared_history(&group, &bundle).await {
+                if let Err(e) = this.import_shared_history(&info, &bundle).await {
                     warn!("cannot read the messages shared with a WhatsApp group: {e}");
                 }
             });
@@ -3862,15 +3862,34 @@ impl WhatsAppNetwork {
     /// bundle: a zlib-compressed `GroupHistory`) and adds them to the group's chat.
     async fn import_shared_history(
         &self,
-        group: &Jid,
+        info: &MessageInfo,
         bundle: &wa::message::MessageHistoryBundle,
     ) -> Result<(), CoreError> {
         use std::io::Read as _;
         use whatsapp_rust::protobuf::Message as _;
+        let group = info.source.chat.to_non_ad();
         if !group.is_group() {
             return Ok(());
         }
         let client = self.client()?;
+        // Any member can send one at any time: the server says when the user joined.
+        let joined = client
+            .groups()
+            .fetch_metadata(&group)
+            .await
+            .map_err(|e| CoreError::network(format!("cannot load the group: {e}")))?
+            .participants
+            .iter()
+            .find(|p| {
+                self.is_own(&p.jid) || p.phone_number.as_ref().is_some_and(|pn| self.is_own(pn))
+            })
+            .and_then(|own| own.details.as_ref()?.join_time);
+        let Some(joined) =
+            joined.filter(|_| history::just_joined(joined, info.timestamp.as_millis() / 1000))
+        else {
+            warn!("ignored messages shared with a WhatsApp group the user didn't just join");
+            return Ok(());
+        };
         let compressed = client
             .download(bundle, whatsapp_rust::download::DownloadLimits::default())
             .await
@@ -3886,9 +3905,15 @@ impl WhatsAppNetwork {
         })
         .await
         .map_err(|e| CoreError::storage(format!("reading the shared messages failed: {e}")))??;
-        let own = self.own_id().await?;
-        let count =
-            history::import_shared(&self.store, &group.to_string(), &history.messages, &own).await?;
+        let count = history::import_shared(
+            &self.store,
+            &group.to_string(),
+            &history.messages,
+            &info.source.sender,
+            joined,
+            |jid| self.is_own(jid),
+        )
+        .await?;
         info!(messages = count, "added the messages shared with a WhatsApp group");
         Ok(())
     }

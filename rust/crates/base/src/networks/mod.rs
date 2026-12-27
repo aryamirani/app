@@ -558,6 +558,18 @@ pub trait NetworkTimeline: Send + Sync {
         mentions: Vec<Mention>,
     ) -> Result<(), CoreError>;
 
+    /// Sends `body` as text that can be opened once (WhatsApp).
+    async fn send_view_once_text(
+        &self,
+        _body: String,
+        _in_reply_to: Option<&str>,
+        _mentions: Vec<Mention>,
+    ) -> Result<(), CoreError> {
+        Err(CoreError::unsupported(
+            "view-once messages aren't possible here",
+        ))
+    }
+
     /// Sends `text` as the composer wrote it (see [`FormattedText`]), as a reply to `in_reply_to`
     /// if given. Networks without HTML send `body` as it is; actions (`emote`) are Matrix's.
     async fn send_formatted(

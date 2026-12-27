@@ -845,9 +845,8 @@
     <string name="composer_keyboard">Keyboard</string>
     <string name="media_send_view_once">View once</string>
     <string name="media_view_once_sent">Sent. It can be viewed once.</string>
-    <string name="composer_view_once_image">Send text as a view-once photo</string>
-    <string name="composer_view_once_image_detail">WhatsApp will receive the text in a photo that can be opened once.</string>
-    <string name="composer_view_once_image_too_long">Shorten the text to fit in one photo.</string>
+    <string name="composer_view_once">Send as view once</string>
+    <string name="composer_view_once_detail">It opens once, then it's gone. An older WhatsApp may show it as an ordinary message that stays.</string>
     <string name="attach_formatting_show">Show formatting</string>
     <string name="attach_formatting_hide">Hide formatting</string>
     <string name="attach_location">Location</string>

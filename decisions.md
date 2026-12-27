@@ -992,7 +992,8 @@ own sessions.
 - **Media:** auto-download per kind (photos, videos, files: never / Wi-Fi only / always), HD by
   default or not, received media copied to the gallery once (optional), first-page previews of
   PDFs, WhatsApp round video notes and looping GIFs, view-once media (opened once where WhatsApp
-  delivers it to linked devices; else "open on your phone"). The viewer swipes through the chat's
+  delivers it to linked devices; else "open on your phone"). Text can be sent view once too
+  (an older WhatsApp may show an ordinary message). The viewer swipes through the chat's
   photos and videos (newer to the right), with sender and date.
 - **Chat list:** favourites (Matrix tag, WhatsApp pin) stay at the top, after invitations
   (Settings › Chat list › Favourites at the top, on by default); swipe a chat right or left for an

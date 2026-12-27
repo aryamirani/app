@@ -27,7 +27,7 @@ use tokio::{
 use whatsapp_rust::Jid;
 
 use super::{
-    WhatsAppNetwork,
+    TextKind, WhatsAppNetwork,
     mentions::{self, MentionNames},
     messages::{
         MessageRow, MessageStore, PollVoteRow, ReactionRow, ReceiptRow, Status, StoredBody,
@@ -440,6 +440,29 @@ impl NetworkTimeline for WhatsAppTimeline {
             .await
     }
 
+    async fn send_view_once_text(
+        &self,
+        body: String,
+        in_reply_to: Option<&str>,
+        mentions: Vec<estuary_base::api::types::Mention>,
+    ) -> Result<(), CoreError> {
+        if self.root.is_some() {
+            return Err(CoreError::unsupported(
+                "answers to an announcement can't be view once",
+            ));
+        }
+        self.network()?
+            .send_text_as(
+                &self.chat,
+                None,
+                body,
+                in_reply_to,
+                &mentions,
+                TextKind::ViewOnce,
+            )
+            .await
+    }
+
     async fn send_reply(
         &self,
         body: String,
@@ -463,9 +486,14 @@ impl NetworkTimeline for WhatsAppTimeline {
         _html: Option<String>,
         forwarded: bool,
     ) -> Result<(), CoreError> {
+        let kind = if forwarded {
+            TextKind::Forwarded
+        } else {
+            TextKind::Plain
+        };
         // WhatsApp's own markup is in the text already; there is no HTML to send.
         self.network()?
-            .send_text_as(&self.chat, self.root.as_deref(), text, None, &[], forwarded)
+            .send_text_as(&self.chat, self.root.as_deref(), text, None, &[], kind)
             .await
     }
 

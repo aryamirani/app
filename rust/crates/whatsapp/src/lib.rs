@@ -366,6 +366,15 @@ fn locked<T>(mutex: &StdMutex<T>) -> MutexGuard<'_, T> {
     mutex.lock().unwrap_or_else(PoisonError::into_inner)
 }
 
+/// How a text goes out.
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub(crate) enum TextKind {
+    Plain,
+    Forwarded,
+    /// Can be opened once (see `view_once`).
+    ViewOnce,
+}
+
 impl WhatsAppNetwork {
     /// The account without a session.
     async fn create(handle: AccountHandle) -> Result<Arc<Self>, CoreError> {
@@ -1373,11 +1382,18 @@ impl WhatsAppNetwork {
             None => None,
         };
         let own = self.own_id().await.ok();
+        let original = self
+            .store
+            .message_body(quote.chat.as_deref().unwrap_or(chat), &quote.id)
+            .await
+            .ok()
+            .flatten()
+            .map(|(body, ..)| body);
         StoredReply {
             from_me: sender.is_some() && sender == own,
             id: quote.id,
             sender,
-            body: quote.body,
+            body: view_once::quoted(original, quote.body),
             chat: quote.chat.filter(|group| group != chat),
         }
     }
@@ -2450,11 +2466,11 @@ impl WhatsAppNetwork {
         reply_to: Option<&str>,
         mentions: &[estuary_base::api::types::Mention],
     ) -> Result<(), CoreError> {
-        self.send_text_as(chat, thread, text, reply_to, mentions, false)
+        self.send_text_as(chat, thread, text, reply_to, mentions, TextKind::Plain)
             .await
     }
 
-    /// [`Self::send_text`], marked as forwarded if `forwarded`.
+    /// [`Self::send_text`], as `kind`.
     pub(crate) async fn send_text_as(
         &self,
         chat: &str,
@@ -2462,8 +2478,9 @@ impl WhatsAppNetwork {
         text: String,
         reply_to: Option<&str>,
         mentions: &[estuary_base::api::types::Mention],
-        forwarded: bool,
+        kind: TextKind,
     ) -> Result<(), CoreError> {
+        let once = kind == TextKind::ViewOnce;
         let client = self.client()?;
         let to = self.send_to(chat).await?;
         let thread_root = self.thread_for(chat, thread, reply_to).await?;
@@ -2512,10 +2529,15 @@ impl WhatsAppNetwork {
                     sender_name: None,
                     from_me: true,
                     timestamp_ms: chrono::Utc::now().timestamp_millis(),
-                    body: StoredBody::Text {
-                        text: text.clone(),
-                        preview: None,
-                        mentions: stored_mentions,
+                    // The text of a view-once message isn't kept.
+                    body: if once {
+                        view_once::withheld(true)
+                    } else {
+                        StoredBody::Text {
+                            text: text.clone(),
+                            preview: None,
+                            mentions: stored_mentions,
+                        }
                     },
                     media: None,
                     status: Status::Sending,
@@ -2523,7 +2545,7 @@ impl WhatsAppNetwork {
                     wire_sender: own,
                     is_group: to.is_group(),
                     reply_to: stored_reply,
-                    forwarded: u32::from(forwarded),
+                    forwarded: u32::from(kind == TextKind::Forwarded),
                     thread_root,
                 },
                 false,
@@ -2533,7 +2555,11 @@ impl WhatsAppNetwork {
         // WhatsApp expects the sender to attach the preview of a link (the bubble shows at once;
         // the preview takes a moment).
         let mut message = message;
-        if estuary_base::og::sending_previews()
+        if once {
+            view_once::make_text_view_once(&mut message);
+        }
+        if !once
+            && estuary_base::og::sending_previews()
             && let Some(link) = estuary_base::og::first_link(&text)
             && let Some(page) = estuary_base::og::fetch(http_client(), link).await
         {
@@ -2562,10 +2588,13 @@ impl WhatsAppNetwork {
                 warn!("cannot keep the link preview: {e}");
             }
         }
-        if forwarded {
+        if kind == TextKind::Forwarded {
             message_info::mark_forwarded(&mut message);
         }
-        let options = self.send_options(chat, &id).await;
+        let mut options = self.send_options(chat, &id).await;
+        if once {
+            options.extra_stanza_nodes.push(view_once::stanza_note());
+        }
         self.send_out(outgoing, &to, message, options, "message")
             .await
     }

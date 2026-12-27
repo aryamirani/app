@@ -78,6 +78,26 @@ impl ChatTimeline {
         runtime::run(async move { inner.send_reply(body, &in_reply_to, mentions).await }).await
     }
 
+    /// Sends `body` as text that can be opened once (WhatsApp). The app doesn't keep the text.
+    /// WhatsApp without view-once text may show it as an ordinary message.
+    pub async fn send_view_once_text(
+        &self,
+        body: String,
+        in_reply_to: Option<String>,
+        mentions: Vec<Mention>,
+    ) -> Result<(), CoreError> {
+        if body.trim().is_empty() {
+            return Err(CoreError::invalid_argument("message is empty"));
+        }
+        let inner = self.inner.clone();
+        runtime::run(async move {
+            inner
+                .send_view_once_text(body, in_reply_to.as_deref(), mentions)
+                .await
+        })
+        .await
+    }
+
     /// Sends a message as the composer wrote it (see `FormattedText`): with its formatting as
     /// HTML (Matrix), as an action (`/me`), and as a reply to `in_reply_to` if given. It appears
     /// immediately as a local echo.

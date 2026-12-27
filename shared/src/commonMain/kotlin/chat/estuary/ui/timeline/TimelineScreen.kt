@@ -41,9 +41,6 @@ import chat.estuary.ui.common.AppPopup
 import androidx.compose.material.icons.filled.KeyboardArrowDown
 import androidx.compose.material3.TextButton
 import androidx.compose.material3.AlertDialog
-import androidx.compose.ui.text.rememberTextMeasurer
-import androidx.compose.ui.graphics.ImageBitmap
-import chat.estuary.ui.media.viewOnceTextImage
 import chat.estuary.ui.media.sendViewOnceText
 import androidx.compose.material3.Badge
 import androidx.compose.material3.BadgedBox
@@ -778,10 +775,13 @@ private fun TimelineContent(
                 onlyAdmins = onlyAdminsPost,
                 textOnly = textOnly,
                 onSend = viewModel::send,
-                onSendViewOnce = if (!textOnly && chat.network == NetworkKind.WHATS_APP) {
-                    { image ->
+                // Not in an announcement's answers or as a private reply, which can't be view once.
+                onSendViewOnce = if (
+                    !textOnly && threadRoot == null && chat.network == NetworkKind.WHATS_APP && state.privateReply == null
+                ) {
+                    { message ->
                         val reply = viewModel.currentReply()
-                        val sent = sendViewOnceText(app, chat, image, reply, threadRoot)
+                        val sent = sendViewOnceText(app, chat, message.body, message.mentions, reply?.eventId)
                         if (sent && viewModel.currentReply() == reply) viewModel.takeReply()
                         sent
                     }
@@ -2327,7 +2327,8 @@ private fun ReadMarker() {
 @Composable
 private fun Composer(
     onSend: (ComposedMessage) -> Unit,
-    onSendViewOnce: (suspend (ImageBitmap) -> Boolean)? = null,
+    /** Sends the text as WhatsApp's view-once text; `true` once sent. */
+    onSendViewOnce: (suspend (ComposedMessage) -> Boolean)? = null,
     /** A slash command that does something instead of sending; `true` once it's been done. */
     onCommand: suspend (SlashAction) -> Boolean,
     /** Says something under the chat (a command's wrong use). */
@@ -2716,29 +2717,25 @@ private fun Composer(
     }
     var confirmOnce by remember { mutableStateOf(false) }
     if (confirmOnce && onSendViewOnce != null) {
-        val measurer = rememberTextMeasurer()
         AlertDialog(
             onDismissRequest = { confirmOnce = false },
-            title = { Text(stringResource(Res.string.composer_view_once_image)) },
-            text = { Text(stringResource(Res.string.composer_view_once_image_detail)) },
+            title = { Text(stringResource(Res.string.composer_view_once)) },
+            text = { Text(stringResource(Res.string.composer_view_once_detail)) },
             dismissButton = {
                 TextButton(onClick = { confirmOnce = false }) { Text(stringResource(Res.string.action_cancel)) }
             },
             confirmButton = {
                 TextButton(onClick = {
                     confirmOnce = false
-                    val original = text
-                    val image = viewOnceTextImage(original, measurer)
-                    if (image == null) {
-                        onNotice(Res.string.composer_view_once_image_too_long.with())
-                    } else {
-                        sendingOnce = true
-                        commandScope.launch {
-                            try {
-                                if (onSendViewOnce(image) && editor.toText() == original) clear()
-                            } finally {
-                                sendingOnce = false
-                            }
+                    val original = editor.toText()
+                    val message = composeMessage(editor, whatsApp, mentions, null)
+                    sendingOnce = true
+                    commandScope.launch {
+                        try {
+                            // Unless something else was typed meanwhile.
+                            if (onSendViewOnce(message) && editor.toText() == original) clear()
+                        } finally {
+                            sendingOnce = false
                         }
                     }
                 }) { Text(stringResource(Res.string.composer_send)) }
@@ -2966,7 +2963,7 @@ private fun Composer(
                         enabled = !sendingOnce,
                         modifier = Modifier.size(32.dp, 44.dp),
                     ) {
-                        Icon(painterResource(Res.drawable.ic_view_once), stringResource(Res.string.composer_view_once_image))
+                        Icon(painterResource(Res.drawable.ic_view_once), stringResource(Res.string.composer_view_once))
                     }
                 }
                 if (desktop && canSchedule) {

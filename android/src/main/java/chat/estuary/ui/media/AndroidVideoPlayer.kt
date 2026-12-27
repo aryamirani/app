@@ -26,7 +26,7 @@ internal fun AndroidVideoPlayer(path: String, loop: Boolean, onControls: (Boolea
     val player = remember { chat.estuary.media.Players.exoPlayer(context) }
     val controls by rememberUpdatedState(onControls)
     DisposableEffect(path) {
-        player.setMediaItem(MediaItem.fromUri(Uri.fromFile(File(path))))
+        player.setMediaItem(MediaItem.fromUri(if (path.startsWith("/")) Uri.fromFile(File(path)) else Uri.parse(path)))
         player.prepare()
         player.playWhenReady = true
         // GIFs play over and over, as GIFs do.

@@ -53,10 +53,11 @@ internal class DesktopBackup(private val app: DesktopApp) : AppBackup {
     override suspend fun prepareRestore(source: String, passphrase: CharArray) = withContext(Dispatchers.IO) {
         translated {
             val staging = DATA.resolve(STAGING)
-            PENDING.delete()
+            val pending = DATA.resolve(PENDING)
+            pending.delete()
             try {
                 fileOf(source).inputStream().use { BackupFile.read(it, passphrase, staging) }
-                PENDING.createNewFile()
+                pending.createNewFile()
             } catch (e: Exception) {
                 staging.deleteRecursively()
                 throw e
@@ -87,52 +88,118 @@ internal class DesktopBackup(private val app: DesktopApp) : AppBackup {
         const val AFTER_PID = "--after-pid"
 
         private val DATA = DesktopPaths.dataDir
-        private val PENDING = DATA.resolve("restore-pending")
+        private const val PENDING = "restore-pending"
         private const val STAGING = "restore-staging"
+        private const val BEFORE_RESTORE = "core.before-restore"
 
         /** Settings that belong to this computer: the tray hint, the passcode, the MCP server. */
         private val DEVICE_SETTINGS = setOf("desktop", "app_lock", DesktopMcpHost.STORE)
 
         /** Folders in the data folder that aren't the app's own files. */
-        private val NOT_FILES = setOf("core", "cache", STAGING, "core.before-restore")
+        private val NOT_FILES = setOf("core", "cache", STAGING, BEFORE_RESTORE)
 
         private fun fileOf(location: String) = if (location.startsWith("file:")) File(URI(location)) else File(location)
 
         /**
          * Puts a prepared restore in place: first thing in `main`, before the core or any
-         * settings are opened. The current data is kept until the restored data is in place.
+         * settings are opened. The data and the store key that opens it change together: if either
+         * can't, both stay (or go back to) what they were, and Estuary starts as before.
          */
-        fun applyPendingRestore() {
-            if (!PENDING.exists()) return
-            val staging = DATA.resolve(STAGING)
+        fun applyPendingRestore(
+            data: File = DATA,
+            readKey: (File) -> ByteArray = DesktopStoreKey::getOrCreate,
+            replaceKey: (File, ByteArray) -> Unit = DesktopStoreKey::replace,
+        ) {
+            val pending = data.resolve(PENDING)
+            if (!pending.exists()) return
+            val staging = data.resolve(STAGING)
+            val staged = staging.resolve("core")
+            val core = data.resolve("core")
+            val old = data.resolve(BEFORE_RESTORE)
             try {
-                val core = DATA.resolve("core")
-                val old = DATA.resolve("core.before-restore")
-                old.deleteRecursively()
-                if (core.exists() && !core.renameTo(old)) throw IOException("cannot move the current data aside")
-                if (!staging.resolve("core").renameTo(core)) {
-                    old.renameTo(core)
-                    throw IOException("cannot put the restored data in place")
+                if (old.exists()) {
+                    // An earlier try ended halfway (the computer went off): first back to its start.
+                    // With both there, [old] is only what a finished restore couldn't delete.
+                    if (core.exists() && staged.exists()) old.deleteRecursively() else putBack(core, staged, old)
                 }
-                DesktopStoreKey.replace(DATA, staging.resolve(BackupFile.STORE_KEY).readBytes())
-                staging.resolve("prefs").listFiles().orEmpty().forEach { prefs ->
-                    when {
-                        prefs.nameWithoutExtension in DEVICE_SETTINGS -> Unit
-                        prefs.name.endsWith(".properties") -> prefs.copyTo(DATA.resolve(prefs.name), overwrite = true)
-                        // An Android backup: SharedPreferences, the same stores by name.
-                        prefs.name.endsWith(".xml") -> importAndroidPrefs(prefs, DATA.resolve(prefs.nameWithoutExtension + ".properties"))
-                    }
-                }
-                staging.resolve("files").listFiles().orEmpty().forEach { file ->
-                    file.copyRecursively(DATA.resolve(file.name), overwrite = true)
-                }
-                old.deleteRecursively()
-                System.err.println("Restored a backup")
-            } catch (e: Exception) {
+                // Checked before anything is touched.
+                val key = staging.resolve(BackupFile.STORE_KEY).readBytes()
+                if (key.size != DesktopStoreKey.KEY_BYTES) throw IOException("the backup's store key is damaged")
+                if (!staged.isDirectory) throw IOException("the backup has no data")
+                swapIn(data, core, staged, old, key, readKey, replaceKey)
+            } catch (e: HalfRestored) {
+                // Starting now would open the wrong data, or none. The next start tries again.
+                throw e
+            } catch (e: Throwable) { // Also a system library that doesn't load.
                 System.err.println("Cannot restore the backup: $e")
-            } finally {
+                pending.delete()
                 staging.deleteRecursively()
-                PENDING.delete()
+                return
+            }
+            // The accounts and chats are in: settings that can't be read don't undo that.
+            try {
+                restoreSettings(data, staging)
+            } catch (e: Exception) {
+                System.err.println("Cannot restore all of the backup's settings: $e")
+            }
+            // In this order: with the mark still there, the next start would undo a restore.
+            pending.delete()
+            old.deleteRecursively()
+            staging.deleteRecursively()
+            System.err.println("Restored a backup")
+        }
+
+        private fun swapIn(
+            data: File, core: File, staged: File, old: File, key: ByteArray,
+            readKey: (File) -> ByteArray, replaceKey: (File, ByteArray) -> Unit,
+        ) {
+            // Unreadable (a keyring that lost it): the current data can't be opened anyway.
+            val oldKey = if (core.exists()) runCatching { readKey(data) }.getOrNull() else null
+            if (core.exists()) move(core, old)
+            try {
+                move(staged, core)
+                replaceKey(data, key)
+            } catch (e: Throwable) {
+                putBack(core, staged, old)
+                // The new key may have been stored before the failure.
+                if (oldKey != null && runCatching { readKey(data) }.getOrNull()?.contentEquals(oldKey) != true) {
+                    runCatching { replaceKey(data, oldKey) }.onFailure(e::addSuppressed)
+                }
+                throw e
+            }
+        }
+
+        /** The data as it was before [swapIn]: the backup's back in [staged], the current in [core]. */
+        private fun putBack(core: File, staged: File, old: File) {
+            try {
+                if (core.exists()) {
+                    staged.parentFile.mkdirs()
+                    move(core, staged)
+                }
+                if (old.exists()) move(old, core)
+            } catch (e: IOException) {
+                throw HalfRestored(e)
+            }
+        }
+
+        private class HalfRestored(cause: IOException) :
+            IOException("A restore stopped halfway and the data couldn't be put back; it's kept in $BEFORE_RESTORE", cause)
+
+        private fun move(from: File, to: File) {
+            if (!from.renameTo(to)) throw IOException("cannot move ${from.name} to ${to.name}")
+        }
+
+        private fun restoreSettings(data: File, staging: File) {
+            staging.resolve("prefs").listFiles().orEmpty().forEach { prefs ->
+                when {
+                    prefs.nameWithoutExtension in DEVICE_SETTINGS -> Unit
+                    prefs.name.endsWith(".properties") -> prefs.copyTo(data.resolve(prefs.name), overwrite = true)
+                    // An Android backup: SharedPreferences, the same stores by name.
+                    prefs.name.endsWith(".xml") -> importAndroidPrefs(prefs, data.resolve(prefs.nameWithoutExtension + ".properties"))
+                }
+            }
+            staging.resolve("files").listFiles().orEmpty().forEach { file ->
+                file.copyRecursively(data.resolve(file.name), overwrite = true)
             }
         }
 

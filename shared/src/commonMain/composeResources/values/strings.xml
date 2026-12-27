@@ -48,6 +48,10 @@
     <string name="inbox_title">Chats</string>
     <string name="inbox_empty_hint">Start one with New below, or wait for your chats to sync.</string>
     <string name="inbox_no_selection">Select a chat</string>
+    <string name="inbox_marked_all_read">All chats marked as read</string>
+    <string name="inbox_mark_all_read">Mark all as read</string>
+    <string name="inbox_mark_all_read_confirm">Mark every unread chat across all accounts as read?</string>
+    <string name="inbox_mark_all_read_failed">Some chats couldn’t be marked as read. Try again to finish.</string>
     <string name="new_chat">New chat</string>
     <string name="invites_header">Invitations</string>
     <string name="invite_from">%1$s invited you</string>
@@ -116,6 +120,7 @@
     <string name="threads_title">Threads</string>
     <string name="threads_empty">No threads in this room</string>
     <string name="threads_unreadable">Message not available</string>
+    <string name="thread_load_older">Load older replies</string>
     <plurals name="threads_replies">
         <item quantity="one">%1$d reply</item>
         <item quantity="other">%1$d replies</item>
@@ -486,6 +491,8 @@
     <string name="media_open_elsewhere">Open in another app</string>
     <string name="media_speed">Playback speed %1$s</string>
     <string name="media_share">Share</string>
+    <string name="media_copy_image">Copy image</string>
+    <string name="media_copy_image_failed">Couldn’t copy this image</string>
     <string name="media_save">Save to device</string>
     <!-- Media viewer, bottom bar for the photo or video on screen: react to it, and its other message options. -->
     <string name="viewer_react">React</string>
@@ -836,6 +843,11 @@
     <string name="composer_only_admins">Only admins can send messages in this group. Commands like /help still work.</string>
     <string name="composer_emoji">Emoji and stickers</string>
     <string name="composer_keyboard">Keyboard</string>
+    <string name="media_send_view_once">View once</string>
+    <string name="media_view_once_sent">Sent. It can be viewed once.</string>
+    <string name="composer_view_once_image">Send text as a view-once photo</string>
+    <string name="composer_view_once_image_detail">WhatsApp will receive the text in a photo that can be opened once.</string>
+    <string name="composer_view_once_image_too_long">Shorten the text to fit in one photo.</string>
     <string name="attach_formatting_show">Show formatting</string>
     <string name="attach_formatting_hide">Hide formatting</string>
     <string name="attach_location">Location</string>

@@ -39,6 +39,12 @@ import chat.estuary.ui.common.MemberTag
 import chat.estuary.ui.common.SheetDialog
 import chat.estuary.ui.common.AppPopup
 import androidx.compose.material.icons.filled.KeyboardArrowDown
+import androidx.compose.material3.TextButton
+import androidx.compose.material3.AlertDialog
+import androidx.compose.ui.text.rememberTextMeasurer
+import androidx.compose.ui.graphics.ImageBitmap
+import chat.estuary.ui.media.viewOnceTextImage
+import chat.estuary.ui.media.sendViewOnceText
 import androidx.compose.material3.Badge
 import androidx.compose.material3.BadgedBox
 import androidx.compose.material3.SmallFloatingActionButton
@@ -536,6 +542,7 @@ private fun TimelineContent(
         SendMediaDialog(
             uris = uris,
             caption = pickedCaption,
+            allowViewOnce = chat.network == NetworkKind.WHATS_APP,
             mentionsIn = CaptionMentions(chat.accountId, viewModel::members, chat.network == NetworkKind.WHATS_APP, isDirect),
             onDismiss = {
                 picked = null
@@ -771,6 +778,14 @@ private fun TimelineContent(
                 onlyAdmins = onlyAdminsPost,
                 textOnly = textOnly,
                 onSend = viewModel::send,
+                onSendViewOnce = if (!textOnly && chat.network == NetworkKind.WHATS_APP) {
+                    { image ->
+                        val reply = viewModel.currentReply()
+                        val sent = sendViewOnceText(app, chat, image, reply, threadRoot)
+                        if (sent && viewModel.currentReply() == reply) viewModel.takeReply()
+                        sent
+                    }
+                } else null,
                 onSchedule = if (threadRoot == null) {
                     { message, at ->
                         app.scheduled.put(
@@ -1040,10 +1055,16 @@ private fun TimelineList(
     // Near the oldest loaded message (end of the reversed list): fetch older history. Once a page
     // is in, the next one if that's still so: a page can hold nothing this chat shows (reactions,
     // room events, other threads' messages), and a thread's first ones often do.
-    val emptyPages = remember { intArrayOf(0) }
-    LaunchedEffect(rows.size) { emptyPages[0] = 0 }
-    LaunchedEffect(listState, rows.size, state.paginating) {
-        if (state.paginating) return@LaunchedEffect
+    val emptyPages = remember(viewModel) { intArrayOf(0) }
+    val loadedRows = rows.firstOrNull { it is TimelineRow.Bubble }?.key to rows.size
+    val loadedHistory = remember(viewModel) { arrayOf(loadedRows) }
+    val fillingThread = threadRoot != null && rows.size < THREAD_FIRST_ROWS
+    LaunchedEffect(listState, loadedRows, state.paginating, state.reachedStart) {
+        if (loadedHistory[0] != loadedRows) {
+            emptyPages[0] = 0
+            loadedHistory[0] = loadedRows
+        }
+        if (state.paginating || state.reachedStart) return@LaunchedEffect
         // Going on by itself, not because the user scrolled: a moment for the page to show up
         // first, and not after an error, nor for ever.
         var alone = true
@@ -1052,7 +1073,7 @@ private fun TimelineList(
             .collect { lastVisible ->
                 val scrolled = !alone
                 alone = false
-                if (lastVisible < rows.size - PAGINATION_THRESHOLD) return@collect
+                if (!fillingThread && lastVisible < rows.size - PAGINATION_THRESHOLD) return@collect
                 if (!scrolled) {
                     if (viewModel.state.value.olderFailed || emptyPages[0] >= MAX_EMPTY_PAGES) return@collect
                     if (emptyPages[0] > 0) kotlinx.coroutines.delay(PAGE_SETTLE_MS)
@@ -1569,6 +1590,12 @@ private fun TimelineList(
                     Box(Modifier.fillMaxWidth().padding(16.dp), contentAlignment = Alignment.Center) {
                         CircularProgressIndicator(Modifier.size(24.dp), strokeWidth = 2.dp)
                     }
+                } else if (threadRoot != null && !state.reachedStart) {
+                    Box(Modifier.fillMaxWidth(), contentAlignment = Alignment.Center) {
+                        androidx.compose.material3.TextButton(onClick = viewModel::loadOlder) {
+                            Text(stringResource(Res.string.thread_load_older))
+                        }
+                    }
                 }
             }
         }
@@ -1621,6 +1648,7 @@ private fun JumpToLatestButton(newCount: Int, target: DownTarget, onClick: () ->
 }
 
 private const val PAGINATION_THRESHOLD = 10
+private const val THREAD_FIRST_ROWS = 32
 
 /** Pages in a row that add nothing to the chat, before it waits for the user to scroll. */
 private const val MAX_EMPTY_PAGES = 20
@@ -2299,6 +2327,7 @@ private fun ReadMarker() {
 @Composable
 private fun Composer(
     onSend: (ComposedMessage) -> Unit,
+    onSendViewOnce: (suspend (ImageBitmap) -> Boolean)? = null,
     /** A slash command that does something instead of sending; `true` once it's been done. */
     onCommand: suspend (SlashAction) -> Boolean,
     /** Says something under the chat (a command's wrong use). */
@@ -2649,8 +2678,9 @@ private fun Composer(
         if (editing == null) drafts.set(draftKey, "")
         load { loadPlain("") }
     }
+    var sendingOnce by remember { mutableStateOf(false) }
     val send: () -> Unit = send@{
-        if (text.isBlank()) return@send
+        if (text.isBlank() || sendingOnce) return@send
         when (val slash = parseSlash(text.trim(), whatsApp, mentions)) {
             is Slash.Usage -> onNotice(Res.string.command_usage.with(commandUsageText(slash.spec)))
             is Slash.Run -> when (slash.action) {
@@ -2683,6 +2713,37 @@ private fun Composer(
                 clear()
             }
         }
+    }
+    var confirmOnce by remember { mutableStateOf(false) }
+    if (confirmOnce && onSendViewOnce != null) {
+        val measurer = rememberTextMeasurer()
+        AlertDialog(
+            onDismissRequest = { confirmOnce = false },
+            title = { Text(stringResource(Res.string.composer_view_once_image)) },
+            text = { Text(stringResource(Res.string.composer_view_once_image_detail)) },
+            dismissButton = {
+                TextButton(onClick = { confirmOnce = false }) { Text(stringResource(Res.string.action_cancel)) }
+            },
+            confirmButton = {
+                TextButton(onClick = {
+                    confirmOnce = false
+                    val original = text
+                    val image = viewOnceTextImage(original, measurer)
+                    if (image == null) {
+                        onNotice(Res.string.composer_view_once_image_too_long.with())
+                    } else {
+                        sendingOnce = true
+                        commandScope.launch {
+                            try {
+                                if (onSendViewOnce(image) && editor.toText() == original) clear()
+                            } finally {
+                                sendingOnce = false
+                            }
+                        }
+                    }
+                }) { Text(stringResource(Res.string.composer_send)) }
+            },
+        )
     }
     // "Send later" (hold Send): the message as it would be sent, at the time picked.
     var scheduling by remember { mutableStateOf(false) }
@@ -2899,6 +2960,15 @@ private fun Composer(
                 val haptics = LocalHapticFeedback.current
                 val canSchedule = onSchedule != null && editing == null
                 val desktop = LocalApp.current.platform.mouseAndKeyboard
+                if (onSendViewOnce != null && !onlyAdmins && editing == null) {
+                    IconButton(
+                        onClick = { confirmOnce = true },
+                        enabled = !sendingOnce,
+                        modifier = Modifier.size(32.dp, 44.dp),
+                    ) {
+                        Icon(painterResource(Res.drawable.ic_view_once), stringResource(Res.string.composer_view_once_image))
+                    }
+                }
                 if (desktop && canSchedule) {
                     IconButton(onClick = { scheduling = true }, modifier = Modifier.size(32.dp, 44.dp)) {
                         Icon(Icons.Default.KeyboardArrowDown, stringResource(Res.string.schedule_title))

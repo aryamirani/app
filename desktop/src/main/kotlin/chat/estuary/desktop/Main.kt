@@ -50,7 +50,6 @@ import chat.estuary.ui.common.shortcutFor
 import chat.estuary.ui.theme.EstuaryTheme
 import com.sun.jna.platform.win32.Advapi32Util
 import com.sun.jna.platform.win32.WinReg
-import kotlinx.coroutines.flow.MutableSharedFlow
 import kotlinx.coroutines.runBlocking
 import kotlinx.coroutines.withTimeoutOrNull
 import org.jetbrains.compose.resources.decodeToSvgPainter
@@ -81,8 +80,7 @@ fun main(args: Array<String>) {
         ProcessHandle.of(pid).ifPresent { old -> val _ = runCatching { old.onExit().get(15, java.util.concurrent.TimeUnit.SECONDS) } }
     }
     // A second launch shows the running Estuary's window instead.
-    val activations = MutableSharedFlow<Unit>(extraBufferCapacity = 1)
-    if (!SingleInstance.acquire(DesktopPaths.dataDir) { activations.tryEmit(Unit) }) return
+    if (!SingleInstance.acquire(DesktopPaths.dataDir)) return
     // Decoded pictures kept in memory. Coil's default is 15% of the largest heap the JVM may take
     // (about 600 MB on a 16 GB computer), in native memory that the heap limit doesn't hold back,
     // for an app that stays in the tray all day.
@@ -114,7 +112,7 @@ fun main(args: Array<String>) {
             shown = true
             app.platform.window?.run { if (isMinimized()) restore(); toFront() }
         }
-        LaunchedEffect(Unit) { activations.collect { showWindow() } }
+        LaunchedEffect(Unit) { SingleInstance.activations.collect { showWindow() } }
         val quit: () -> Unit = {
             // A call is left first, so the others see this device go (briefly: quitting waits).
             app.calls.leaveForQuit()?.let { leaving -> runBlocking { withTimeoutOrNull(3_000) { leaving.join() } } }

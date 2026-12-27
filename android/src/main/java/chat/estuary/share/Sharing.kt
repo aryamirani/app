@@ -7,6 +7,7 @@ import android.content.Intent
 import android.net.Uri
 import androidx.core.content.IntentCompat
 import androidx.core.content.pm.ShortcutManagerCompat
+import androidx.core.text.HtmlCompat
 import chat.estuary.notifications.ChatTarget
 
 /** Shortcut category of chats offered in other apps' share sheets (see `res/xml/shortcuts.xml`). */
@@ -16,20 +17,26 @@ const val SHARE_TARGET_CATEGORY = "chat.estuary.category.SHARE_TARGET"
 fun sharePayloadFrom(context: Context, intent: Intent?): SharePayload? {
     val action = intent?.action
     if (action != Intent.ACTION_SEND && action != Intent.ACTION_SEND_MULTIPLE) return null
+    val clipItems = intent.clipData?.let { clip -> List(clip.itemCount, clip::getItemAt) }.orEmpty()
     val uris = buildList {
         if (action == Intent.ACTION_SEND) {
             IntentCompat.getParcelableExtra(intent, Intent.EXTRA_STREAM, Uri::class.java)?.let(::add)
         } else {
             IntentCompat.getParcelableArrayListExtra(intent, Intent.EXTRA_STREAM, Uri::class.java)?.let(::addAll)
         }
-        if (isEmpty()) {
-            intent.clipData?.let { clip -> for (i in 0 until clip.itemCount) clip.getItemAt(i).uri?.let(::add) }
-        }
+        clipItems.mapNotNullTo(this) { it.uri }
+        intent.data?.let(::add)
     }.distinct().filter { it.isOtherAppsContent(context) }
-    val text = (intent.getCharSequenceExtra(Intent.EXTRA_TEXT) ?: intent.getStringExtra(Intent.EXTRA_SUBJECT))
-        ?.toString()
-        ?.trim()
-        ?.takeIf { it.isNotEmpty() }
+    val text = sequenceOf(intent.getCharSequenceExtra(Intent.EXTRA_TEXT))
+        .plus(clipItems.asSequence().map { it.text })
+        .plus(sequence {
+            intent.getStringExtra(Intent.EXTRA_HTML_TEXT)?.let {
+                yield(HtmlCompat.fromHtml(it, HtmlCompat.FROM_HTML_MODE_LEGACY))
+            }
+        })
+        .plus(intent.getStringExtra(Intent.EXTRA_SUBJECT))
+        .mapNotNull { it?.toString()?.trim()?.takeIf(String::isNotEmpty) }
+        .firstOrNull()
     if (text == null && uris.isEmpty()) return null
     val target = intent.getStringExtra(ShortcutManagerCompat.EXTRA_SHORTCUT_ID)?.let { id ->
         ShortcutManagerCompat.getShortcuts(context, ShortcutManagerCompat.FLAG_MATCH_DYNAMIC)

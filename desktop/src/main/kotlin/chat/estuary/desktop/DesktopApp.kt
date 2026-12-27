@@ -101,7 +101,7 @@ internal class DesktopApp : AppServices, AppRequests by AppRequestsState() {
     // In the core's cache, where it sends files from (as on Android).
     override fun voiceRecorder() = DesktopVoiceRecorder(DesktopPaths.cacheDir.resolve("core/outgoing"))
 
-    override val mediaTools = DesktopMediaTools(DesktopPaths.cacheDir.resolve("core/outgoing"))
+    override val mediaTools = DesktopMediaTools(DesktopPaths.cacheDir.resolve("core/outgoing"), VideoStills::of)
 
     override val transcriber = NoTranscriber
 

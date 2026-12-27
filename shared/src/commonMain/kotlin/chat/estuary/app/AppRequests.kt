@@ -55,7 +55,7 @@ interface AppRequests {
     fun consumeShare(share: SharePayload): Boolean
 
     /** The share the Share screen is picking chats for. */
-    var activeShare: SharePayload?
+    val activeShare: MutableStateFlow<SharePayload?>
 
     /** Shares waiting for their chat to open: files go to its send preview, text to its composer. */
     val pendingShares: StateFlow<Map<ChatRef, SharePayload>>
@@ -114,7 +114,7 @@ class AppRequestsState : AppRequests {
 
     override fun consumeShare(share: SharePayload): Boolean = _shareRequests.compareAndSet(share, null)
 
-    override var activeShare: SharePayload? = null
+    override val activeShare = MutableStateFlow<SharePayload?>(null)
 
     private val _pendingShares = MutableStateFlow<Map<ChatRef, SharePayload>>(emptyMap())
     override val pendingShares: StateFlow<Map<ChatRef, SharePayload>> = _pendingShares.asStateFlow()

@@ -5,7 +5,6 @@ import chat.estuary.ui.timeline.AndroidMapViews
 import chat.estuary.ui.timeline.MapViews
 import chat.estuary.ui.timeline.LiveLocationSharing
 import chat.estuary.service.AppStop
-import chat.estuary.ui.media.sendViewOnce
 import chat.estuary.service.LiveLocationService
 import chat.estuary.backup.AndroidBackup
 import chat.estuary.ui.create.AndroidQrScanner
@@ -187,7 +186,7 @@ class EstuaryApplication : Application(), SingletonImageLoader.Factory, AppServi
     override val pollDrafts: PollDrafts by lazy { PollDrafts(store("poll_drafts")) }
 
     override val scheduled: ScheduledMessages by lazy {
-        ScheduledMessages(store("scheduled_messages"), core, AlarmWakeups(this), mediaTools::sendViewOnce)
+        ScheduledMessages(store("scheduled_messages"), core, AlarmWakeups(this))
     }
 
     override fun preferences(name: String): KeyValueStore = store(name)

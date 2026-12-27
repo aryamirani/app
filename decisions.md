@@ -775,10 +775,10 @@ own sessions.
   open later ones; Estuary opens those itself with the poll's secret
   (`poll_answers::open_added_answer`).
 - **Send's menu** (`SendButton.kt`): the arrow by Send on the desktop, holding Send on a phone. In
-  WhatsApp chats it offers **View once** (a mark on Send while it's on; the text goes as a photo, as
-  WhatsApp's view once takes only media) and **Send later**, or both; elsewhere it goes straight to
-  the times. A scheduled one is made into a photo when it's due (`MediaTools.textMeasurer` lays text
-  out without a screen), so no picture of it waits on the device.
+  WhatsApp chats it offers **View once** (a mark on Send while it's on; not in an announcement's
+  answers or a private reply, which can't be) and **Send later**, or both; elsewhere it goes straight
+  to the times. It goes as WhatsApp's own view-once text (`view_once.rs`), whose words aren't kept
+  once sent; a scheduled one's are, until it's due.
 - **Scheduled messages** (hold Send): kept on the device (`scheduled/Scheduled.kt`) and sent by
   an alarm (exact if the user allows it) through the core, like a notification reply; failed ones
   are retried a few times, then wait for the user. That stays the default ("From Estuary"). Since
@@ -1021,7 +1021,8 @@ own sessions.
 - **Media:** auto-download per kind (photos, videos, files: never / Wi-Fi only / always), HD by
   default or not, received media copied to the gallery once (optional), first-page previews of
   PDFs, WhatsApp round video notes and looping GIFs, view-once media (opened once where WhatsApp
-  delivers it to linked devices; else "open on your phone"). The viewer swipes through the chat's
+  delivers it to linked devices; else "open on your phone"). Text can be sent view once too
+  (an older WhatsApp may show an ordinary message). The viewer swipes through the chat's
   photos and videos (newer to the right), with sender and date.
 - **Chat list:** favourites (Matrix tag, WhatsApp pin) stay at the top, after invitations
   (Settings › Chat list › Favourites at the top, on by default); swipe a chat right or left for an

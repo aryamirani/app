@@ -35,13 +35,12 @@ class ScheduledMessagesTest {
 
     private val scope = CoroutineScope(SupervisorJob() + Dispatchers.Default)
     private val core = FakeCore()
-    private val once = CopyOnWriteArrayList<String>()
     private val scheduled: ScheduledMessages by lazy {
         ScheduledMessages(
             PropertiesFileStore(folder.root.resolve("scheduled.properties")),
             core,
             TimerWakeups(scope) { scheduled.sendDue() },
-        ) { _, message -> once += message.text.body }
+        )
     }
 
     @After
@@ -89,15 +88,16 @@ class ScheduledMessagesTest {
     }
 
     @Test
-    fun oneToBeSeenOnceNeverGoesOutAsText() = runBlocking {
+    fun oneToBeSeenOnceNeverGoesOutAsAnOrdinaryText() = runBlocking {
         scheduled.put(message("secret", System.currentTimeMillis()).copy(viewOnce = true))
         allSent()
-        assertEquals(listOf("secret"), once)
+        assertEquals(listOf("secret"), core.once)
         assertEquals(emptyList<String>(), core.sent)
     }
 
     private class FakeCore : CoreHolder {
         val sent = CopyOnWriteArrayList<String>()
+        val once = CopyOnWriteArrayList<String>()
         var onSend: (String) -> Unit = {}
 
         private val core = object : EstuaryCore(NoHandle) {
@@ -106,6 +106,10 @@ class ScheduledMessagesTest {
                     delay(20) // As the network would: a cancelled send stops here.
                     onSend(text.body)
                     sent += text.body
+                }
+
+                override suspend fun sendViewOnceText(body: String, inReplyTo: String?, mentions: List<Mention>) {
+                    once += body
                 }
             }
         }

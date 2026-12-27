@@ -1,4 +1,4 @@
-//! View-once photos, videos and voice messages.
+//! View-once photos, videos, voice messages and texts.
 //!
 //! WhatsApp keeps their files from linked devices: the server sends a linked device only an
 //! "unavailable, view once" placeholder (whatsapp-rust reports it as undecryptable, of type
@@ -6,6 +6,10 @@
 //! an older client), it can be opened here once: the app downloads it for viewing, and when the
 //! viewer closes the core marks it opened, forgets its file and sends the sender the "opened"
 //! (played) receipt WhatsApp expects.
+//!
+//! View-once text is an ordinary text with a flag (`ExtendedTextMessage::view_once`), sent with
+//! [`stanza_note`] so that WhatsApp keeps it from linked devices as it does files. Its text isn't
+//! kept, sent or received: like the rest, one that arrives opens on the phone.
 //!
 //! The app shows an openable one as media with `MediaInfo::view_once`; the rest as placeholders
 //! (`MessageBody::Unsupported` of the event types below), which it words itself.
@@ -30,7 +34,7 @@ pub(crate) const VOICE: &str = "view_once_voice";
 pub(crate) const MESSAGE: &str = "view_once";
 
 /// The stored body of view-once message `base` (already unwrapped), `None` if it carries no
-/// photo, video or voice message.
+/// photo, video, voice message or text.
 pub(crate) fn body(base: &wa::Message) -> Option<StoredBody> {
     let (kind, caption) = if let Some(m) = base.image_message.as_option() {
         (StoredMedia::Image, m.caption.clone())
@@ -42,6 +46,8 @@ pub(crate) fn body(base: &wa::Message) -> Option<StoredBody> {
         (StoredMedia::Video, m.caption.clone())
     } else if base.audio_message.is_set() {
         (StoredMedia::Audio, None)
+    } else if base.extended_text_message.is_set() {
+        return Some(withheld(false));
     } else {
         return None;
     };
@@ -114,6 +120,40 @@ pub(crate) fn make_view_once(message: &mut wa::Message) {
     if let Some(m) = message.video_message.as_option_mut() {
         m.view_once = Some(true);
         m.jpeg_thumbnail = None;
+    }
+}
+
+/// Makes the text in `message` view once.
+pub(crate) fn make_text_view_once(message: &mut wa::Message) {
+    let text = message.conversation.take();
+    let mut extended = message
+        .extended_text_message
+        .as_option()
+        .cloned()
+        .unwrap_or_default();
+    extended.text = text.or(extended.text);
+    extended.view_once = Some(true);
+    message.extended_text_message = whatsapp_rust::prelude::MessageField::some(extended);
+}
+
+/// Tells WhatsApp's server that the message it goes with is view once: the server can't read
+/// messages, and gives linked devices only the placeholder because of this note. whatsapp-rust
+/// adds it to photos, videos and voice messages itself, not to text.
+pub(crate) fn stanza_note() -> whatsapp_rust::wacore_binary::Node {
+    whatsapp_rust::NodeBuilder::new("meta")
+        .attr("view_once", "true")
+        .build()
+}
+
+/// The quote to store with a reply to a message stored as `original`: of a view-once message, not
+/// what the other side's app quoted of its content.
+pub(crate) fn quoted(
+    original: Option<StoredBody>,
+    quoted: Option<StoredBody>,
+) -> Option<StoredBody> {
+    match original {
+        Some(original @ StoredBody::ViewOnce { .. }) => Some(original),
+        _ => quoted,
     }
 }
 
@@ -243,7 +283,7 @@ impl WhatsAppNetwork {
 
 #[cfg(test)]
 mod tests {
-    use whatsapp_rust::prelude::{MessageExt, MessageField};
+    use whatsapp_rust::prelude::{MessageBuilderExt, MessageExt, MessageField};
 
     use super::*;
 
@@ -298,6 +338,45 @@ mod tests {
             Some(StoredBody::Media { .. })
         ));
         assert!(photo(true).is_view_once());
+    }
+
+    #[test]
+    fn view_once_text_keeps_its_flag_and_not_its_words() {
+        for mut message in [
+            wa::Message::text("secret".to_owned()),
+            wa::Message::text_with_context("secret".to_owned(), wa::ContextInfo::default()),
+        ] {
+            make_text_view_once(&mut message);
+            assert!(message.is_view_once());
+            assert!(message.conversation.is_none());
+            let sent = message.extended_text_message.as_option().unwrap();
+            assert_eq!(sent.text.as_deref(), Some("secret"));
+            // One that arrives opens on the phone; its words aren't stored.
+            let body = convert::body(&message).unwrap();
+            assert_eq!(body, withheld(false));
+            assert_eq!(mark_own(body, true), withheld(true));
+        }
+        assert!(matches!(
+            convert::body(&wa::Message::text("hello".to_owned())),
+            Some(StoredBody::Text { .. })
+        ));
+    }
+
+    #[test]
+    fn quotes_of_view_once_messages_do_not_show_them() {
+        let text = |text: &str| StoredBody::Text {
+            text: text.into(),
+            preview: None,
+            mentions: Default::default(),
+        };
+        let leaked = Some(text("secret"));
+        assert_eq!(
+            quoted(Some(withheld(true)), leaked.clone()),
+            Some(withheld(true))
+        );
+        // Others stay as quoted: an edit since doesn't change what was answered.
+        assert_eq!(quoted(Some(text("edited")), leaked.clone()), leaked);
+        assert_eq!(quoted(None, leaked.clone()), leaked);
     }
 
     #[test]

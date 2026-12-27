@@ -22,7 +22,6 @@ import chat.estuary.platform.DesktopPlatform
 import chat.estuary.privacy.ChatLock
 import chat.estuary.privacy.PasscodeLock
 import chat.estuary.scheduled.ScheduledMessages
-import chat.estuary.ui.media.sendViewOnce
 import chat.estuary.scheduled.TimerWakeups
 import chat.estuary.reports.Crashes
 import chat.estuary.updates.UpdateChecks
@@ -117,7 +116,7 @@ internal class DesktopApp : AppServices, AppRequests by AppRequestsState() {
 
     // Sent while the app runs: a timer for the next one due.
     override val scheduled: ScheduledMessages by lazy {
-        ScheduledMessages(store("scheduled_messages"), core, TimerWakeups(appScope) { scheduled.sendDue() }, mediaTools::sendViewOnce)
+        ScheduledMessages(store("scheduled_messages"), core, TimerWakeups(appScope) { scheduled.sendDue() })
     }
 
     /** Message notifications: the system's own (SystemNotifications), muted from the tray. */

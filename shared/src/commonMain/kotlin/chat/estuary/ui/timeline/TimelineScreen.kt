@@ -40,7 +40,6 @@ import chat.estuary.ui.common.MemberTag
 import chat.estuary.ui.common.SheetDialog
 import chat.estuary.ui.common.AppPopup
 import androidx.compose.material.icons.filled.KeyboardArrowDown
-import chat.estuary.ui.media.fitsViewOnce
 import chat.estuary.ui.media.sendViewOnceText
 import androidx.compose.material3.Badge
 import androidx.compose.material3.BadgedBox
@@ -778,10 +777,13 @@ private fun TimelineContent(
                 onlyAdmins = onlyAdminsPost,
                 textOnly = textOnly,
                 onSend = viewModel::send,
-                onSendViewOnce = if (!textOnly && chat.network == NetworkKind.WHATS_APP) {
-                    { text ->
+                // Not in an announcement's answers or as a private reply, which can't be view once.
+                onSendViewOnce = if (
+                    !textOnly && threadRoot == null && chat.network == NetworkKind.WHATS_APP && state.privateReply == null
+                ) {
+                    { message ->
                         val reply = viewModel.currentReply()
-                        val sent = sendViewOnceText(app, chat, text, reply, threadRoot)
+                        val sent = sendViewOnceText(app, chat, message.body, message.mentions, reply?.eventId)
                         if (sent && viewModel.currentReply() == reply) viewModel.takeReply()
                         sent
                     }
@@ -2337,8 +2339,8 @@ private fun ReadMarker() {
 @Composable
 private fun Composer(
     onSend: (ComposedMessage) -> Unit,
-    /** WhatsApp: sends the text as a photo that opens once; `true` once it's sent. */
-    onSendViewOnce: (suspend (String) -> Boolean)? = null,
+    /** Sends the text as WhatsApp's view-once text; `true` once sent. */
+    onSendViewOnce: (suspend (ComposedMessage) -> Boolean)? = null,
     /** A slash command that does something instead of sending; `true` once it's been done. */
     onCommand: suspend (SlashAction) -> Boolean,
     /** Says something under the chat (a command's wrong use). */
@@ -2689,7 +2691,7 @@ private fun Composer(
         if (editing == null) drafts.set(draftKey, "")
         load { loadPlain("") }
     }
-    // WhatsApp: the message goes as a photo that opens once (chosen in Send's menu).
+    // WhatsApp: the message opens once (chosen in Send's menu).
     var viewOnce by rememberSaveable(draftKey) { mutableStateOf(false) }
     val canViewOnce = onSendViewOnce != null && !onlyAdmins && editing == null
     val once = viewOnce && canViewOnce
@@ -2702,11 +2704,12 @@ private fun Composer(
             return
         }
         val written = editor.toText()
+        val message = composeMessage(editor, whatsApp, mentions, command)
         sendingOnce = true
         commandScope.launch {
             try {
                 // The text stays if it couldn't be sent, or was changed meanwhile.
-                if (onSendViewOnce(written) && editor.toText() == written) {
+                if (onSendViewOnce(message) && editor.toText() == written) {
                     viewOnce = false
                     clear()
                 }
@@ -2754,24 +2757,15 @@ private fun Composer(
             onNotice(Res.string.composer_only_admins.with())
             return@schedule
         }
-        val deliverWritten = { command: CommandSpec? ->
-            val written = editor.toText()
-            when {
-                !once -> deliver(composeMessage(editor, whatsApp, mentions, command))
-                // The photo is made when it's due: too late to shorten the text.
-                !services.mediaTools.fitsViewOnce(written) -> onNotice(Res.string.composer_view_once_image_too_long.with())
-                else -> deliver(ComposedMessage(written, html = null, markdown = false, emote = false, mentions = emptyList()))
-            }
-        }
         when (val slash = parseSlash(text.trim(), whatsApp, mentions)) {
             is Slash.Send -> {
                 load { removeTextRange(TextRange(0, slash.length.coerceAtMost(annotatedString.text.length))) }
                 slash.prefix?.let { prefix ->
                     load { addTextAtIndex(0, if (toText().isBlank()) prefix else "$prefix ") }
                 }
-                deliverWritten(slash.spec)
+                deliver(composeMessage(editor, whatsApp, mentions, slash.spec))
             }
-            Slash.None -> deliverWritten(null)
+            Slash.None -> deliver(composeMessage(editor, whatsApp, mentions, null))
             else -> onNotice(Res.string.schedule_command.with())
         }
     }

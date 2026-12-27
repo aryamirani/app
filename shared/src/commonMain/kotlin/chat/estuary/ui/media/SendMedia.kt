@@ -494,41 +494,25 @@ fun sendDrafts(app: AppServices, chat: ChatRef, drafts: List<Draft>, hd: Boolean
     }
 }
 
-/** Sends [text] as a photo that opens once, without its text beside it or a file left here; `true` once sent. */
+/** Sends [text] as WhatsApp's view-once text, which the app doesn't keep. `true` once sent. */
 internal suspend fun sendViewOnceText(
     app: AppServices,
     chat: ChatRef,
     text: String,
-    reply: ReplyTarget?,
-    thread: String?,
-): Boolean {
-    val upload = try {
-        app.mediaTools.viewOnceText(text, reply)
-    } catch (e: CancellationException) {
-        throw e
-    } catch (_: Exception) {
-        app.platform.toast(Res.string.media_prepare_failed, long = true)
-        return false
-    }
-    if (upload == null) {
-        app.platform.toast(Res.string.composer_view_once_image_too_long, long = true)
-        return false
-    }
-    return try {
-        val timeline = app.core.get().openFor(chat, thread)
-        try {
-            timeline.sendMedia(upload)
-            app.platform.toast(Res.string.media_view_once_sent)
-            true
-        } finally {
-            timeline.close()
-        }
-    } catch (e: CoreException) {
-        toast(app, e.userMessage())
-        false
+    mentions: List<Mention>,
+    replyTo: String?,
+): Boolean = try {
+    val timeline = app.core.get().openFor(chat, null)
+    try {
+        timeline.sendViewOnceText(text, replyTo, mentions)
+        app.platform.toast(Res.string.media_view_once_sent)
+        true
     } finally {
-        app.mediaTools.discard(upload)
+        timeline.close()
     }
+} catch (e: CoreException) {
+    toast(app, e.userMessage())
+    false
 }
 
 /**

@@ -96,7 +96,7 @@ class StoredJsonTest {
             """{"id":"2","account":"acc","network":"WHATS_APP","chat":"123@s.whatsapp.net","at":1700000000000,"body":"plain","markdown":false,"emote":false,"mentions":[],"attempts":0}]"""
         val wakeups = RecordingWakeups()
         val stored = MemoryStore(mapOf("messages" to json))
-        val scheduled = ScheduledMessages(stored, NoCore, wakeups) { _, _ -> }
+        val scheduled = ScheduledMessages(stored, NoCore, wakeups)
         val (first, second) = scheduled.flow.value
         assertEquals(
             ScheduledMessage(
@@ -119,7 +119,7 @@ class StoredJsonTest {
 
         // One to be seen once stays that after a restart: it must not go out as plain text.
         scheduled.put(second.copy(viewOnce = true))
-        assertEquals(listOf(true, false), ScheduledMessages(stored, NoCore, wakeups) { _, _ -> }.flow.value.map { it.viewOnce })
+        assertEquals(listOf(true, false), ScheduledMessages(stored, NoCore, wakeups).flow.value.map { it.viewOnce })
 
         // Changes are written and the next one due is woken for.
         scheduled.remove("2")

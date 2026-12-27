@@ -858,8 +858,7 @@
     <!-- The arrow by Send in a WhatsApp chat: "View once" and "Send later". -->
     <string name="composer_send_options">More ways to send</string>
     <!-- Under "View once" there. -->
-    <string name="composer_view_once_detail">Sent as a photo that opens once</string>
-    <string name="composer_view_once_image_too_long">Shorten the text to fit in one photo.</string>
+    <string name="composer_view_once_detail">Opens once. An older WhatsApp may keep it.</string>
     <string name="attach_formatting_show">Show formatting</string>
     <string name="attach_formatting_hide">Hide formatting</string>
     <string name="attach_location">Location</string>

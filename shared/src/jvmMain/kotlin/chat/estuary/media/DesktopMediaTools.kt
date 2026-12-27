@@ -3,11 +3,6 @@ package chat.estuary.media
 import androidx.compose.ui.graphics.ImageBitmap
 import androidx.compose.ui.graphics.asSkiaBitmap
 import androidx.compose.ui.graphics.toComposeImageBitmap
-import androidx.compose.ui.text.TextMeasurer
-import androidx.compose.ui.text.font.createFontFamilyResolver
-import androidx.compose.ui.text.intl.LocaleList
-import androidx.compose.ui.unit.Density
-import androidx.compose.ui.unit.LayoutDirection
 import chat.estuary.core.MediaKind
 import chat.estuary.core.MediaUpload
 import kotlinx.coroutines.Dispatchers
@@ -22,7 +17,6 @@ import java.io.File
 import java.net.URI
 import java.net.URLConnection
 import java.nio.file.Files
-import java.util.Locale
 import kotlin.math.roundToInt
 import kotlin.math.min
 
@@ -32,8 +26,6 @@ class DesktopMediaTools(
     /** A video's first picture and what's known of it, from the system's player; null if it can't open it. */
     private val videoStill: suspend (File) -> VideoStill? = { null },
 ) : MediaTools {
-
-    override val textMeasurer by lazy { TextMeasurer(createFontFamilyResolver(), LocaleList(Locale.getDefault().toLanguageTag()), Density(1f), LayoutDirection.Ltr) }
 
     override suspend fun squarePicture(uri: String): String = withContext(Dispatchers.IO) {
         val bytes = fileOf(uri).readBytes()

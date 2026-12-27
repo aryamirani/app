@@ -4,11 +4,6 @@ import android.media.MediaMetadataRetriever
 import androidx.compose.ui.graphics.ImageBitmap
 import androidx.compose.ui.graphics.asAndroidBitmap
 import androidx.compose.ui.graphics.asImageBitmap
-import androidx.compose.ui.text.TextMeasurer
-import androidx.compose.ui.text.font.createFontFamilyResolver
-import androidx.compose.ui.text.intl.LocaleList
-import androidx.compose.ui.unit.Density
-import androidx.compose.ui.unit.LayoutDirection
 import chat.estuary.core.MediaKind
 import chat.estuary.core.MediaUpload
 import android.content.Context
@@ -21,12 +16,9 @@ import kotlin.math.min
 import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.withContext
 import java.io.File
-import java.util.Locale
 
 /** [MediaTools] on Android: its bitmaps ([MediaPrep], [ImageDecoder]). */
 class AndroidMediaTools(private val context: Context) : MediaTools {
-    override val textMeasurer by lazy { TextMeasurer(createFontFamilyResolver(context), LocaleList(Locale.getDefault().toLanguageTag()), Density(1f), LayoutDirection.Ltr) }
-
     override suspend fun squarePicture(uri: String): String = squarePicture(context, Uri.parse(uri)).path
 
     override suspend fun scaledPng(uri: String, maxSide: Int): Picture = withContext(Dispatchers.IO) {

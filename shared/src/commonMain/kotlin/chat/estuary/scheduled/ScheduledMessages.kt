@@ -1,7 +1,6 @@
 package chat.estuary.scheduled
 
 import chat.estuary.core.ChatRef
-import chat.estuary.core.ChatTimeline
 import chat.estuary.core.CoreHolder
 import chat.estuary.core.FormattedText
 import chat.estuary.core.Mention
@@ -108,14 +107,12 @@ class TimerWakeups(private val scope: CoroutineScope, private val wake: suspend 
 /**
  * The scheduled messages, kept in [stored] (one JSON array, as the Android app has always kept
  * them), and their sending: [wakeups] wakes the app for the next one due, which then calls
- * [sendDue]. [sendViewOnce] sends those that open once. From
- * [chat.estuary.app.AppServices.scheduled].
+ * [sendDue]. From [chat.estuary.app.AppServices.scheduled].
  */
 class ScheduledMessages(
     private val stored: KeyValueStore,
     private val core: CoreHolder,
     private val wakeups: Wakeups,
-    private val sendViewOnce: suspend (ChatTimeline, ScheduledMessage) -> Unit,
 ) {
     private val all = MutableStateFlow(load())
     private val sending = Mutex()
@@ -150,7 +147,7 @@ class ScheduledMessages(
             val timeline = core.get().openTimeline(message.chat)
             try {
                 if (message.viewOnce) {
-                    sendViewOnce(timeline, message)
+                    timeline.sendViewOnceText(message.text.body, message.replyTo, message.mentions)
                 } else {
                     timeline.sendFormatted(message.text, message.replyTo, message.mentions)
                 }

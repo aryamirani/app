@@ -3252,6 +3252,12 @@ impl WhatsAppNetwork {
         use self::messages::{StoredMedia, StoredMediaInfo};
         use estuary_base::api::types::MediaKind;
 
+        if upload.view_once && (gif || !matches!(upload.kind, MediaKind::Image | MediaKind::Video))
+        {
+            return Err(CoreError::unsupported(
+                "view once requires a photo or a video",
+            ));
+        }
         let client = self.client()?;
         let to = self.send_to(chat).await?;
         // A private reply quotes a message of another chat: that one's post isn't this chat's.

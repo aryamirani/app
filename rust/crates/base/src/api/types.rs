@@ -261,6 +261,10 @@ pub struct TimelineEvent {
     /// How many saw it, where the network says (WhatsApp channel posts fetched from the server).
     #[uniffi(default = None)]
     pub views: Option<u64>,
+    /// Nothing proves the sender wrote it: shared by someone else (WhatsApp group history), or
+    /// from a device or key that can't be verified (Matrix).
+    #[uniffi(default = false)]
+    pub unverified: bool,
 }
 
 /// The original of a forwarded message: its chat (a Matrix room id) and event id.
@@ -875,6 +879,9 @@ pub enum MessageBody {
         /// When it stops working (Unix ms), if it says.
         expires_ms: Option<i64>,
     },
+    /// The sender shared a WhatsApp group's earlier messages: added to it with
+    /// `EstuaryCore::whatsapp_accept_history`.
+    SharedHistory,
 }
 
 /// A web page's title, description and picture, shown under a message with its link.

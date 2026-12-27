@@ -757,6 +757,10 @@
     <string name="invite_card_group">WhatsApp group</string>
     <string name="invite_card_join">Join group</string>
     <string name="invite_card_expired">This invitation has expired</string>
+    <string name="history_card_title">Earlier messages</string>
+    <string name="history_card_note">Shared from this group. Estuary can't check who wrote them.</string>
+    <string name="history_card_add">Add messages</string>
+    <string name="timeline_unverified">Can't verify who sent this</string>
     <string name="content_group_invite">Group invitation: %1$s</string>
     <string name="sticker_add">Add</string>
     <string name="sticker_adding">Adding…</string>

@@ -1023,6 +1023,7 @@ fn allow_admin_delete(items: &mut [TimelineItem]) {
                     | MessageBody::UnableToDecrypt { .. }
                     | MessageBody::Unsupported { .. }
                     | MessageBody::Scheduled { .. }
+                    | MessageBody::SharedHistory
             )
         );
         if !event.is_own && deletable && event.event_id.is_some() {
@@ -1137,6 +1138,7 @@ fn event(
     TimelineEvent {
         // Channel posts get theirs from `channels::apply_counts`.
         views: None,
+        unverified: row.shared_by.is_some(),
         is_forwarded: row.forwarded > 0,
         // Set by `mark_mentions_you`, which knows the user's ids.
         mentions_you: false,
@@ -1258,6 +1260,7 @@ mod tests {
             reply_sender_name: None,
             forwarded: 0,
             thread_root: None,
+            shared_by: None,
         }
     }
 

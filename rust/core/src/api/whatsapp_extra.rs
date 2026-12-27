@@ -135,6 +135,23 @@ impl EstuaryCore {
         .await
     }
 
+    /// Adds the earlier messages of group `chat` that someone shared in message `event_id`
+    /// (`MessageBody::SharedHistory`).
+    pub async fn whatsapp_accept_history(
+        &self,
+        chat: super::types::ChatRef,
+        event_id: String,
+    ) -> Result<(), CoreError> {
+        let shared = self.shared.clone();
+        runtime::run(async move {
+            let network = shared.accounts.get(&chat.account_id)?;
+            whatsapp(&network)?
+                .accept_history_impl(&chat.id, &event_id)
+                .await
+        })
+        .await
+    }
+
     /// Asks the phone of WhatsApp account `account_id` to send all of its history again (it
     /// arrives over the next minutes, while the phone is online). The phone may decline.
     pub async fn whatsapp_request_full_history(&self, account_id: String) -> Result<(), CoreError> {

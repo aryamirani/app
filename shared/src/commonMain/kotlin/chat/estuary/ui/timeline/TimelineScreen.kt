@@ -1943,6 +1943,7 @@ private fun MessageBubble(
                                 // No bubble around large emoji: the time gets a small one of its own.
                                 pill = bigEmoji > 0,
                                 views = event.views,
+                                unverified = event.unverified,
                             )
                     }
                     }
@@ -2140,6 +2141,7 @@ private fun BubbleBody(
         is MessageBody.Poll -> PollContent(body, onVote, onEndPoll, onAddPollAnswer)
         is MessageBody.Event -> EventCard(body.event, accountId, onRespondToEvent)
         is MessageBody.GroupInvite -> GroupInviteCard(body, LocalBubbleExtras.current?.chat, eventId, canJoin = received)
+        is MessageBody.SharedHistory -> SharedHistoryCard(LocalBubbleExtras.current?.chat, eventId)
         is MessageBody.Scheduled -> WaitingScheduled(body.atMs)
     }
 }
@@ -2155,11 +2157,13 @@ private fun ColumnScope.BubbleFooter(
     pill: Boolean = false,
     /** How many saw it (WhatsApp channel posts). */
     views: ULong? = null,
+    /** Nothing proves who wrote it. */
+    unverified: Boolean = false,
 ) {
     val muted = LocalContentColor.current.copy(alpha = 0.7f)
     // No tick for sent messages: "Seen by …" under the bubble says more.
     val status = own && sendState != SendState.Sent
-    if (!showTime && !edited && !status && views == null) return
+    if (!showTime && !edited && !status && views == null && !unverified) return
     Row(
         verticalAlignment = Alignment.CenterVertically,
         horizontalArrangement = Arrangement.spacedBy(4.dp),
@@ -2176,6 +2180,14 @@ private fun ColumnScope.BubbleFooter(
                 },
             ),
     ) {
+        if (unverified) {
+            Icon(
+                Icons.Default.Warning,
+                contentDescription = stringResource(Res.string.timeline_unverified),
+                tint = muted,
+                modifier = Modifier.size(12.dp),
+            )
+        }
         if (views != null) {
             Text(stringResource(Res.string.channel_views, compactCount(views)), style = MaterialTheme.typography.labelSmall, color = muted)
         }

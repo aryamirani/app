@@ -507,6 +507,7 @@ pub(crate) fn quote_text(body: &StoredBody) -> String {
         StoredBody::ViewOnce { kind, .. } => super::view_once::label(*kind).to_owned(),
         StoredBody::StickerPack { name, .. } => format!("Sticker pack: {name}"),
         StoredBody::GroupInvite { name, .. } => format!("Group invite: {name}"),
+        StoredBody::SharedHistory => "Earlier messages".to_owned(),
         StoredBody::Pending
         | StoredBody::Scheduled { .. }
         | StoredBody::Revoked
@@ -1061,6 +1062,7 @@ pub(crate) fn message_body(body: &StoredBody, at: Option<(&str, &str)>) -> Messa
             event_type: kind.clone(),
         },
         StoredBody::Scheduled { at_ms } => MessageBody::Scheduled { at_ms: *at_ms },
+        StoredBody::SharedHistory => MessageBody::SharedHistory,
         StoredBody::GroupInvite {
             group,
             name,

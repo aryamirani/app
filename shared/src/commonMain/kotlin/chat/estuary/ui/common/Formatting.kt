@@ -93,6 +93,7 @@ fun messageBodyUiText(body: MessageBody): UiText = when (body) {
     is MessageBody.Contact -> Res.string.content_contact.with(body.contacts.joinToString(", ") { it.name })
     is MessageBody.StickerPack -> Res.string.content_sticker_pack.with(body.name)
     is MessageBody.GroupInvite -> Res.string.content_group_invite.with(body.name)
+    is MessageBody.SharedHistory -> Res.string.history_card_title.with()
     is MessageBody.Scheduled -> if (body.atMs > 0) {
         Res.string.content_scheduled.with(localWeekdayDateTimeText(body.atMs))
     } else {

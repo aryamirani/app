@@ -75,3 +75,37 @@ fun GroupInviteCard(body: MessageBody.GroupInvite, chat: ChatRef?, eventId: Stri
         }
     }
 }
+
+/** A WhatsApp group's earlier messages, shared by someone in it: added only when the user says so. */
+@Composable
+fun SharedHistoryCard(chat: ChatRef?, eventId: String?) {
+    val app = LocalApp.current
+    val scope = rememberCoroutineScope()
+    var adding by remember { mutableStateOf(false) }
+    Surface(
+        shape = RoundedCornerShape(12.dp),
+        color = MaterialTheme.colorScheme.surfaceContainerHighest,
+        modifier = Modifier.widthIn(min = 220.dp, max = 300.dp),
+    ) {
+        Column(Modifier.padding(12.dp), verticalArrangement = Arrangement.spacedBy(4.dp)) {
+            Text(stringResource(Res.string.history_card_title), style = MaterialTheme.typography.titleSmall)
+            Text(stringResource(Res.string.history_card_note), style = MaterialTheme.typography.bodyMedium)
+            FilledTonalButton(
+                enabled = !adding && chat != null && eventId != null,
+                onClick = {
+                    if (chat == null || eventId == null) return@FilledTonalButton
+                    adding = true
+                    scope.launch {
+                        try {
+                            app.core.get().whatsappAcceptHistory(chat, eventId)
+                        } catch (e: CoreException) {
+                            app.platform.toast(e.userMessage())
+                        }
+                        adding = false
+                    }
+                },
+                modifier = Modifier.fillMaxWidth().padding(top = 4.dp),
+            ) { Text(stringResource(Res.string.history_card_add)) }
+        }
+    }
+}

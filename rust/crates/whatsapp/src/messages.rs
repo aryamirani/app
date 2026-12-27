@@ -345,6 +345,10 @@ const MIGRATIONS: &[&str] = &[
     -- Groups left before are found by fetching the list of groups again.
     DELETE FROM meta WHERE key = 'groups_synced_ms';
 ",
+    r"
+    -- Who shared it with the user (a group's history): only they vouch for its sender and text.
+    ALTER TABLE messages ADD COLUMN shared_by TEXT;
+",
 ];
 
 /// The link preview a text message came with.
@@ -630,6 +634,9 @@ pub(crate) enum StoredBody {
         #[serde(default, skip_serializing_if = "Option::is_none")]
         caption: Option<String>,
     },
+    /// The group's earlier messages, shared by the sender and not added yet (the bundle is the
+    /// message's media reference).
+    SharedHistory,
     /// A shared sticker pack (its file loads from the message's media reference).
     StickerPack {
         id: String,
@@ -838,6 +845,8 @@ pub(crate) struct MessageReceipts {
     pub(crate) sender: String,
     /// When it was last edited, if it was.
     pub(crate) edited_ms: Option<i64>,
+    /// See [`MessageRow::shared_by`].
+    pub(crate) shared_by: Option<String>,
     pub(crate) status: Status,
     /// Who read it (`reader`), newest first.
     pub(crate) read: Vec<ReceiptRow>,
@@ -982,6 +991,8 @@ pub(crate) struct MessageRow {
     pub(crate) forwarded: u32,
     /// The post it answers (see [`NewMessage::thread_root`]).
     pub(crate) thread_root: Option<String>,
+    /// Who shared it with the user, if it didn't come from its sender.
+    pub(crate) shared_by: Option<String>,
 }
 
 /// The answers to a post, as the post shows them in its chat.
@@ -1119,6 +1130,8 @@ pub(crate) struct ImportedChat {
     pub(crate) timer: Option<(u32, i64)>,
     /// Messages that disappear: `(id, when, Unix ms)`.
     pub(crate) expiries: Vec<(String, i64)>,
+    /// Who shared the messages, if it wasn't the user's phone (see [`MessageRow::shared_by`]).
+    pub(crate) shared_by: Option<String>,
 }
 
 /// A message read here whose read receipt is still to send.
@@ -1404,10 +1417,16 @@ impl MessageStore {
                                 jid.clone()
                             };
                         }
-                        if matches!(
-                            insert_tx(&tx, &message, false)?,
-                            Inserted::New | Inserted::Revealed
-                        ) && message.thread_root.is_none()
+                        let outcome = insert_tx(&tx, &message, false)?;
+                        if outcome != Inserted::Duplicate && chat.shared_by.is_some() {
+                            tx.execute(
+                                "UPDATE messages SET shared_by = ?4
+                                 WHERE chat = ?1 AND sender = ?2 AND id = ?3",
+                                params![jid, message.sender, message.id, chat.shared_by],
+                            )?;
+                        }
+                        if matches!(outcome, Inserted::New | Inserted::Revealed)
+                            && message.thread_root.is_none()
                         {
                             touch_chat(&tx, &jid, chat.is_group, message.timestamp_ms)?;
                         }
@@ -2552,12 +2571,12 @@ impl MessageStore {
         let (chat, id) = (chat.to_owned(), id.to_owned());
         self.db
             .call(move |conn| {
-                let Some((timestamp_ms, from_me, sender, edited_ms, status)) = conn
+                let Some((timestamp_ms, from_me, sender, edited_ms, status, shared_by)) = conn
                     .query_row(
                         "SELECT m.timestamp_ms, m.from_me, m.sender,
                                 (SELECT MAX(e.timestamp_ms) FROM edits e
                                  WHERE e.chat = m.chat AND e.id = m.id),
-                                m.status
+                                m.status, m.shared_by
                          FROM messages m WHERE m.chat = ?1 AND m.id = ?2
                          ORDER BY m.from_me DESC LIMIT 1",
                         params![chat, id],
@@ -2568,6 +2587,7 @@ impl MessageStore {
                                 r.get(2)?,
                                 r.get(3)?,
                                 Status::from_i64(r.get(4)?),
+                                r.get(5)?,
                             ))
                         },
                     )
@@ -2602,6 +2622,7 @@ impl MessageStore {
                     from_me,
                     sender,
                     edited_ms,
+                    shared_by,
                     status,
                     read: people("receipts", "reader")?,
                     delivered: people("deliveries", "recipient")?,
@@ -4057,7 +4078,7 @@ const MESSAGE_QUERY: &str = "SELECT m.rowid, m.id, m.sender,
                                     m.reply_to,
                                     (SELECT COALESCE(r.phonebook_name, r.full_name, r.push_name) FROM contacts r
                                      WHERE r.jid = json_extract(m.reply_to, '$.sender')),
-                                    m.forwarded, m.thread_root
+                                    m.forwarded, m.thread_root, m.shared_by
                              FROM messages m LEFT JOIN contacts k ON k.jid = m.sender";
 
 /// SQL for the messages a timeline shows, of chat `?1`. A thread: post `?2` and the answers to
@@ -4684,6 +4705,7 @@ fn message_row(row: &Row<'_>) -> rusqlite::Result<MessageRow> {
         reply_sender_name: row.get(12)?,
         forwarded: row.get(13)?,
         thread_root: row.get(14)?,
+        shared_by: row.get(15)?,
     })
 }
 
@@ -5290,6 +5312,7 @@ mod tests {
             messages: Vec::new(),
             timer: None,
             expiries: Vec::new(),
+            shared_by: None,
         }
     }
 

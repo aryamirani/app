@@ -3,6 +3,7 @@ package chat.estuary.platform
 import android.content.ComponentCallbacks
 import android.content.res.Configuration
 import android.hardware.input.InputManager
+import android.graphics.BitmapFactory
 import android.os.Handler
 import android.os.Looper
 import android.view.Display
@@ -176,6 +177,41 @@ class AndroidPlatform(private val app: Application, private val scope: Coroutine
             clip.description.extras = PersistableBundle().apply { putBoolean(ClipDescription.EXTRA_IS_SENSITIVE, true) }
         }
         app.getSystemService(ClipboardManager::class.java)?.setPrimaryClip(clip)
+    }
+
+    override suspend fun copyImage(path: String, mimeType: String?): Boolean {
+        val clipboard = app.getSystemService(ClipboardManager::class.java) ?: return false
+        return try {
+            val uri = withContext(Dispatchers.IO) {
+                val mimeTypes = MimeTypeMap.getSingleton()
+                val extension = mimeTypes.getExtensionFromMimeType(mimeType)
+                    ?: BitmapFactory.Options().apply {
+                        inJustDecodeBounds = true
+                        BitmapFactory.decodeFile(path, this)
+                    }.outMimeType?.let(mimeTypes::getExtensionFromMimeType)
+                    ?: return@withContext null
+                // Core cache paths have no extension. FileProvider uses the extension for the
+                // clip's MIME type, and Android grants the app that pastes access to this file.
+                val copy = File(tempFile("clipboard-image", extension))
+                try {
+                    File(path).copyTo(copy, overwrite = true)
+                    val expiresBefore = System.currentTimeMillis() - 24 * 60 * 60 * 1000L
+                    copy.parentFile?.listFiles()?.forEach { old ->
+                        if (old != copy && old.lastModified() < expiresBefore) old.delete()
+                    }
+                    uriFor(copy.path)
+                } catch (e: Exception) {
+                    copy.delete()
+                    throw e
+                }
+            } ?: return false
+            clipboard.setPrimaryClip(ClipData.newUri(app.contentResolver, "Estuary image", uri))
+            true
+        } catch (e: kotlinx.coroutines.CancellationException) {
+            throw e
+        } catch (_: Exception) {
+            false
+        }
     }
 
     override fun clipboardText(): String? =

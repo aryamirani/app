@@ -27,7 +27,8 @@ interface MediaViews {
     fun Video(path: String, sound: Boolean, modifier: Modifier, onEnded: () -> Unit, onProgress: ((Float) -> Unit)?)
 
     /**
-     * A downloaded video playing with the standard controls (the viewer's). [onControls]: they
+     * A video playing with the standard controls (the viewer's, and the preview's before sending).
+     * [path]: a file's, or the URI of one picked to send. [onControls]: they
      * were shown or hidden.
      */
     @Composable

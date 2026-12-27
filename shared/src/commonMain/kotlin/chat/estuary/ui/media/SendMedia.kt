@@ -51,8 +51,10 @@ import androidx.compose.foundation.text.KeyboardActions
 import androidx.compose.foundation.text.KeyboardOptions
 import androidx.compose.ui.focus.FocusRequester
 import androidx.compose.ui.focus.focusRequester
+import androidx.compose.ui.text.TextRange
 import androidx.compose.ui.text.input.ImeAction
 import androidx.compose.ui.text.input.KeyboardCapitalization
+import androidx.compose.ui.text.input.TextFieldValue
 import chat.estuary.ui.timeline.sendOnEnter
 import chat.estuary.ui.timeline.suggestionKeys
 import androidx.compose.runtime.mutableStateListOf
@@ -76,7 +78,14 @@ import chat.estuary.core.CoreException
 import chat.estuary.core.EstuaryCore
 import chat.estuary.core.Member
 import chat.estuary.core.Mention
+import chat.estuary.ui.timeline.EmojiPickerDialog
+import chat.estuary.ui.timeline.EmojiShortcodes
 import chat.estuary.ui.timeline.MentionSuggestions
+import chat.estuary.ui.timeline.ReferencePick
+import chat.estuary.ui.timeline.ReferenceSuggestionList
+import chat.estuary.ui.timeline.closedShortcode
+import chat.estuary.ui.timeline.referencePicks
+import chat.estuary.ui.timeline.rememberReferenceSuggestions
 import chat.estuary.ui.timeline.ReplyTarget
 import chat.estuary.ui.timeline.replying
 import chat.estuary.ui.timeline.everyoneMention
@@ -194,7 +203,43 @@ fun SendMediaDialog(
                     }
                 }
             }
-            if (mentionsIn != null && current != null) {
+            // The caption with its cursor. A mention picked changes the caption itself: then the
+            // cursor goes to its end.
+            val caption = current?.caption.orEmpty()
+            var typed by remember(current) { mutableStateOf(TextFieldValue(caption, TextRange(caption.length))) }
+            val field = if (typed.text == caption) typed else TextFieldValue(caption, TextRange(caption.length))
+            val replace: (Int, Int, String) -> Unit = { start, end, text ->
+                val changed = field.text.replaceRange(start, end, text)
+                typed = TextFieldValue(changed, TextRange(start + text.length))
+                current?.caption = changed
+            }
+            // ":sob" suggests emoji, ":sob:" becomes one, as in the composer.
+            val beforeCursor = field.text.take(field.selection.min)
+            val emoji = rememberReferenceSuggestions(beforeCursor, accountId = "", enabled = false, packs = null)
+            val pickEmoji: (ReferencePick) -> Unit = { replace(it.start, beforeCursor.length, it.replacement) }
+            val emojiPicks = referencePicks(emoji, beforeCursor).filterNotNull().map { pick -> { pickEmoji(pick) } }
+            val shownPicks = emojiPicks.ifEmpty { picks }
+            LaunchedEffect(emoji) { highlighted = 0 }
+            val latestReplace by rememberUpdatedState(replace)
+            LaunchedEffect(beforeCursor) {
+                val code = closedShortcode(beforeCursor) ?: return@LaunchedEffect
+                EmojiShortcodes.named(code)?.let {
+                    latestReplace(beforeCursor.length - code.length - 2, beforeCursor.length, it)
+                }
+            }
+            var pickingEmoji by remember { mutableStateOf(false) }
+            if (pickingEmoji) {
+                EmojiPickerDialog(onDismiss = { pickingEmoji = false }) { picked ->
+                    pickingEmoji = false
+                    replace(field.selection.min, field.selection.max, picked)
+                    val _ = runCatching { captionFocus.requestFocus() }
+                }
+            }
+            if (!emoji.isEmpty) {
+                Box(Modifier.padding(horizontal = 12.dp)) {
+                    ReferenceSuggestionList(emoji, beforeCursor, accountId = "", onPick = pickEmoji, highlighted = highlighted)
+                }
+            } else if (mentionsIn != null && current != null) {
                 CaptionMentionSuggestions(current, mentionsIn, highlighted) { rows ->
                     picks = rows
                     highlighted = 0
@@ -204,9 +249,15 @@ fun SendMediaDialog(
                 verticalAlignment = Alignment.CenterVertically,
                 modifier = Modifier.fillMaxWidth().padding(horizontal = 12.dp, vertical = 8.dp),
             ) {
+                IconButton(onClick = { pickingEmoji = true }, modifier = Modifier.padding(end = 4.dp)) {
+                    Icon(painterResource(Res.drawable.ic_sticker), stringResource(Res.string.composer_emoji_tab), tint = Color.White)
+                }
                 OutlinedTextField(
-                    value = current?.caption.orEmpty(),
-                    onValueChange = { current?.caption = it },
+                    value = field,
+                    onValueChange = {
+                        typed = it
+                        current?.caption = it.text
+                    },
                     placeholder = { Text(stringResource(Res.string.media_caption)) },
                     maxLines = 4,
                     keyboardOptions = KeyboardOptions(
@@ -228,9 +279,9 @@ fun SendMediaDialog(
                         .weight(1f)
                         .focusRequester(captionFocus)
                         .suggestionKeys(
-                            count = picks.size,
-                            onMove = { step -> highlighted = (highlighted + step).mod(picks.size) },
-                            onPick = { picks.getOrNull(highlighted)?.invoke() },
+                            count = shownPicks.size,
+                            onMove = { step -> highlighted = (highlighted + step).mod(shownPicks.size) },
+                            onPick = { shownPicks.getOrNull(highlighted)?.invoke() },
                         )
                         .sendOnEnter(enterSends, onNewLine = null, onSend = send),
                 )
@@ -265,6 +316,7 @@ fun SendMediaDialog(
 @Composable
 private fun DraftPreview(draft: Draft, small: Boolean = false) {
     val tools = LocalApp.current.mediaTools
+    var playing by remember(draft) { mutableStateOf(false) }
     Box(Modifier.fillMaxSize(), contentAlignment = Alignment.Center) {
         when {
             draft.edited != null -> androidx.compose.foundation.Image(
@@ -279,6 +331,7 @@ private fun DraftPreview(draft: Draft, small: Boolean = false) {
                 contentScale = if (small) ContentScale.Crop else ContentScale.Fit,
                 modifier = Modifier.fillMaxSize(),
             )
+            draft.isVideo && !small && playing -> VideoPlayer(draft.uri, modifier = Modifier.fillMaxSize())
             draft.isVideo -> {
                 val frame by produceState<ImageBitmap?>(null, draft.uri) { value = tools.videoFrame(draft.uri) }
                 frame?.let {
@@ -290,8 +343,8 @@ private fun DraftPreview(draft: Draft, small: Boolean = false) {
                     )
                 }
                 if (!small) {
-                    Surface(shape = CircleShape, color = Color.Black.copy(alpha = 0.55f)) {
-                        Icon(Icons.Default.PlayArrow, null, tint = Color.White, modifier = Modifier.padding(12.dp).size(36.dp))
+                    Surface(onClick = { playing = true }, shape = CircleShape, color = Color.Black.copy(alpha = 0.55f)) {
+                        Icon(Icons.Default.PlayArrow, stringResource(Res.string.media_play), tint = Color.White, modifier = Modifier.padding(12.dp).size(36.dp))
                     }
                 }
             }

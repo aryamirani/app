@@ -124,6 +124,12 @@ class DesktopPlatform(private val scope: CoroutineScope, private val dataDir: Fi
         Toolkit.getDefaultToolkit().systemClipboard.setContents(selection, selection)
     }
 
+    override suspend fun copyImage(path: String, mimeType: String?): Boolean = withContext(Dispatchers.IO) {
+        runCatching {
+            Toolkit.getDefaultToolkit().systemClipboard.setContents(imageClipboardContents(File(path)), null)
+        }.isSuccess
+    }
+
     override fun clipboardText(): String? = runCatching {
         Toolkit.getDefaultToolkit().systemClipboard.getData(java.awt.datatransfer.DataFlavor.stringFlavor) as? String
     }.getOrNull()
@@ -133,13 +139,6 @@ class DesktopPlatform(private val scope: CoroutineScope, private val dataDir: Fi
         clipboard.isDataFlavorAvailable(DataFlavor.javaFileListFlavor) || clipboard.holdsOnlyPicture()
     }.getOrDefault(false)
 
-    /**
-     * A picture with no text beside it (a screenshot, "Copy image"). Office and others put a
-     * picture of copied text next to the text: that pastes as text.
-     */
-    private fun java.awt.datatransfer.Clipboard.holdsOnlyPicture() =
-        isDataFlavorAvailable(DataFlavor.imageFlavor) && !isDataFlavorAvailable(DataFlavor.stringFlavor)
-
     override suspend fun clipboardFiles(): List<String> = withContext(Dispatchers.IO) {
         val clipboard = Toolkit.getDefaultToolkit().systemClipboard
         runCatching {
@@ -147,9 +146,8 @@ class DesktopPlatform(private val scope: CoroutineScope, private val dataDir: Fi
                 clipboard.isDataFlavorAvailable(DataFlavor.javaFileListFlavor) -> filesIn(clipboard.getData(DataFlavor.javaFileListFlavor))
                 clipboard.holdsOnlyPicture() -> {
                     // A screenshot or a picture copied from a page: sent as a PNG.
-                    val image = clipboard.getData(DataFlavor.imageFlavor) as java.awt.Image
                     val file = File(tempFile("pasted", "png"))
-                    javax.imageio.ImageIO.write(image.toBufferedImage(), "png", file)
+                    clipboard.writeClipboardImage(file)
                     listOf(file.toURI().toString())
                 }
                 else -> emptyList()

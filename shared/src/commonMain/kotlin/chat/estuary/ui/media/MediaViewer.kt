@@ -12,6 +12,7 @@ import kotlinx.coroutines.flow.Flow
 import kotlinx.coroutines.flow.MutableSharedFlow
 import androidx.compose.runtime.getValue
 import androidx.compose.runtime.setValue
+import chat.estuary.platform.toast
 import chat.estuary.app.LocalApp
 import chat.estuary.platform.FullScreenDialog
 import chat.estuary.platform.viewerInsets
@@ -345,6 +346,16 @@ private fun ViewerTopBar(page: ViewerPage, file: String?, onDismiss: () -> Unit)
             }
         }
         if (file != null) {
+            if (page.item is ViewerItem.Image && !media.viewOnce) {
+                IconButton(onClick = {
+                    scope.launch {
+                        val copied = platform.copyImage(file, media.mimetype)
+                        platform.toast(if (copied) Res.string.platform_copied else Res.string.media_copy_image_failed)
+                    }
+                }) {
+                    Icon(painterResource(Res.drawable.ic_copy), stringResource(Res.string.media_copy_image), tint = Color.White)
+                }
+            }
             IconButton(onClick = { platform.shareFile(file, media.mimetype) }) {
                 Icon(Icons.Default.Share, stringResource(Res.string.media_share), tint = Color.White)
             }

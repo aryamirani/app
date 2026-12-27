@@ -1,6 +1,7 @@
 package chat.estuary.mcp
 
 import chat.estuary.app.AppServices
+import chat.estuary.core.MessageFilter
 import chat.estuary.core.Account
 import chat.estuary.core.ChatKind
 import chat.estuary.core.ChatRef
@@ -261,7 +262,7 @@ class McpTools(
             val query = requireString("query")
             val limit = int("limit", 20, 1..100).toUInt()
             val inChat = if (string("chat_id") != null) chat() else null
-            val page = if (inChat != null) core().searchChat(inChat, query, null, limit) else core().searchMessages(query, null, limit)
+            val page = if (inChat != null) core().searchChat(inChat, query, null, limit) else core().searchMessages(query, MessageFilter(), null, limit)
             buildJsonObject {
                 putJsonArray("results") {
                     for (hit in page.hits) {

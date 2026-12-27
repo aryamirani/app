@@ -1103,4 +1103,24 @@
     <string name="settings_start_at_login">Start with the computer</string>
     <string name="settings_start_at_login_summary">Opens in the tray when you sign in, so messages arrive</string>
     <string name="settings_start_at_login_windows">Opens in the tray when you sign in. Windows keeps this switch: Settings › Apps › Startup</string>
+    <string name="search_metadata_hint">You can also type from:me, in:&quot;Chat name&quot; or network:matrix.</string>
+    <string name="search_filter_all">Everything</string>
+    <string name="search_filter_photos">Photos</string>
+    <string name="search_filter_videos">Videos</string>
+    <string name="search_filter_gifs">GIFs</string>
+    <string name="search_filter_documents">Documents</string>
+    <string name="search_filter_links">Links</string>
+    <string name="search_filter_polls">Polls</string>
+    <string name="search_filter_locations">Locations</string>
+    <string name="search_filter_contacts">Contacts</string>
+    <string name="search_filter_events">Events</string>
+    <string name="search_kind_gif">GIF</string>
+    <string name="search_kind_event">Event</string>
+    <string name="search_filter_today">Today</string>
+    <string name="search_filter_week">Last 7 days</string>
+    <string name="search_filter_month">Last 30 days</string>
+    <string name="search_filter_year">This year</string>
+    <string name="search_filter_days">Pick dates</string>
+    <string name="search_filter_from_me">From me</string>
+    <string name="search_filter_from_others">From others</string>
 </resources>

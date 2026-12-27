@@ -124,6 +124,8 @@ estuary_base::__uniffi_remote_NewRoom!();
 estuary_base::__uniffi_remote_DirectoryRoom!();
 estuary_base::__uniffi_remote_DirectoryPage!();
 estuary_base::__uniffi_remote_TextSpan!();
+estuary_base::__uniffi_remote_MessageFilter!();
+estuary_base::__uniffi_remote_MessageKind!();
 estuary_base::__uniffi_remote_MessageSearchHit!();
 estuary_base::__uniffi_remote_MessageSearchPage!();
 estuary_base::__uniffi_remote_GalleryGroup!();

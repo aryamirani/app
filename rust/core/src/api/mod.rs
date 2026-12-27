@@ -261,10 +261,12 @@ impl EstuaryCore {
 
     /// Searches the messages of all accounts for `text`: every word, as the start of a word,
     /// ignoring case and accents. Newest first, `limit` per page; pass the page's
-    /// `next_before_ms` as `before_ms` for the next one.
+    /// `next_before_ms` as `before_ms` for the next one. With a `filter`, `text` may be empty:
+    /// then every message that fits it.
     pub async fn search_messages(
         &self,
         text: String,
+        filter: types::MessageFilter,
         before_ms: Option<u64>,
         limit: u32,
     ) -> Result<MessageSearchPage, CoreError> {
@@ -273,7 +275,7 @@ impl EstuaryCore {
             let networks = shared.accounts.list();
             shared
                 .inbox
-                .search_messages(networks, &text, before_ms, limit)
+                .search_messages(networks, &text, &filter, before_ms, limit)
                 .await
         })
         .await

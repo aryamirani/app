@@ -90,7 +90,7 @@ qrcode = { version = "=0.15.0", default-features = false }
 reqwest = { version = "=0.13.5", default-features = false, features = ["rustls"] }
 # Must stay the version matrix-sdk-sqlite uses: one libsqlite3-sys per binary. `fallible_uint`
 # (usize/u64 parameters) is on through matrix-sdk-sqlite anyway; named here for estuary-base.
-rusqlite = { version = "=0.43.0", features = ["bundled", "fallible_uint"] }
+rusqlite = { version = "=0.43.0", features = ["bundled", "fallible_uint", "functions"] }
 rustls = { version = "=0.23.49", default-features = false, features = ["aws_lc_rs", "std"] }
 serde = { version = "=1.0.230", features = ["derive"] }
 # Media types of uploads (matrix-sdk's own version; MIT OR Apache-2.0).

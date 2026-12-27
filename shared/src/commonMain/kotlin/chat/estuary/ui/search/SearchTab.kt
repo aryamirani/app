@@ -77,7 +77,9 @@ import chat.estuary.core.ChatSummary
 import chat.estuary.core.CoreException
 import chat.estuary.core.CoreHolder
 import chat.estuary.core.InboxQuery
+import chat.estuary.core.MessageKind
 import chat.estuary.core.MessageSearchHit
+import chat.estuary.core.MessageSearchPage
 import chat.estuary.core.SpaceSummary
 import chat.estuary.core.inboxFlow
 import chat.estuary.core.userMessage
@@ -105,6 +107,7 @@ import kotlinx.coroutines.flow.SharingStarted
 import kotlinx.coroutines.flow.StateFlow
 import kotlinx.coroutines.flow.asStateFlow
 import kotlinx.coroutines.flow.collectLatest
+import kotlinx.coroutines.flow.combine
 import kotlinx.coroutines.flow.debounce
 import kotlinx.coroutines.flow.distinctUntilChanged
 import kotlinx.coroutines.flow.emitAll
@@ -115,11 +118,20 @@ import kotlinx.coroutines.flow.map
 import kotlinx.coroutines.flow.stateIn
 import kotlinx.coroutines.flow.update
 import kotlinx.coroutines.launch
+import kotlinx.datetime.TimeZone
+import kotlinx.datetime.todayIn
 import org.jetbrains.compose.resources.stringResource
+import kotlin.time.Clock
+import kotlin.time.ExperimentalTime
 
-/** Message results for one query, newest first. */
+/** What is searched for: words, filters or both. */
+data class SearchRequest(val text: String = "", val filters: SearchFilters = SearchFilters()) {
+    val isEmpty: Boolean get() = text.isEmpty() && filters.selected.isEmpty()
+}
+
+/** Message results for one search, newest first. */
 data class MessageResults(
-    val query: String = "",
+    val request: SearchRequest = SearchRequest(),
     val hits: List<MessageSearchHit> = emptyList(),
     /** Where the next (older) page starts; `null` when there are no more. */
     val nextBeforeMs: ULong? = null,
@@ -137,14 +149,23 @@ class SearchViewModel(private val holder: CoreHolder) : ViewModel() {
     private val _query = MutableStateFlow("")
     val query: StateFlow<String> = _query.asStateFlow()
 
-    private val settledQuery = _query.map { it.trim() }.debounce(250).distinctUntilChanged()
+    private val _filters = MutableStateFlow(SearchFilters())
+    val filters: StateFlow<SearchFilters> = _filters.asStateFlow()
 
-    val chats: StateFlow<List<ChatSummary>> = settledQuery
-        .flatMapLatest { query ->
-            if (query.isEmpty()) {
+    private val settled = combine(_query, _filters) { text, filters -> SearchRequest(text.trim(), filters) }
+        .debounce(250).distinctUntilChanged()
+
+    val chats: StateFlow<List<ChatSummary>> = settled
+        .flatMapLatest { request ->
+            if (!request.findsChats) {
                 flowOf(emptyList())
             } else {
-                flow { emitAll(holder.get().inboxFlow(InboxQuery(name = query), CHAT_RESULTS).map { it.chats }) }
+                val query = InboxQuery(
+                    name = request.text,
+                    network = request.filters.network,
+                    kind = request.filters.chatKind,
+                )
+                flow { emitAll(holder.get().inboxFlow(query, CHAT_RESULTS).map { it.chats }) }
             }
         }
         .stateIn(viewModelScope, SharingStarted.WhileSubscribed(5_000), emptyList())
@@ -157,38 +178,50 @@ class SearchViewModel(private val holder: CoreHolder) : ViewModel() {
     init {
         viewModelScope.launch {
             // The latest one only: a slow search for a word since changed is dropped, not waited for.
-            settledQuery.collectLatest { query ->
+            settled.collectLatest { request ->
                 moreJob?.cancel()
-                if (query.isEmpty()) {
+                if (request.isEmpty) {
                     _messages.value = MessageResults()
                     return@collectLatest
                 }
-                _messages.value = MessageResults(query = query, loading = true)
+                _messages.value = MessageResults(request, loading = true)
                 _messages.value = try {
-                    val page = holder.get().searchMessages(query, null, MESSAGE_PAGE.toUInt())
-                    MessageResults(query, page.hits, page.nextBeforeMs)
+                    val page = search(request, null)
+                    MessageResults(request, page.hits, page.nextBeforeMs)
                 } catch (e: CoreException) {
-                    MessageResults(query, error = e.userMessage())
+                    MessageResults(request, error = e.userMessage())
                 }
             }
         }
+    }
+
+    @OptIn(ExperimentalTime::class)
+    private suspend fun search(request: SearchRequest, beforeMs: ULong?): MessageSearchPage {
+        val zone = TimeZone.currentSystemDefault()
+        val filter = request.filters.toMessageFilter(Clock.System.todayIn(zone), zone)
+        return holder.get().searchMessages(request.text, filter, beforeMs, MESSAGE_PAGE.toUInt())
     }
 
     fun setQuery(value: String) {
         _query.value = value
     }
 
+    fun setFilters(value: SearchFilters) {
+        _filters.value = value
+    }
+
     /** The tab's last opening seen by [opened]. */
     private var opening = -1
 
     /**
-     * The Search tab was opened (its [opening]-th time): a new opening starts with an empty box,
+     * The Search tab was opened (its [opening]-th time): a new opening starts afresh,
      * while coming back to the same one (from a chat opened from the results) keeps the search.
      */
     fun opened(opening: Int) {
         if (opening == this.opening) return
         this.opening = opening
         setQuery("")
+        setFilters(SearchFilters())
     }
 
     /** Loads the next page of message results. */
@@ -199,13 +232,13 @@ class SearchViewModel(private val holder: CoreHolder) : ViewModel() {
         _messages.value = current.copy(loading = true)
         moreJob = viewModelScope.launch {
             try {
-                val page = holder.get().searchMessages(current.query, before, MESSAGE_PAGE.toUInt())
+                val page = search(current.request, before)
                 _messages.update {
-                    if (it.query != current.query) it
+                    if (it.request != current.request) it
                     else it.copy(hits = it.hits + page.hits, nextBeforeMs = page.nextBeforeMs, loading = false)
                 }
             } catch (e: CoreException) {
-                _messages.update { if (it.query != current.query) it else it.copy(loading = false, error = e.userMessage()) }
+                _messages.update { if (it.request != current.request) it else it.copy(loading = false, error = e.userMessage()) }
             }
         }
     }
@@ -215,6 +248,12 @@ class SearchViewModel(private val holder: CoreHolder) : ViewModel() {
         const val MESSAGE_PAGE = 40
     }
 }
+
+private val metadataSearch = Regex("""(?i)(?:^|\s)(?:from:|in:|network:(?:matrix|whatsapp)(?:\s|$))""")
+
+/** Whether chats are listed too, by name: not for filters (typed or picked) that are about messages. */
+private val SearchRequest.findsChats: Boolean
+    get() = text.isNotEmpty() && !filters.messagesOnly && !metadataSearch.containsMatchIn(text)
 
 @Composable
 fun SearchTab(
@@ -232,6 +271,8 @@ fun SearchTab(
     val query by viewModel.query.collectAsStateWithLifecycle()
     val chats by viewModel.chats.collectAsStateWithLifecycle()
     val messages by viewModel.messages.collectAsStateWithLifecycle()
+    val filters by viewModel.filters.collectAsStateWithLifecycle()
+    val request = SearchRequest(query.trim(), filters)
     val focus = remember { FocusRequester() }
     // Each opening, also while the tab is already shown (Ctrl+K from the composer).
     LaunchedEffect(opening) { focus.requestFocus() }
@@ -240,12 +281,17 @@ fun SearchTab(
     val chatsUnlocked by app.chatLock.unlocked.collectAsState()
     val showChat = { chat: ChatRef -> chatsUnlocked || ChatLock.key(chat) !in lockedKeys }
     // Locked chats stay out of search until they're unlocked.
-    val shownChats = chats.filter { showChat(it.chat) }
-    val shownHits = messages.hits.filter { showChat(it.chat.chat) }
+    val currentResults = messages.request == request
+    val shownChats = if (!currentResults || !request.findsChats) {
+        emptyList()
+    } else {
+        chats.filter { showChat(it.chat) }
+    }
+    val shownHits = if (currentResults) messages.hits.filter { showChat(it.chat.chat) } else emptyList()
     // The desktop: ↑ and ↓ in the box move through the results (chats, then messages) while
     // typing goes on, and Enter opens the highlighted one (the first to start with).
     val desktop = app.platform.mouseAndKeyboard
-    var highlighted by remember(query) { mutableIntStateOf(0) }
+    var highlighted by remember(query, filters) { mutableIntStateOf(0) }
     val openers: List<() -> Unit> = shownChats.map { chat -> { onOpenChat(chat) } } +
         shownHits.map { hit ->
             {
@@ -255,58 +301,70 @@ fun SearchTab(
         }
 
     Column(modifier.fillMaxSize().windowInsetsPadding(WindowInsets.statusBars)) {
-        TextField(
-            value = query,
-            onValueChange = viewModel::setQuery,
-            placeholder = { Text(stringResource(Res.string.search_placeholder)) },
-            leadingIcon = { Icon(Icons.Default.Search, contentDescription = null) },
-            trailingIcon = {
-                if (query.isNotEmpty()) {
-                    IconButton(onClick = { viewModel.setQuery("") }) {
-                        Icon(Icons.Default.Clear, stringResource(Res.string.search_clear))
-                    }
-                }
-            },
-            singleLine = true,
-            shape = CircleShape,
-            colors = TextFieldDefaults.colors(
-                focusedIndicatorColor = Color.Transparent,
-                unfocusedIndicatorColor = Color.Transparent,
-                focusedContainerColor = MaterialTheme.colorScheme.surfaceContainerHigh,
-                unfocusedContainerColor = MaterialTheme.colorScheme.surfaceContainerHigh,
-            ),
-            keyboardOptions = KeyboardOptions(imeAction = ImeAction.Search),
-            modifier = Modifier
-                .fillMaxWidth()
-                .padding(horizontal = 16.dp, vertical = 12.dp)
-                .focusRequester(focus)
-                .onPreviewKeyEvent { event ->
-                    if (!desktop || query.isBlank() || openers.isEmpty()) return@onPreviewKeyEvent false
-                    val down = event.type == KeyEventType.KeyDown
-                    when (event.key) {
-                        Key.DirectionDown, Key.DirectionUp -> {
-                            val step = if (event.key == Key.DirectionDown) 1 else -1
-                            if (down) highlighted = (highlighted + step).coerceIn(0, openers.lastIndex)
-                            true
+        Row(
+            verticalAlignment = Alignment.CenterVertically,
+            modifier = Modifier.padding(start = 16.dp, end = if (desktop) 8.dp else 16.dp),
+        ) {
+            TextField(
+                value = query,
+                onValueChange = viewModel::setQuery,
+                placeholder = {
+                    // The desktop's pane can be too narrow for more, beside the filter button.
+                    val hint = if (desktop) Res.string.tab_search else Res.string.search_placeholder
+                    Text(stringResource(hint), maxLines = 1, overflow = TextOverflow.Ellipsis)
+                },
+                leadingIcon = { Icon(Icons.Default.Search, contentDescription = null) },
+                trailingIcon = {
+                    if (query.isNotEmpty()) {
+                        IconButton(onClick = { viewModel.setQuery("") }) {
+                            Icon(Icons.Default.Clear, stringResource(Res.string.search_clear))
                         }
-                        Key.Enter, Key.NumPadEnter -> {
-                            if (down) openers.getOrNull(highlighted)?.invoke()
-                            true
-                        }
-                        else -> false
                     }
                 },
-        )
+                singleLine = true,
+                shape = CircleShape,
+                colors = TextFieldDefaults.colors(
+                    focusedIndicatorColor = Color.Transparent,
+                    unfocusedIndicatorColor = Color.Transparent,
+                    focusedContainerColor = MaterialTheme.colorScheme.surfaceContainerHigh,
+                    unfocusedContainerColor = MaterialTheme.colorScheme.surfaceContainerHigh,
+                ),
+                keyboardOptions = KeyboardOptions(imeAction = ImeAction.Search),
+                modifier = Modifier
+                    .weight(1f)
+                    .padding(vertical = 12.dp)
+                    .focusRequester(focus)
+                    .onPreviewKeyEvent { event ->
+                        if (!desktop || request.isEmpty || openers.isEmpty()) return@onPreviewKeyEvent false
+                        val down = event.type == KeyEventType.KeyDown
+                        when (event.key) {
+                            Key.DirectionDown, Key.DirectionUp -> {
+                                val step = if (event.key == Key.DirectionDown) 1 else -1
+                                if (down) highlighted = (highlighted + step).coerceIn(0, openers.lastIndex)
+                                true
+                            }
+                            Key.Enter, Key.NumPadEnter -> {
+                                if (down) openers.getOrNull(highlighted)?.invoke()
+                                true
+                            }
+                            else -> false
+                        }
+                    },
+            )
+            if (desktop) SearchFilterMenu(filters, viewModel::setFilters)
+        }
+        if (!desktop) SearchFilterRow(filters, viewModel::setFilters)
         val appPrefs by app.prefs.prefs.collectAsState()
         val chatSpaces = rememberChatSpaces(enabled = appPrefs.showChatSpace)
         when {
-            query.isBlank() -> EmptyState(
+            request.isEmpty -> EmptyState(
                 title = stringResource(Res.string.search_hint_title),
-                body = stringResource(Res.string.search_hint_body),
+                body = stringResource(Res.string.search_hint_body) + " " + stringResource(Res.string.search_metadata_hint),
             )
             // Before the first results for this query, show nothing rather than "no results".
-            messages.query.isEmpty() -> Unit
-            chats.isEmpty() && messages.hits.isEmpty() && !messages.loading && messages.error == null ->
+            !currentResults -> Unit
+            shownChats.isEmpty() && shownHits.isEmpty() && messages.nextBeforeMs == null &&
+                !messages.loading && messages.error == null ->
                 EmptyState(
                     title = stringResource(Res.string.search_no_results),
                     body = stringResource(Res.string.search_messages_scope),
@@ -360,10 +418,10 @@ private fun SearchResults(
     // after the messages (or moving as new messages come in) would push the top out of sight. At
     // the top it stays at the top, and a new search starts there. (Runs before the list measures
     // the new rows.)
-    val shownQuery = remember { arrayOf(messages.query) }
+    val shownQuery = remember { arrayOf(messages.request) }
     SideEffect {
-        val newSearch = shownQuery[0] != messages.query
-        shownQuery[0] = messages.query
+        val newSearch = shownQuery[0] != messages.request
+        shownQuery[0] = messages.request
         val atTop = listState.firstVisibleItemIndex == 0 && listState.firstVisibleItemScrollOffset == 0
         if (newSearch || atTop) listState.requestScrollToItem(0)
     }
@@ -523,15 +581,33 @@ fun snippetText(hit: MessageSearchHit): AnnotatedString {
     }
     val before = template.substringBefore(marker)
     val after = template.substringAfter(marker, "")
+    // A file without a caption (or a name): what it is.
+    val kind = if (hit.snippet.all { it.text.isBlank() }) kindLabel(hit.kind) else null
     val highlight = SpanStyle(fontWeight = FontWeight.Bold, color = MaterialTheme.colorScheme.primary)
     return buildAnnotatedString {
         append(before)
+        if (kind != null) append(kind)
         for (span in hit.snippet) {
             if (span.highlighted) withStyle(highlight) { append(span.text) } else append(span.text)
         }
         append(after)
     }
 }
+
+@Composable
+private fun kindLabel(kind: MessageKind): String? = when (kind) {
+    MessageKind.PHOTO -> Res.string.media_image
+    MessageKind.VIDEO -> Res.string.media_video
+    MessageKind.GIF -> Res.string.search_kind_gif
+    MessageKind.DOCUMENT -> Res.string.media_file
+    MessageKind.AUDIO -> Res.string.media_audio
+    MessageKind.STICKER -> Res.string.media_sticker
+    MessageKind.POLL -> Res.string.attach_poll
+    MessageKind.LOCATION -> Res.string.media_location
+    MessageKind.CONTACT -> Res.string.attach_contact
+    MessageKind.EVENT -> Res.string.search_kind_event
+    MessageKind.TEXT, MessageKind.LINK -> null
+}?.let { stringResource(it) }
 
 /** Changes a chat through the core (a swipe on a search result); a failure shows as a toast. */
 private fun changeChat(app: AppServices, change: suspend EstuaryCore.() -> Unit) {

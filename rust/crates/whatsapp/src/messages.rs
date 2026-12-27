@@ -18,6 +18,7 @@ use serde::{Deserialize, Serialize};
 use tokio::sync::broadcast;
 
 use estuary_base::{
+    api::types::MessageKind,
     error::CoreError,
     search::{self, MessageQuery},
     store::Database,
@@ -344,6 +345,59 @@ const MIGRATIONS: &[&str] = &[
     CREATE INDEX messages_sending ON messages (chat) WHERE from_me = 1 AND status = 0;
     -- Groups left before are found by fetching the list of groups again.
     DELETE FROM meta WHERE key = 'groups_synced_ms';
+",
+    r"
+    -- What each message is (`MessageKind::name`), for search filters; null for what isn't searched.
+    ALTER TABLE messages ADD COLUMN kind TEXT GENERATED ALWAYS AS (
+        CASE json_extract(body, '$.type')
+            WHEN 'text' THEN 'text'
+            WHEN 'poll' THEN 'poll'
+            WHEN 'event' THEN 'event'
+            WHEN 'location' THEN 'location'
+            WHEN 'contacts' THEN 'contact'
+            WHEN 'media' THEN CASE json_extract(body, '$.kind')
+                WHEN 'image' THEN 'photo'
+                WHEN 'video' THEN iif(json_extract(body, '$.info.gif'), 'gif', 'video')
+                ELSE json_extract(body, '$.kind')
+            END
+        END
+    ) VIRTUAL;
+    CREATE INDEX messages_by_kind ON messages (kind, timestamp_ms) WHERE kind IS NOT NULL;
+    -- The searchable text, now also of files without a caption, events, places and contacts by
+    -- their names. It takes the place of `search_text`.
+    ALTER TABLE messages ADD COLUMN searched TEXT GENERATED ALWAYS AS (
+        CASE json_extract(body, '$.type')
+            WHEN 'text' THEN json_extract(body, '$.text')
+            WHEN 'media' THEN COALESCE(NULLIF(json_extract(body, '$.caption'), ''),
+                                       json_extract(body, '$.info.file_name'))
+            WHEN 'poll' THEN json_extract(body, '$.question')
+            WHEN 'event' THEN json_extract(body, '$.name')
+            WHEN 'location' THEN COALESCE(json_extract(body, '$.name'),
+                                          json_extract(body, '$.address'))
+            WHEN 'contacts' THEN json_extract(body, '$.contacts[0].name')
+        END
+    ) VIRTUAL;
+    DROP TRIGGER messages_fts_insert;
+    DROP TRIGGER messages_fts_delete;
+    DROP TRIGGER messages_fts_update;
+    DROP TABLE messages_fts;
+    CREATE VIRTUAL TABLE messages_fts USING fts5(
+        searched, content = 'messages', content_rowid = 'rowid',
+        tokenize = 'unicode61 remove_diacritics 2'
+    );
+    CREATE TRIGGER messages_fts_insert AFTER INSERT ON messages BEGIN
+        INSERT INTO messages_fts (rowid, searched) VALUES (new.rowid, new.searched);
+    END;
+    CREATE TRIGGER messages_fts_delete AFTER DELETE ON messages BEGIN
+        INSERT INTO messages_fts (messages_fts, rowid, searched)
+            VALUES ('delete', old.rowid, old.searched);
+    END;
+    CREATE TRIGGER messages_fts_update AFTER UPDATE OF body ON messages BEGIN
+        INSERT INTO messages_fts (messages_fts, rowid, searched)
+            VALUES ('delete', old.rowid, old.searched);
+        INSERT INTO messages_fts (rowid, searched) VALUES (new.rowid, new.searched);
+    END;
+    INSERT INTO messages_fts (messages_fts) VALUES ('rebuild');
 ",
 ];
 
@@ -1064,6 +1118,7 @@ pub(crate) struct FoundMessage {
     pub(crate) sender_phone: Option<String>,
     pub(crate) from_me: bool,
     pub(crate) timestamp_ms: i64,
+    pub(crate) kind: MessageKind,
     /// From `snippet()` ([`search::snippet_spans`] reads it); mentions still by number.
     pub(crate) snippet: String,
     /// Who the message mentions.
@@ -1830,36 +1885,57 @@ impl MessageStore {
     pub(crate) async fn search(&self, query: MessageQuery) -> Result<Vec<FoundMessage>, CoreError> {
         self.db
             .call(move |conn| {
-                let alternatives = query
+                let mut alternatives = query
                     .words
                     .iter()
                     .map(|word| numbers_named(conn, word))
                     .collect::<rusqlite::Result<Vec<_>>>()?;
+                search::add_typo_alternatives(conn, &query.words, &mut alternatives)?;
                 let expression = if alternatives.iter().any(|numbers| !numbers.is_empty()) {
                     search::expression_with_alternatives(&query.words, &alternatives)
                 } else {
                     query.expression.clone()
+                };
+                let kinds = query.kinds_sql("m.kind", "m.searched");
+                let (source, snippet, matches) = if expression.is_empty() {
+                    ("messages m", "substr(COALESCE(m.searched, ''), 1, 180)".to_owned(),
+                     "?1 = '' AND m.kind IS NOT NULL")
+                } else {
+                    ("messages_fts JOIN messages m ON m.rowid = messages_fts.rowid",
+                     search::snippet_sql("messages_fts"), "messages_fts MATCH ?1")
                 };
                 let mut stmt = conn.prepare_cached(&format!(
                     "SELECT m.chat, m.id, m.sender,
                             COALESCE(k.phonebook_name, k.full_name, m.sender_name, k.push_name),
                             (SELECT i.wire FROM identities i
                              WHERE i.id = m.sender AND i.wire LIKE '%@s.whatsapp.net' LIMIT 1),
-                            m.from_me, m.timestamp_ms, {}, json_extract(m.body, '$.mentions')
-                     FROM messages_fts
-                     JOIN messages m ON m.rowid = messages_fts.rowid
+                            m.from_me, m.timestamp_ms, {snippet}, json_extract(m.body, '$.mentions'),
+                            m.kind
+                     FROM {source}
                      LEFT JOIN contacts k ON k.jid = m.sender
-                     WHERE messages_fts MATCH ?1 AND m.timestamp_ms < ?2
+                     WHERE {matches} AND m.timestamp_ms < ?2
                        AND (?4 IS NULL OR m.chat = ?4)
-                     ORDER BY m.timestamp_ms DESC, m.rowid DESC LIMIT ?3",
-                    search::snippet_sql("messages_fts")
+                       AND (?5 IS NULL OR m.chat IN (SELECT value FROM json_each(?5)))
+                       AND (?6 IS NULL OR (lower(?6) = 'me' AND m.from_me)
+                            OR (lower(?6) <> 'me' AND (
+                                 instr(lower(m.sender), lower(?6)) > 0
+                                 OR instr(lower(COALESCE(k.phonebook_name, k.full_name, m.sender_name, k.push_name)), lower(?6)) > 0
+                                 OR EXISTS (SELECT 1 FROM identities i WHERE i.id = m.sender AND instr(i.wire, ?6) > 0))))
+                       AND {kinds}
+                       AND (?7 IS NULL OR m.from_me = ?7)
+                       AND (?8 IS NULL OR m.timestamp_ms >= ?8)
+                     ORDER BY m.timestamp_ms DESC, m.rowid DESC LIMIT ?3"
                 ))?;
                 stmt.query_map(
                     params![
                         expression,
                         query.before_ms.unwrap_or(i64::MAX),
                         query.limit,
-                        query.chat_id
+                        query.chat_id,
+                        query.chat_filter,
+                        query.sender,
+                        query.from_me,
+                        query.since_ms,
                     ],
                     |row| {
                         Ok(FoundMessage {
@@ -1875,6 +1951,9 @@ impl MessageStore {
                                 .get::<_, Option<String>>(8)?
                                 .and_then(|json| serde_json::from_str(&json).ok())
                                 .unwrap_or_default(),
+                            kind: MessageKind::from_name(
+                                &row.get::<_, Option<String>>(9)?.unwrap_or_default(),
+                            ),
                         })
                     },
                 )?
@@ -5125,6 +5204,11 @@ mod tests {
     fn query(text: &str) -> MessageQuery {
         MessageQuery {
             chat_id: None,
+            chat_filter: None,
+            sender: None,
+            kinds: Vec::new(),
+            from_me: None,
+            since_ms: None,
             expression: search::match_expression(text).unwrap(),
             words: search::search_words(text),
             before_ms: None,
@@ -5140,6 +5224,129 @@ mod tests {
             .into_iter()
             .map(|m| m.id)
             .collect()
+    }
+
+    #[tokio::test]
+    async fn search_filters_by_kind_sender_and_time() {
+        let path = std::env::temp_dir().join(format!("estuary-wa-kinds-{}.db", std::process::id()));
+        let _ = std::fs::remove_file(&path);
+        let store = MessageStore::open(path).await.unwrap();
+        let media = |kind, name: Option<&str>, gif| StoredBody::Media {
+            kind,
+            caption: None,
+            info: Some(StoredMediaInfo {
+                file_name: name.map(Into::into),
+                gif,
+                ..Default::default()
+            }),
+            mentions: Default::default(),
+        };
+        let text = |text: &str| StoredBody::Text {
+            text: text.into(),
+            preview: None,
+            mentions: Default::default(),
+        };
+        let bodies = [
+            ("photo", media(StoredMedia::Image, None, false)),
+            ("video", media(StoredMedia::Video, None, false)),
+            ("gif", media(StoredMedia::Video, None, true)),
+            (
+                "doc",
+                media(StoredMedia::Document, Some("budget.pdf"), false),
+            ),
+            ("audio", media(StoredMedia::Audio, None, false)),
+            ("link", text("look at https://example.org/budget")),
+            ("text", text("the budget")),
+            ("gone", StoredBody::Revoked { by: None }),
+        ];
+        for (i, (id, body)) in bodies.into_iter().enumerate() {
+            let mut m = message(PN, id, 10 * (i as i64 + 1), id == "text");
+            m.body = body;
+            store.insert(m, true).await.unwrap();
+        }
+        let browse = MessageQuery {
+            expression: String::new(),
+            words: Vec::new(),
+            ..query("x")
+        };
+        let ids = async |query: MessageQuery| -> Vec<String> {
+            let found = store.search(query).await.unwrap();
+            found.into_iter().map(|m| m.id).collect()
+        };
+        let kinds = async |kinds: &[MessageKind]| {
+            ids(MessageQuery {
+                kinds: kinds.to_vec(),
+                ..browse.clone()
+            })
+            .await
+        };
+        assert_eq!(kinds(&[MessageKind::Photo]).await, ["photo"]);
+        assert_eq!(kinds(&[MessageKind::Video]).await, ["video"]);
+        assert_eq!(kinds(&[MessageKind::Gif]).await, ["gif"]);
+        assert_eq!(kinds(&[MessageKind::Link]).await, ["link"]);
+        assert_eq!(
+            kinds(&[MessageKind::Document, MessageKind::Audio]).await,
+            ["audio", "doc"]
+        );
+        // Deleted messages aren't found.
+        assert_eq!(ids(browse.clone()).await.len(), 7);
+        // Files are found by name, and filters narrow down a search for words.
+        assert_eq!(found(&store, "budget").await, ["text", "link", "doc"]);
+        assert_eq!(
+            ids(MessageQuery {
+                kinds: vec![MessageKind::Document],
+                ..query("budget")
+            })
+            .await,
+            ["doc"]
+        );
+        assert_eq!(
+            ids(MessageQuery {
+                from_me: Some(true),
+                ..query("budget")
+            })
+            .await,
+            ["text"]
+        );
+        assert_eq!(
+            ids(MessageQuery {
+                from_me: Some(false),
+                since_ms: Some(40),
+                before_ms: Some(60),
+                ..browse
+            })
+            .await,
+            ["audio", "doc"]
+        );
+    }
+
+    #[tokio::test]
+    async fn messages_from_before_kinds_can_be_filtered() {
+        let path =
+            std::env::temp_dir().join(format!("estuary-wa-upgrade-{}.db", std::process::id()));
+        let _ = std::fs::remove_file(&path);
+        let old = Database::open(path.clone(), &MIGRATIONS[..MIGRATIONS.len() - 1])
+            .await
+            .unwrap();
+        old.call(|conn| {
+            conn.execute_batch(
+                r#"INSERT INTO messages (chat, id, sender, from_me, timestamp_ms, body, status,
+                                         wire_chat, wire_sender)
+                   VALUES ('c', 'doc', 's', 0, 1,
+                           '{"type":"media","kind":"document","caption":null,"info":{"file_name":"plan.pdf"}}',
+                           0, 'c', 's'),
+                          ('c', 'text', 's', 0, 2, '{"type":"text","text":"the plan"}', 0, 'c', 's')"#,
+            )
+        })
+        .await
+        .unwrap();
+        drop(old);
+        let store = MessageStore::open(path).await.unwrap();
+        assert_eq!(found(&store, "plan").await, ["text", "doc"]);
+        assert_eq!(
+            store.search(query("plan")).await.unwrap()[1].kind,
+            MessageKind::Document
+        );
     }
 
     #[tokio::test]
@@ -5187,6 +5394,24 @@ mod tests {
                 .count(),
             1
         );
+        let by_sender = store
+            .search(MessageQuery {
+                expression: String::new(),
+                words: Vec::new(),
+                sender: Some("me".into()),
+                ..query("station")
+            })
+            .await
+            .unwrap();
+        assert!(by_sender.is_empty());
+        let wrong_chat = store
+            .search(MessageQuery {
+                chat_filter: Some(r#"["another-chat"]"#.into()),
+                ..query("station")
+            })
+            .await
+            .unwrap();
+        assert!(wrong_chat.is_empty());
         let older = store
             .search(MessageQuery {
                 chat_id: None,

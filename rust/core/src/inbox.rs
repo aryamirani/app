@@ -26,8 +26,8 @@ use tracing::warn;
 use crate::{
     api::types::{
         ChatKind, ChatRef, ChatSummary, InboxListener, InboxPage, InboxQuery, MessageBody,
-        MessageSearchHit, MessageSearchPage, NetworkKind, SpaceListListener, SpaceSummary,
-        StarredMessage, UndecryptableReason,
+        MessageFilter, MessageSearchHit, MessageSearchPage, NetworkKind, SpaceListListener,
+        SpaceSummary, StarredMessage, UndecryptableReason,
     },
     error::CoreError,
     networks::{Network, NetworkSpace, StarChange},
@@ -238,10 +238,14 @@ impl Inbox {
         &self,
         networks: Vec<Arc<dyn Network>>,
         text: &str,
+        filter: &MessageFilter,
         before_ms: Option<u64>,
         limit: u32,
     ) -> Result<MessageSearchPage, CoreError> {
-        self.search_in(networks, None, text, before_ms, limit).await
+        let mut parsed = SearchFilters::parse(text);
+        parsed.messages = filter.clone();
+        self.search_with_filters(networks, None, &parsed, before_ms, limit)
+            .await
     }
 
     /// Like [`Self::search_messages`], only in chat `chat_id` when given (pass its network).
@@ -253,24 +257,86 @@ impl Inbox {
         before_ms: Option<u64>,
         limit: u32,
     ) -> Result<MessageSearchPage, CoreError> {
-        let Some(expression) = search::match_expression(text) else {
+        let query = SearchFilters {
+            text: text.to_owned(),
+            ..Default::default()
+        };
+        self.search_with_filters(networks, chat_id, &query, before_ms, limit)
+            .await
+    }
+
+    async fn search_with_filters(
+        &self,
+        networks: Vec<Arc<dyn Network>>,
+        chat_id: Option<String>,
+        filters: &SearchFilters,
+        before_ms: Option<u64>,
+        limit: u32,
+    ) -> Result<MessageSearchPage, CoreError> {
+        let expression = search::match_expression(&filters.text).unwrap_or_default();
+        if expression.is_empty()
+            && filters.sender.is_none()
+            && filters.chat.is_none()
+            && filters.network.is_none()
+            && filters.messages == MessageFilter::default()
+        {
             return Ok(MessageSearchPage {
                 hits: Vec::new(),
                 next_before_ms: None,
             });
+        }
+        let chat_ids = if filters.chat.is_some() || filters.messages.chat_kind.is_some() {
+            let inbox_query = InboxQuery {
+                name: filters.chat.clone(),
+                kind: filters.messages.chat_kind,
+                ..Default::default()
+            };
+            let mut by_account = HashMap::<String, Vec<String>>::new();
+            for row in self.chats(inbox_query, u32::MAX).await?.chats {
+                by_account
+                    .entry(row.chat.account_id)
+                    .or_default()
+                    .push(row.chat.id);
+            }
+            Some(by_account)
+        } else {
+            None
         };
         let limit = limit.clamp(1, MAX_SEARCH_PAGE);
         // One more than a page: if any is left over after merging, there are more.
         let query = MessageQuery {
             expression,
-            words: search::search_words(text),
-            before_ms: before_ms.map(|ms| i64::try_from(ms).unwrap_or(i64::MAX)),
+            words: search::search_words(&filters.text),
+            before_ms: before_ms
+                .into_iter()
+                .chain(filters.messages.until_ms)
+                .min()
+                .map(|ms| i64::try_from(ms).unwrap_or(i64::MAX)),
             limit: limit + 1,
             chat_id,
+            chat_filter: None,
+            sender: filters.sender.clone(),
+            kinds: filters.messages.kinds.clone(),
+            from_me: filters.messages.from_me,
+            since_ms: filters
+                .messages
+                .since_ms
+                .map(|ms| i64::try_from(ms).unwrap_or(i64::MAX)),
         };
-        let results = futures_util::future::join_all(networks.iter().map(|network| {
-            let query = &query;
-            async move { (network.id().clone(), network.search_messages(query).await) }
+        let results = futures_util::future::join_all(networks.iter().filter_map(|network| {
+            let wanted = [filters.network, filters.messages.network];
+            if wanted
+                .into_iter()
+                .flatten()
+                .any(|kind| kind != network.kind())
+            {
+                return None;
+            }
+            let mut query = query.clone();
+            if let Some(ids) = &chat_ids {
+                query.chat_filter = Some(to_json(ids.get(&network.id().to_string())?).ok()?);
+            }
+            Some(async move { (network.id().clone(), network.search_messages(&query).await) })
         }))
         .await;
 
@@ -309,6 +375,7 @@ impl Inbox {
                     sender_name: m.sender_name,
                     is_own: m.is_own,
                     timestamp_ms: u64::try_from(m.timestamp_ms).unwrap_or(0),
+                    kind: m.kind,
                     snippet: m.snippet,
                 })
             })
@@ -599,6 +666,59 @@ fn upsert_chat(
     .map(drop)
 }
 
+#[derive(Debug, Default, PartialEq)]
+struct SearchFilters {
+    text: String,
+    sender: Option<String>,
+    chat: Option<String>,
+    network: Option<NetworkKind>,
+    /// What the user picked, rather than typed.
+    messages: MessageFilter,
+}
+
+impl SearchFilters {
+    fn parse(text: &str) -> Self {
+        let mut filters = Self::default();
+        let mut tokens = Vec::new();
+        let mut token = String::new();
+        let mut quoted = false;
+        for ch in text.chars() {
+            if ch == '"' && (quoted || token.ends_with(':')) {
+                quoted = !quoted;
+            } else if ch.is_whitespace() && !quoted {
+                if !token.is_empty() {
+                    tokens.push(std::mem::take(&mut token));
+                }
+            } else {
+                token.push(ch);
+            }
+        }
+        if !token.is_empty() {
+            tokens.push(token);
+        }
+        let mut words = Vec::new();
+        for token in tokens {
+            let Some((key, value)) = token.split_once(':').filter(|(_, value)| !value.is_empty())
+            else {
+                words.push(token);
+                continue;
+            };
+            match (
+                key.to_ascii_lowercase().as_str(),
+                value.to_ascii_lowercase().as_str(),
+            ) {
+                ("from", _) => filters.sender = Some(value.to_owned()),
+                ("in", _) => filters.chat = Some(value.to_owned()),
+                ("network", "matrix") => filters.network = Some(NetworkKind::Matrix),
+                ("network", "whatsapp") => filters.network = Some(NetworkKind::WhatsApp),
+                _ => words.push(token),
+            }
+        }
+        filters.text = words.join(" ");
+        filters
+    }
+}
+
 fn page(conn: &mut Connection, query: &InboxQuery, limit: u32) -> rusqlite::Result<InboxPage> {
     let mut conditions: Vec<String> = Vec::new();
     let mut args: Vec<Box<dyn ToSql>> = Vec::new();
@@ -648,16 +768,40 @@ fn page(conn: &mut Connection, query: &InboxQuery, limit: u32) -> rusqlite::Resu
             args.len()
         ));
     }
+    let mut name_order = String::new();
     if let Some(name) = query.name.as_deref().map(search::fold)
         && !name.trim().is_empty()
     {
-        args.push(Box::new(format!("%{}%", escape_like(name.trim()))));
-        // WhatsApp chat ids hold the phone number, so people can be found by number too.
-        conditions.push(format!(
-            "(c.name_key LIKE ?{n} ESCAPE '\\'
-              OR (c.network = 'whatsapp' AND c.chat_id LIKE ?{n} ESCAPE '\\'))",
-            n = args.len()
-        ));
+        let name = name.trim();
+        args.push(Box::new(name.to_owned()));
+        let n = args.len();
+        let name_rank = if name.chars().count() < 4 && !name.contains(char::is_whitespace) {
+            // A short single word only matches literally. Leave it in SQLite while typing.
+            format!(
+                "CASE WHEN c.name_key = ?{n} THEN 4 WHEN instr(c.name_key, ?{n}) = 1 THEN 3
+                      WHEN instr(c.name_key, ?{n}) > 0 THEN 2 ELSE 0 END"
+            )
+        } else {
+            conn.create_scalar_function(
+                "estuary_name_rank",
+                2,
+                rusqlite::functions::FunctionFlags::SQLITE_UTF8
+                    | rusqlite::functions::FunctionFlags::SQLITE_DETERMINISTIC,
+                |ctx| {
+                    let query = ctx.get_or_create_aux(1, |value| {
+                        value.as_str().map(search::ChatNameSearch::new)
+                    })?;
+                    Ok(query.rank(ctx.get_raw(0).as_str()?))
+                },
+            )?;
+            format!("estuary_name_rank(c.name_key, ?{n})")
+        };
+        let rank = format!(
+            "CASE WHEN c.network = 'whatsapp' AND instr(c.chat_id, ?{n}) > 0 THEN 1
+                  ELSE {name_rank} END"
+        );
+        conditions.push(format!("({rank}) > 0"));
+        name_order = format!("({rank}) DESC, ");
     }
     let filter = if conditions.is_empty() {
         String::new()
@@ -678,7 +822,7 @@ fn page(conn: &mut Connection, query: &InboxQuery, limit: u32) -> rusqlite::Resu
     };
     let mut stmt = conn.prepare_cached(&format!(
         "SELECT {CHAT_COLUMNS} FROM chats c {filter}
-         ORDER BY c.invite IS NULL, {favourites}c.is_low_priority, c.last_activity_ms DESC,
+         ORDER BY {name_order}c.invite IS NULL, {favourites}c.is_low_priority, c.last_activity_ms DESC,
                   c.name_key, c.chat_id
          LIMIT ?{}",
         args.len()
@@ -831,18 +975,6 @@ fn to_json<T: Serialize>(value: &T) -> rusqlite::Result<String> {
 
 fn from_json<T: DeserializeOwned>(json: Option<String>) -> Option<T> {
     serde_json::from_str(&json?).ok()
-}
-
-/// Escapes `%`, `_` and the escape character itself for `LIKE … ESCAPE '\'`.
-fn escape_like(text: &str) -> String {
-    let mut escaped = String::with_capacity(text.len());
-    for c in text.chars() {
-        if matches!(c, '\\' | '%' | '_') {
-            escaped.push('\\');
-        }
-        escaped.push(c);
-    }
-    escaped
 }
 
 /// The body of a starred message as it was kept. Before 0.10 an undecryptable one was a bare name.
@@ -1013,7 +1145,7 @@ mod tests {
     use crate::{
         api::types::{
             Account, AccountDetails, ChatInvite, ChatPreview, ConnectionState, EventContent,
-            MessageBody, TextSpan,
+            MessageBody, MessageKind, TextSpan,
         },
         networks::NetworkTimeline,
         util::watch_stream,
@@ -1178,6 +1310,54 @@ mod tests {
         panic!(
             "index holds {:?}, expected {expected:?}",
             ids(inbox, InboxQuery::default()).await
+        );
+    }
+
+    #[test]
+    fn parses_search_filters_without_eating_message_words_or_links() {
+        assert_eq!(
+            SearchFilters::parse(
+                r#"trip IN:"Project café" from:me network:WHATSAPP https://example.org"#
+            ),
+            SearchFilters {
+                text: "trip https://example.org".into(),
+                sender: Some("me".into()),
+                chat: Some("Project café".into()),
+                network: Some(NetworkKind::WhatsApp),
+                messages: MessageFilter::default(),
+            }
+        );
+        assert_eq!(
+            SearchFilters::parse("from: network:other").text,
+            "from: network:other"
+        );
+    }
+
+    #[tokio::test]
+    async fn fuzzy_names_rank_exact_matches_before_recent_typos() {
+        let inbox = inbox("fuzzy");
+        inbox
+            .write_chats(
+                &"mx".into(),
+                vec![
+                    chat("mx", "!exact", "Café Stories", Some(1), 0),
+                    chat("mx", "!typo", "Cafe Stoires", Some(2), 0),
+                    chat("mx", "!other", "Café Closed", Some(3), 0),
+                ],
+                &mut Indexed::default(),
+            )
+            .await
+            .unwrap();
+        assert_eq!(
+            ids(
+                &inbox,
+                InboxQuery {
+                    name: Some("cafe stories".into()),
+                    ..Default::default()
+                }
+            )
+            .await,
+            ["!exact", "!typo"]
         );
     }
 
@@ -1487,6 +1667,7 @@ mod tests {
             sender_name: None,
             is_own: false,
             timestamp_ms: ts,
+            kind: MessageKind::Text,
             snippet: vec![TextSpan {
                 text: id.into(),
                 highlighted: true,
@@ -1504,14 +1685,20 @@ mod tests {
 
         assert!(
             inbox
-                .search_messages(networks.clone(), " ! ", None, 10)
+                .search_messages(networks.clone(), " ! ", &MessageFilter::default(), None, 10)
                 .await
                 .unwrap()
                 .hits
                 .is_empty()
         );
         let first = inbox
-            .search_messages(networks.clone(), "hello", None, 3)
+            .search_messages(
+                networks.clone(),
+                "hello",
+                &MessageFilter::default(),
+                None,
+                3,
+            )
             .await
             .unwrap();
         let ids: Vec<_> = first.hits.iter().map(|h| h.event_id.as_str()).collect();
@@ -1520,8 +1707,39 @@ mod tests {
         assert_eq!(first.next_before_ms, Some(30));
         assert_eq!(first.hits[0].chat.name, "One");
 
+        // Picked filters: a network, a kind of chat, an end date; alone they search too.
+        let picked = async |filter: MessageFilter| -> Vec<String> {
+            let page = inbox
+                .search_messages(networks.clone(), "", &filter, None, 10)
+                .await
+                .unwrap();
+            page.hits.into_iter().map(|h| h.event_id).collect()
+        };
+        assert_eq!(
+            picked(MessageFilter {
+                network: Some(NetworkKind::Matrix),
+                ..Default::default()
+            })
+            .await,
+            ["m3", "m1"]
+        );
+        assert_eq!(
+            picked(MessageFilter {
+                until_ms: Some(30),
+                ..Default::default()
+            })
+            .await,
+            ["w2", "m1"]
+        );
+
         let second = inbox
-            .search_messages(networks, "hello", first.next_before_ms, 3)
+            .search_messages(
+                networks.clone(),
+                "hello",
+                &MessageFilter::default(),
+                first.next_before_ms,
+                3,
+            )
             .await
             .unwrap();
         let ids: Vec<_> = second.hits.iter().map(|h| h.event_id.as_str()).collect();

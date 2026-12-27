@@ -1383,15 +1383,14 @@ impl WhatsAppNetwork {
     }
 
     /// Whose message an edit or deletion may touch: the library only checks whose it claims to be.
-    /// `None`: anyone's (the user's other devices, and deletions the server says are an admin's).
+    /// `None`: anyone's (it's from the user's other devices).
     async fn must_be_by(
         &self,
         info: &MessageInfo,
         chat: &str,
     ) -> Result<Option<String>, CoreError> {
-        use whatsapp_rust::wacore::types::message::EditAttribute;
         let source = &info.source;
-        if source.is_from_me || info.edit == EditAttribute::AdminRevoke {
+        if source.is_from_me {
             Ok(None)
         } else if source.chat.is_group() {
             self.identity(&source.sender, source.sender_alt.as_ref())
@@ -1584,7 +1583,10 @@ impl WhatsAppNetwork {
             }
             Incoming::MemberLabel { .. } => {}
             Incoming::Revoke { target } => {
-                let author = self.must_be_by(info, &chat).await?;
+                // The server says it's a group admin's: they may delete (not edit) anyone's.
+                let by_admin = is_group
+                    && info.edit == whatsapp_rust::wacore::types::message::EditAttribute::AdminRevoke;
+                let author = if by_admin { None } else { self.must_be_by(info, &chat).await? };
                 let revoked = self
                     .store
                     .edit(&chat, &target, author, StoredBody::Revoked)
@@ -5462,13 +5464,18 @@ mod tests {
 
         receive(&network, (GROUP, BOB, "z"), EditAttribute::MessageEdit, edit("pay B"), None).await;
         assert_eq!(bodies(&network, GROUP).await, [row("b", BOB, text("pay B"))]);
+        // An admin deletes; the stamp doesn't let them edit.
+        receive(&network, by("s"), EditAttribute::AdminRevoke, edit("pay M"), None).await;
+        assert_eq!(bodies(&network, GROUP).await, [row("b", BOB, text("pay B"))]);
         receive(&network, by("w"), EditAttribute::AdminRevoke, revoke("b"), None).await;
         assert_eq!(bodies(&network, GROUP).await, [row("b", BOB, StoredBody::Revoked)]);
         assert!(removed.try_recv().is_ok());
 
         // A direct chat: the other person can't touch the user's message, the user can.
         receive(&network, (BOB, "me", "mine"), EditAttribute::Empty, new("no"), None).await;
-        receive(&network, (BOB, BOB, "v"), EditAttribute::SenderRevoke, revoke("mine"), None).await;
+        for stamp in [EditAttribute::SenderRevoke, EditAttribute::AdminRevoke] {
+            receive(&network, (BOB, BOB, "v"), stamp, revoke("mine"), None).await;
+        }
         assert_eq!(bodies(&network, BOB).await, [row("mine", "me", text("no"))]);
         receive(&network, (BOB, "me", "u"), EditAttribute::SenderRevoke, revoke("mine"), None).await;
         assert_eq!(bodies(&network, BOB).await, [row("mine", "me", StoredBody::Revoked)]);

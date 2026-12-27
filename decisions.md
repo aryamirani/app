@@ -1099,6 +1099,13 @@ own sessions.
 - **Groups the user has left** (0.10.0; `chats.left_ms`, `ChatDetails.has_left`): the chat stays, with a
   line in the composer's place, and sends to it are refused before they go out. Being added again
   clears it.
+- **Earlier messages shared with a group** (`accept_history_impl`, `history::import_shared`): any
+  member can send such a bundle, with anything in it. It shows as a card, and nothing is added until
+  the user taps Add messages. What's added keeps who shared it (`messages.shared_by`, in message
+  info), carries a small warning sign and never counts as sent by the user. Messages from after the
+  user joined are left out, if WhatsApp says when that was. Matrix messages carry the same sign
+  (`TimelineEvent.unverified`) when matrix-sdk's shield, in its lax mode, isn't empty; that includes
+  messages whose key came from the key backup.
 - **Answers to a community's announcements** (0.10.0, `rust/crates/whatsapp/src/comments.rs`): only
   admins write in an announcement group, but anyone may answer a post, which WhatsApp sends as a
   "comment": a message encrypted once more with the post's own secret. They're kept with their post

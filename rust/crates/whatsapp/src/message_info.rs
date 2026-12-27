@@ -193,6 +193,10 @@ pub(crate) async fn message_info(
             });
         }
     }
+    let history_shared_by = match &info.shared_by {
+        Some(by) => Some(store.contact_name(by).await?.unwrap_or_else(|| person_label(None, by))),
+        None => None,
+    };
     Ok(MessageInfo {
         sent_ms: u64::try_from(info.timestamp_ms).unwrap_or_default(),
         edited_ms: info.edited_ms.and_then(|ms| u64::try_from(ms).ok()),
@@ -200,7 +204,7 @@ pub(crate) async fn message_info(
         delivered_to,
         // WhatsApp sends receipts to the sender only.
         tracks_delivery: info.from_me,
-        history_shared_by: None,
+        history_shared_by,
     })
 }
 

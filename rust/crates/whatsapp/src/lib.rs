@@ -1227,17 +1227,20 @@ impl WhatsAppNetwork {
         message: &wa::Message,
         post: Option<String>,
     ) {
-        // Someone added the user to a group and shared its recent messages: they come
-        // as a file to fetch, read and add to the group (in the background).
-        use whatsapp_rust::prelude::MessageExt as _;
+        // Someone shared the group's earlier messages: added only if the user wants them (see
+        // `accept_history_impl`).
+        use whatsapp_rust::{prelude::MessageExt as _, protobuf::Message as _};
         if let Some(bundle) = message.get_base_message().message_history_bundle.as_option() {
-            let (this, bundle) = (self.clone(), bundle.clone());
-            let group = info.source.chat.to_non_ad();
-            runtime::handle().spawn(async move {
-                if let Err(e) = this.import_shared_history(&group, &bundle).await {
-                    warn!("cannot read the messages shared with a WhatsApp group: {e}");
-                }
-            });
+            if info.source.is_from_me || !info.source.chat.is_group() {
+                return;
+            }
+            let (body, bundle) = (StoredBody::SharedHistory, bundle.encode_to_vec());
+            if let Err(e) = self
+                .ingest(info, Incoming::New(body), Some(bundle), None, 0, false, None, None)
+                .await
+            {
+                warn!("cannot store the messages shared with a WhatsApp group: {e}");
+            }
             return;
         }
         // A scheduled message, sealed until its time: kept out of sight until then.
@@ -3933,21 +3936,36 @@ impl WhatsAppNetwork {
             .map(drop)
     }
 
-    /// Fetches the recent messages someone shared when adding the user to `group` (a history
-    /// bundle: a zlib-compressed `GroupHistory`) and adds them to the group's chat.
-    async fn import_shared_history(
-        &self,
-        group: &Jid,
-        bundle: &wa::message::MessageHistoryBundle,
-    ) -> Result<(), CoreError> {
+    /// Adds the group's earlier messages that message `id` of `chat` shares (a history bundle: a
+    /// zlib-compressed `GroupHistory`), which then goes.
+    pub async fn accept_history_impl(&self, chat: &str, id: &str) -> Result<(), CoreError> {
         use std::io::Read as _;
         use whatsapp_rust::protobuf::Message as _;
-        if !group.is_group() {
-            return Ok(());
+        let gone = || CoreError::not_found("the shared messages");
+        let offer = self.store.quoted(chat, id).await?.ok_or_else(gone)?;
+        if offer.body != StoredBody::SharedHistory {
+            return Err(gone());
         }
+        let bundle = self.store.media_blob(chat, id).await?.ok_or_else(gone)?;
+        let bundle = wa::message::MessageHistoryBundle::decode_from_slice(bundle.as_slice())
+            .map_err(|e| CoreError::storage(format!("the shared messages are damaged: {e}")))?;
+        let group: Jid = chat
+            .parse()
+            .map_err(|e| CoreError::invalid_argument(format!("bad group id: {e}")))?;
         let client = self.client()?;
+        let joined = client
+            .groups()
+            .fetch_metadata(&group)
+            .await
+            .map_err(|e| CoreError::network(format!("cannot load the group: {e}")))?
+            .participants
+            .iter()
+            .find(|p| {
+                self.is_own(&p.jid) || p.phone_number.as_ref().is_some_and(|pn| self.is_own(pn))
+            })
+            .and_then(|own| own.details.as_ref()?.join_time);
         let compressed = client
-            .download(bundle, whatsapp_rust::download::DownloadLimits::default())
+            .download(&bundle, whatsapp_rust::download::DownloadLimits::default())
             .await
             .map_err(|e| CoreError::network(format!("cannot download the shared messages: {e}")))?;
         let history = tokio::task::spawn_blocking(move || {
@@ -3961,11 +3979,11 @@ impl WhatsAppNetwork {
         })
         .await
         .map_err(|e| CoreError::storage(format!("reading the shared messages failed: {e}")))??;
-        let own = self.own_id().await?;
+        let sharer = (offer.wire_sender.as_str(), offer.sender);
         let count =
-            history::import_shared(&self.store, &group.to_string(), &history.messages, &own).await?;
+            history::import_shared(&self.store, chat, &history.messages, sharer, joined).await?;
         info!(messages = count, "added the messages shared with a WhatsApp group");
-        Ok(())
+        self.store.delete_message(chat, id).await
     }
 
     /// Tells Estuary's locked chats which chats are locked on WhatsApp (from the store).

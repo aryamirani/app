@@ -176,6 +176,7 @@ fn conversation_to_chat(conversation: &wa::Conversation, own_id: &str) -> Option
         unread_count: conversation.unread_count.unwrap_or(0),
         pinned: conversation.pinned.is_some_and(|pinned| pinned > 0),
         archived: conversation.archived.unwrap_or(false),
+        shared_by: None,
         messages,
         // No timer given: off, as of when it was last set (if ever).
         timer: Some((
@@ -221,18 +222,30 @@ fn newest_messages(
 
 /// Adds the recent messages someone shared when adding the user to `group` (a WhatsApp history
 /// bundle) to the group's chat, leaving the chat's own state (pinned, archived, timer) as it is.
-/// How many were new to it.
+/// `sharer` (as sent, and their identity `shared_by`) can put anything in it, so the messages are
+/// marked as shared by them, none counts as sent by the user, and those from after the user
+/// joined (`joined`, Unix seconds, if known) are left out. How many there were.
 pub(crate) async fn import_shared(
     store: &MessageStore,
     group: &str,
     messages: &[wa::WebMessageInfo],
-    own_id: &str,
+    (sharer, shared_by): (&str, String),
+    joined: Option<u64>,
 ) -> Result<usize, CoreError> {
     let current = store.chat(group).await?;
     let (pinned, archived) = current.as_ref().map_or((false, false), |c| (c.pinned, c.archived));
     let new: Vec<NewMessage> = messages
         .iter()
-        .filter_map(|info| history_message(info, group, true, own_id))
+        .filter(|info| joined.is_none_or(|joined| info.message_timestamp.is_some_and(|at| at <= joined)))
+        .filter_map(|info| {
+            let mut info = info.clone();
+            // "Me" is whoever shared them.
+            let key = info.key.as_option_mut()?;
+            if key.from_me.take() == Some(true) {
+                key.participant = Some(sharer.to_owned());
+            }
+            history_message(&info, group, true, "")
+        })
         .collect();
     let count = new.len();
     if count == 0 {
@@ -251,6 +264,7 @@ pub(crate) async fn import_shared(
             messages: new,
             timer: None,
             expiries: Vec::new(),
+            shared_by: Some(shared_by),
         }])
         .await?;
     Ok(count)
@@ -407,5 +421,58 @@ mod tests {
         assert_eq!(messages[1].id, "m299");
         assert_eq!(messages[1].thread_root, None);
         assert_eq!(messages.last().unwrap().id, "m100");
+    }
+
+    #[tokio::test]
+    async fn shared_history_is_marked_and_never_the_users_own() {
+        const GROUP: &str = "120363000000000000@g.us";
+        const SHARER: &str = "15550000002@s.whatsapp.net";
+        const OTHER: &str = "15551234567@s.whatsapp.net";
+        let path = std::env::temp_dir().join(format!("estuary-shared-{}.db", std::process::id()));
+        let _ = std::fs::remove_file(&path);
+        let store = MessageStore::open(path).await.unwrap();
+        // Already here, from its sender: stays as it is.
+        let known = history_message(&info("known", 89, None), GROUP, true, "").unwrap();
+        store.insert(NewMessage { chat: GROUP.into(), ..known }, false).await.unwrap();
+        let mut sharers = info("sharers", 90, None);
+        sharers.key.as_option_mut().unwrap().from_me = Some(true);
+        let bundle = [info("known", 89, None), sharers, info("other", 92, None), info("late", 101, None)];
+        let by = || (SHARER, SHARER.to_owned());
+        import_shared(&store, GROUP, &bundle, by(), Some(100)).await.unwrap();
+        let rows = async || {
+            let (rows, _) = store.page(GROUP, None, None, 10).await.unwrap();
+            rows.into_iter().map(|r| (r.id, r.sender, r.from_me, r.shared_by.is_some())).collect::<Vec<_>>()
+        };
+        let row = |id: &str, sender: &str, shared| (id.to_owned(), sender.to_owned(), false, shared);
+        let mut expected = vec![row("known", OTHER, false), row("sharers", SHARER, true), row("other", OTHER, true)];
+        assert_eq!(rows().await, expected);
+        // WhatsApp didn't say when the user joined: all of them.
+        import_shared(&store, GROUP, &bundle, by(), None).await.unwrap();
+        expected.push(row("late", OTHER, true));
+        assert_eq!(rows().await, expected);
+    }
+
+    #[tokio::test]
+    async fn shared_history_waits_for_the_user() {
+        use whatsapp_rust::prelude::MessageField;
+        let dir = std::env::temp_dir().join(format!("estuary-offer-{}", std::process::id()));
+        let account = estuary_base::accounts::AccountRegistry::new(dir, Vec::new())
+            .begin(estuary_base::api::types::NetworkKind::WhatsApp)
+            .await
+            .unwrap();
+        let network = crate::WhatsAppNetwork::create(account.handle().clone()).await.unwrap();
+        let mut info = whatsapp_rust::prelude::MessageInfo::default();
+        info.source.chat = "120363000000000000@g.us".parse().unwrap();
+        info.source.is_group = true;
+        info.source.sender = "15550000002@s.whatsapp.net".parse().unwrap();
+        info.id = "offer".into();
+        let message = whatsapp_rust::waproto::proto!(wa::Message {
+            message_history_bundle: MessageField::some(Default::default()),
+            ..Default::default()
+        });
+        network.on_message(&info, &message, None).await;
+        let (rows, _) = network.store.page("120363000000000000@g.us", None, None, 10).await.unwrap();
+        assert_eq!(rows.len(), 1);
+        assert_eq!(rows[0].body, crate::messages::StoredBody::SharedHistory);
     }
 }

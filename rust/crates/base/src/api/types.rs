@@ -265,6 +265,10 @@ pub struct TimelineEvent {
     /// say than that its sender did.
     #[uniffi(default = None)]
     pub deletion: Option<Deletion>,
+    /// Nothing proves the sender wrote it: shared by someone else (WhatsApp group history), or
+    /// from a device or key that can't be verified (Matrix).
+    #[uniffi(default = false)]
+    pub unverified: bool,
 }
 
 /// Who deleted a message, and why.
@@ -890,6 +894,9 @@ pub enum MessageBody {
         /// When it stops working (Unix ms), if it says.
         expires_ms: Option<i64>,
     },
+    /// The sender shared a WhatsApp group's earlier messages: added to it with
+    /// `EstuaryCore::whatsapp_accept_history`.
+    SharedHistory,
 }
 
 /// A web page's title, description and picture, shown under a message with its link.

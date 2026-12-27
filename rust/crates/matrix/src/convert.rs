@@ -428,6 +428,8 @@ fn timeline_event(event: &EventTimelineItem, own: Option<&UserId>, names: &Names
         forwarded_from: forwarded.and_then(|f| f.origin.clone()),
         views: None,
         deletion: redacted.then(|| deletion(event, own, names)).flatten(),
+        // Known already: asks no server.
+        unverified: event.get_shield(false) != matrix_sdk_ui::timeline::TimelineEventShieldState::None,
         reactions,
         // MSC4553: forwards can't be edited.
         can_edit: event.is_editable() && !forwarded.is_some_and(|f| f.is_msc4553),

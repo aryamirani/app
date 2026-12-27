@@ -1,5 +1,8 @@
 package chat.estuary.desktop
 
+import kotlinx.coroutines.channels.Channel
+import kotlinx.coroutines.flow.Flow
+import kotlinx.coroutines.flow.receiveAsFlow
 import java.io.File
 import java.net.InetAddress
 import java.net.InetSocketAddress
@@ -21,12 +24,20 @@ import java.security.SecureRandom
 internal object SingleInstance {
     private var lock: FileLock? = null
 
+    private val asked = Channel<Unit>(Channel.CONFLATED)
+
     /**
-     * Takes the data directory for this process and returns true, calling [onActivate] (on a
-     * background thread) whenever a later launch asks for the window. False if another Estuary
-     * has it: that one was asked to show its window, and this process should quit.
+     * A later launch asked for this one's window. One that comes before anything collects this
+     * (while Estuary is still starting) waits for it.
      */
-    fun acquire(dataDir: File, onActivate: () -> Unit): Boolean {
+    val activations: Flow<Unit> = asked.receiveAsFlow()
+
+    /**
+     * Takes the data directory for this process and returns true; later launches then come
+     * through [activations]. False if another Estuary has it: that one was asked to show its
+     * window, and this process should quit.
+     */
+    fun acquire(dataDir: File): Boolean {
         dataDir.mkdirs()
         val channel = FileChannel.open(
             dataDir.resolve("instance.lock").toPath(),
@@ -41,11 +52,11 @@ internal object SingleInstance {
             return false
         }
         lock = held
-        listen(portFile, onActivate)
+        listen(portFile)
         return true
     }
 
-    private fun listen(portFile: File, onActivate: () -> Unit) {
+    private fun listen(portFile: File) {
         val server = ServerSocket()
         server.bind(InetSocketAddress(InetAddress.getByName(HOST), 0), 4)
         val token = ByteArray(16).also { SecureRandom().nextBytes(it) }.joinToString("") { "%02x".format(it) }
@@ -61,7 +72,7 @@ internal object SingleInstance {
                 socket.use {
                     it.soTimeout = 2_000
                     val line = runCatching { it.getInputStream().bufferedReader().readLine() }.getOrNull()
-                    if (line == "$token $SHOW") onActivate()
+                    if (line == "$token $SHOW") asked.trySend(Unit)
                 }
             }
         }, "single instance").apply { isDaemon = true }.start()

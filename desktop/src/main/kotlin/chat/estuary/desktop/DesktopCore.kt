@@ -55,7 +55,7 @@ internal object DesktopPaths {
  * desktop's keyring ([LinuxStoreKey]). macOS: the login Keychain ([MacStoreKey]).
  */
 internal object DesktopStoreKey {
-    private const val KEY_BYTES = 32
+    const val KEY_BYTES = 32
 
     fun getOrCreate(dir: File): ByteArray {
         if (DesktopPaths.isLinux) return LinuxStoreKey.getOrCreate(dir)

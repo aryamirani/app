@@ -48,6 +48,10 @@
     <string name="inbox_title">Chats</string>
     <string name="inbox_empty_hint">Start one with New below, or wait for your chats to sync.</string>
     <string name="inbox_no_selection">Select a chat</string>
+    <string name="inbox_marked_all_read">All chats marked as read</string>
+    <string name="inbox_mark_all_read">Mark all as read</string>
+    <string name="inbox_mark_all_read_confirm">Mark every unread chat across all accounts as read?</string>
+    <string name="inbox_mark_all_read_failed">Some chats couldn’t be marked as read. Try again to finish.</string>
     <string name="new_chat">New chat</string>
     <string name="invites_header">Invitations</string>
     <string name="invite_from">%1$s invited you</string>

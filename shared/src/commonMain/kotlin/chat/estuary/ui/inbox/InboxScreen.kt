@@ -116,6 +116,12 @@ import chat.estuary.ui.common.networkName
 import chat.estuary.ui.theme.EstuaryTheme
 import chat.estuary.core.CoreException
 import chat.estuary.core.ChatList
+import chat.estuary.core.InboxQuery
+import chat.estuary.core.inboxFlow
+import androidx.compose.material3.AlertDialog
+import androidx.compose.material.icons.filled.Done
+import kotlinx.coroutines.Dispatchers
+import kotlinx.coroutines.flow.first
 import kotlinx.coroutines.delay
 import chat.estuary.ui.notices.InboxNotices
 import chat.estuary.ui.notices.NoticeActions
@@ -168,6 +174,47 @@ fun ChatsTab(
     var listOptionsFor by remember { mutableStateOf<ChatList?>(null) }
     listOptionsFor?.let { list -> ListOptionsSheet(list, onDismiss = { listOptionsFor = null }) }
     val app = LocalApp.current
+    var confirmReadAll by remember { mutableStateOf(false) }
+    var markingAllRead by remember { mutableStateOf(false) }
+    if (confirmReadAll) {
+        AlertDialog(
+            onDismissRequest = { confirmReadAll = false },
+            title = { Text(stringResource(Res.string.inbox_mark_all_read)) },
+            text = { Text(stringResource(Res.string.inbox_mark_all_read_confirm)) },
+            dismissButton = {
+                TextButton(onClick = { confirmReadAll = false }) { Text(stringResource(Res.string.action_cancel)) }
+            },
+            confirmButton = {
+                TextButton(onClick = {
+                    confirmReadAll = false
+                    markingAllRead = true
+                    app.appScope.launch(Dispatchers.Main) {
+                        try {
+                            val core = app.core.get()
+                            val unread = core.inboxFlow(InboxQuery(unreadOnly = true), Int.MAX_VALUE).first().chats
+                            var failed = false
+                            for (chat in unread) {
+                                if (chat.invite != null) continue
+                                try {
+                                    core.markChatRead(chat.chat)
+                                } catch (_: CoreException) {
+                                    failed = true
+                                }
+                            }
+                            app.platform.toast(
+                                if (failed) Res.string.inbox_mark_all_read_failed else Res.string.inbox_marked_all_read,
+                                long = failed,
+                            )
+                        } catch (_: CoreException) {
+                            app.platform.toast(Res.string.inbox_mark_all_read_failed, long = true)
+                        } finally {
+                            markingAllRead = false
+                        }
+                    }
+                }) { Text(stringResource(Res.string.inbox_mark_all_read)) }
+            },
+        )
+    }
     val appPrefs by app.prefs.prefs.collectAsState()
     // Channels are a filter only while they're shown at all (Preferences â€º WhatsApp Channels).
     val shownFilters = remember(appPrefs.whatsAppChannels) {
@@ -234,6 +281,9 @@ fun ChatsTab(
                     )
                 },
                 actions = {
+                    IconButton(enabled = !markingAllRead, onClick = { confirmReadAll = true }) {
+                        Icon(Icons.Default.Done, stringResource(Res.string.inbox_mark_all_read))
+                    }
                     if (desktop) {
                         // The desktop: the filters behind a button at the right, not a row of chips
                         // (and Settings is on the rail).

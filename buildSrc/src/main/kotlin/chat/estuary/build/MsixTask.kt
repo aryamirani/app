@@ -188,6 +188,18 @@ abstract class MsixTask @Inject constructor(
             |            <desktop:ExecutionAlias Alias="$EXECUTION_ALIAS" />
             |          </uap3:AppExecutionAlias>
             |        </uap3:Extension>
+            |        <!-- Estuary in Windows' share dialog (Share in Explorer, Photos, browsers): each
+            |             share starts the app anew, which hands it to the running one (ShareTarget.kt). -->
+            |        <uap:Extension Category="windows.shareTarget">
+            |          <uap:ShareTarget>
+            |            <uap:SupportedFileTypes>
+            |              <uap:SupportsAnyFileType />
+            |            </uap:SupportedFileTypes>
+            |            <uap:DataFormat>Text</uap:DataFormat>
+            |            <uap:DataFormat>WebLink</uap:DataFormat>
+            |            <uap:DataFormat>StorageItems</uap:DataFormat>
+            |          </uap:ShareTarget>
+            |        </uap:Extension>
             |      </Extensions>
             |    </Application>
             |  </Applications>

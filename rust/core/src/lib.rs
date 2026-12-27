@@ -33,6 +33,8 @@ mod logging;
 mod platform;
 #[cfg(windows)]
 mod windows_share;
+#[cfg(windows)]
+mod windows_share_target;
 
 use estuary_base::{accounts, og, runtime, search, secrets, store, util, vcard};
 

@@ -80,7 +80,8 @@ fun main(args: Array<String>) {
         ProcessHandle.of(pid).ifPresent { old -> val _ = runCatching { old.onExit().get(15, java.util.concurrent.TimeUnit.SECONDS) } }
     }
     // A second launch shows the running Estuary's window instead.
-    if (!SingleInstance.acquire(DesktopPaths.dataDir)) return
+    if (!SingleInstance.acquire(DesktopPaths.dataDir, ShareTarget.received(args))) return
+    ShareTarget.followFinder()
     // Decoded pictures kept in memory. Coil's default is 15% of the largest heap the JVM may take
     // (about 600 MB on a 16 GB computer), in native memory that the heap limit doesn't hold back,
     // for an app that stays in the tray all day.
@@ -94,6 +95,7 @@ fun main(args: Array<String>) {
     DesktopApp.migrateStores()
     // Starting at login, if it's on, with this launcher when the one it named is gone (moved).
     StartAtLogin.refresh()
+    FileManagerMenu.system.refresh()
     // The system's notifications, and on Windows the app's identity: before any window opens.
     SystemNotifications.prepare()
     val app = DesktopApp()
@@ -113,6 +115,21 @@ fun main(args: Array<String>) {
             app.platform.window?.run { if (isMinimized()) restore(); toFront() }
         }
         LaunchedEffect(Unit) { SingleInstance.activations.collect { showWindow() } }
+        LaunchedEffect(Unit) {
+            SingleInstance.shares.collect { shared ->
+                showWindow()
+                // The user is in the other program, over which Linux's window managers don't let a
+                // window come by itself; one that's on top for a moment stays there.
+                if (DesktopPaths.isLinux) {
+                    app.platform.window?.run {
+                        isAlwaysOnTop = true
+                        toFront()
+                        isAlwaysOnTop = false
+                    }
+                }
+                app.requestShare(shared.payload())
+            }
+        }
         val quit: () -> Unit = {
             // A call is left first, so the others see this device go (briefly: quitting waits).
             app.calls.leaveForQuit()?.let { leaving -> runBlocking { withTimeoutOrNull(3_000) { leaving.join() } } }

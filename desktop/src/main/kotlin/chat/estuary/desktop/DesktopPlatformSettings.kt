@@ -10,6 +10,8 @@ import chat.estuary.prefs.AppPrefs
 import chat.estuary.prefs.AppPrefsStore
 import chat.estuary.resources.Res
 import chat.estuary.resources.settings_background
+import chat.estuary.resources.settings_file_manager_menu
+import chat.estuary.resources.settings_file_manager_menu_summary
 import chat.estuary.resources.settings_start_at_login
 import chat.estuary.resources.settings_start_at_login_summary
 import chat.estuary.resources.settings_start_at_login_windows
@@ -60,6 +62,16 @@ internal class DesktopPlatformSettings(private val app: DesktopApp) : PlatformSe
                 checked = on,
                 onChange = { wanted -> if (StartAtLogin.set(wanted)) on = wanted },
             )
+            val menu = FileManagerMenu.system
+            if (menu.available) {
+                var listed by remember { mutableStateOf(menu.isOn()) }
+                SwitchRow(
+                    title = stringResource(Res.string.settings_file_manager_menu),
+                    summary = stringResource(Res.string.settings_file_manager_menu_summary),
+                    checked = listed,
+                    onChange = { wanted -> if (menu.set(wanted)) listed = wanted },
+                )
+            }
         }
     }
 

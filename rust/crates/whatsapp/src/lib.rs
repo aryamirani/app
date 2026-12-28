@@ -4551,6 +4551,21 @@ impl Network for WhatsAppNetwork {
         self.set_privacy_impl(key, value).await
     }
 
+    async fn privacy_contacts(
+        &self,
+        key: estuary_base::api::types::PrivacyKey,
+    ) -> Result<Vec<estuary_base::api::types::PrivacyContact>, CoreError> {
+        self.privacy_contacts_impl(key).await
+    }
+
+    async fn set_privacy_exceptions(
+        &self,
+        key: estuary_base::api::types::PrivacyKey,
+        user_ids: Vec<String>,
+    ) -> Result<(), CoreError> {
+        self.set_privacy_exceptions_impl(key, user_ids).await
+    }
+
     async fn star(&self, chat_id: &str, event_id: &str, starred: bool) -> Result<(), CoreError> {
         self.star_impl(chat_id, event_id, starred).await
     }

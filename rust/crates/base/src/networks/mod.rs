@@ -213,6 +213,23 @@ pub trait Network: Send + Sync {
         Err(CoreError::unsupported("not available for this network"))
     }
 
+    /// The user's contacts, and which of them "My contacts except…" leaves out of `key`.
+    async fn privacy_contacts(
+        &self,
+        _key: crate::api::types::PrivacyKey,
+    ) -> Result<Vec<crate::api::types::PrivacyContact>, CoreError> {
+        Err(CoreError::unsupported("not available for this network"))
+    }
+
+    /// Sets `key` to the user's contacts except `user_ids`.
+    async fn set_privacy_exceptions(
+        &self,
+        _key: crate::api::types::PrivacyKey,
+        _user_ids: Vec<String>,
+    ) -> Result<(), CoreError> {
+        Err(CoreError::unsupported("not available for this network"))
+    }
+
     /// Stars a message on the network too (WhatsApp syncs stars to the phone).
     async fn star(&self, _chat_id: &str, _event_id: &str, _starred: bool) -> Result<(), CoreError> {
         Ok(())

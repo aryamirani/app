@@ -142,7 +142,7 @@
     <string name="privacy_previews_encrypted">Link previews in encrypted rooms</string>
     <string name="privacy_previews_encrypted_hint">Previews are made by your homeserver, which then sees the link (all Matrix accounts)</string>
     <string name="privacy_blocked_none">Nobody</string>
-    <string name="privacy_except_hint">The "except" list itself is edited on your phone.</string>
+    <string name="privacy_except_search">Search contacts</string>
     <string name="location_live">Or share it live (updates while you move)</string>
     <string name="location_live_until">Live location · until %1$s</string>
     <string name="location_live_ended">Live location ended</string>

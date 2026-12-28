@@ -4,6 +4,7 @@ import chat.estuary.app.LocalApp
 import androidx.compose.runtime.getValue
 import androidx.compose.runtime.setValue
 import chat.estuary.resources.*
+import chat.estuary.ui.common.AppBackHandler
 import chat.estuary.mcp.McpStatus
 import chat.estuary.ui.common.SheetDialog
 import chat.estuary.contacts.Phonebook
@@ -42,6 +43,7 @@ import androidx.compose.material.icons.filled.Lock
 import androidx.compose.material.icons.filled.Notifications
 import androidx.compose.material.icons.filled.KeyboardArrowDown
 import androidx.compose.material.icons.filled.Refresh
+import androidx.compose.material.icons.filled.Search
 import androidx.compose.material3.CircularProgressIndicator
 import androidx.compose.material3.ExperimentalMaterial3Api
 import androidx.compose.material3.HorizontalDivider
@@ -55,6 +57,7 @@ import androidx.compose.material3.Text
 import androidx.compose.material3.TextButton
 import androidx.compose.material3.TopAppBar
 import androidx.compose.runtime.Composable
+import androidx.compose.runtime.LaunchedEffect
 import androidx.compose.runtime.produceState
 import androidx.compose.runtime.mutableStateOf
 import androidx.compose.runtime.remember
@@ -62,6 +65,8 @@ import androidx.compose.runtime.saveable.rememberSaveable
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.draw.rotate
+import androidx.compose.ui.focus.FocusRequester
+import androidx.compose.ui.focus.focusRequester
 import androidx.compose.ui.graphics.Color
 import androidx.compose.ui.semantics.contentDescription
 import androidx.compose.ui.text.style.TextOverflow
@@ -81,6 +86,8 @@ import chat.estuary.ui.common.InitialsAvatar
 import chat.estuary.ui.common.LocalAccountLooks
 import chat.estuary.ui.common.coreViewModel
 import chat.estuary.ui.common.networkName
+import chat.estuary.ui.create.PillSearchField
+import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.flow.MutableStateFlow
 import kotlinx.coroutines.flow.SharingStarted
 import kotlinx.coroutines.flow.StateFlow
@@ -91,6 +98,7 @@ import kotlinx.coroutines.flow.update
 import androidx.compose.runtime.rememberCoroutineScope
 import chat.estuary.platform.toast
 import kotlinx.coroutines.launch
+import kotlinx.coroutines.withContext
 import org.jetbrains.compose.resources.painterResource
 import org.jetbrains.compose.resources.stringResource
 
@@ -156,20 +164,75 @@ fun SettingsScreen(
     val errors by viewModel.errors.collectAsStateWithLifecycle()
     var expanded by rememberSaveable { mutableStateOf<String?>(null) }
     var confirmSignOut by rememberSaveable { mutableStateOf<String?>(null) }
+    val app = LocalApp.current
+    var query by rememberSaveable { mutableStateOf("") }
+    var searching by rememberSaveable { mutableStateOf(false) }
+    val closeSearch = {
+        searching = false
+        query = ""
+    }
+    AppBackHandler(enabled = searching, onBack = closeSearch)
+    val index by produceState(emptyList<FoundSetting>(), accounts, searching) {
+        // Only once it's searched, and off the main thread: it goes through every text of the app.
+        if (searching) value = withContext(Dispatchers.Default) {
+            settingsIndex(accounts, app.platformSettings, app.phonebook != null, app.backup != null, app.mcp != null)
+        }
+    }
+    // Back from a page that didn't have the row: nothing to look for any more.
+    LaunchedEffect(Unit) { app.pendingSetting.value = null }
+
+    fun open(setting: FoundSetting) {
+        app.pendingSetting.value = setting.title
+        val account = setting.place.account
+        setting.place.section?.let(onOpenPreferences)
+        when (setting.place.page) {
+            SettingsPage.Main -> closeSearch()
+            SettingsPage.Appearance -> onOpenAppearance()
+            SettingsPage.Backup -> onOpenBackup()
+            SettingsPage.Storage -> onOpenStorage()
+            SettingsPage.Mcp -> onOpenMcp()
+            SettingsPage.About -> onOpenAbout()
+            SettingsPage.AccountPrivacy -> account?.let { onOpenPrivacy(it.id, it.network) }
+            SettingsPage.AccountNotifications -> account?.let { onOpenNotifications(it.id) }
+            SettingsPage.AccountSecurity -> account?.let { onOpenSecurity(it.id) }
+            SettingsPage.AccountProfile -> account?.let { onOpenProfile(it.id, it.network) }
+            null -> Unit
+        }
+    }
 
     Scaffold(
         modifier = modifier,
         topBar = {
             TopAppBar(
-                title = { Text(stringResource(Res.string.settings_title)) },
+                title = {
+                    if (searching) {
+                        val focus = remember { FocusRequester() }
+                        // Not when back from a result: its page was opened from a finished search.
+                        LaunchedEffect(Unit) { if (query.isEmpty()) focus.requestFocus() }
+                        PillSearchField(query, { query = it }, stringResource(Res.string.settings_search), Modifier.fillMaxWidth().padding(end = 12.dp).focusRequester(focus))
+                    } else {
+                        Text(stringResource(Res.string.settings_title))
+                    }
+                },
                 navigationIcon = {
-                    IconButton(onClick = onBack) {
+                    IconButton(onClick = if (searching) closeSearch else onBack) {
                         Icon(Icons.AutoMirrored.Filled.ArrowBack, stringResource(Res.string.action_back))
+                    }
+                },
+                actions = {
+                    if (!searching) {
+                        IconButton(onClick = { searching = true }) {
+                            Icon(Icons.Default.Search, stringResource(Res.string.settings_search))
+                        }
                     }
                 },
             )
         },
     ) { padding ->
+        if (query.isNotBlank()) {
+            SettingsResults(remember(index, query) { findSettings(index, query) }, padding, ::open)
+            return@Scaffold
+        }
         Column(
             verticalArrangement = Arrangement.spacedBy(8.dp),
             modifier = Modifier
@@ -200,7 +263,7 @@ fun SettingsScreen(
                 ListItem(
                     leadingContent = { Icon(Icons.Default.Add, contentDescription = null) },
                     colors = ListItemDefaults.colors(containerColor = Color.Transparent),
-                    modifier = Modifier.clickable(onClick = onAddAccount),
+                    modifier = Modifier.foundSetting(stringResource(Res.string.settings_add_account)).clickable(onClick = onAddAccount),
                 ) { Text(stringResource(Res.string.settings_add_account)) }
             }
 
@@ -358,7 +421,7 @@ fun PhoneContactsRow(phonebook: Phonebook) {
         leadingContent = { Icon(Icons.Default.Person, contentDescription = null) },
         trailingContent = { Switch(checked = on, onCheckedChange = toggle) },
         colors = ListItemDefaults.colors(containerColor = Color.Transparent),
-        modifier = Modifier.clickable { toggle(!on) },
+        modifier = Modifier.foundSetting(stringResource(Res.string.settings_phone_contacts)).clickable { toggle(!on) },
     ) { Text(stringResource(Res.string.settings_phone_contacts)) }
 }
 

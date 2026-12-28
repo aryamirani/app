@@ -6,6 +6,10 @@ package chat.estuary.ui.timeline
  */
 data class WebLink(val range: IntRange, val raw: String, val url: String)
 
+/** Whether [url] leads to a website, and not to a file or an app on this device. */
+internal fun isWebAddress(url: String): Boolean =
+    url.startsWith("http://", ignoreCase = true) || url.startsWith("https://", ignoreCase = true)
+
 /**
  * The web links in [text]: ones with `http://`, `https://` or `www.`, and bare domains such as
  * `example.com` or `estuary.devs.surf/privacy` (like WhatsApp and Telegram show them).

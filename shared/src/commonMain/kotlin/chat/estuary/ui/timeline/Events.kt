@@ -102,13 +102,15 @@ fun EventCard(event: EventInfo, accountId: String, onRespond: (EventResponse) ->
             )
         }
         event.joinLink?.let { link ->
+            // Whoever sent the event wrote it: a file: or app address must not open from a tap.
+            val web = isWebAddress(link)
             Text(
                 link,
                 style = MaterialTheme.typography.bodyMedium,
-                color = colors.primary,
+                color = if (web) colors.primary else colors.onSurfaceVariant,
                 maxLines = 1,
                 overflow = TextOverflow.Ellipsis,
-                modifier = Modifier.padding(top = 2.dp).clickable { platform.openLink(link) },
+                modifier = Modifier.padding(top = 2.dp).clickable(enabled = web) { platform.openLink(link) },
             )
         }
         event.description?.let {

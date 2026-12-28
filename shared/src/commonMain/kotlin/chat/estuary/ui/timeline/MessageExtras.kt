@@ -1,5 +1,7 @@
 package chat.estuary.ui.timeline
 
+import chat.estuary.ui.email.MailToSend
+import chat.estuary.core.FormattedText
 import androidx.compose.runtime.LaunchedEffect
 import androidx.compose.foundation.lazy.rememberLazyListState
 import chat.estuary.platform.localDateTimeText
@@ -451,6 +453,8 @@ fun SelectionBar(
     onDelete: (forEveryone: Boolean, reason: String?) -> Unit,
     /** Deleting for everyone has room to say why (Matrix). */
     askReason: Boolean = false,
+    /** Mail: deleting moves it to the mailbox's bin. */
+    toBin: Boolean = false,
     /** All selected messages are starred: the star button unstars them. */
     allStarred: Boolean = false,
     onStar: (() -> Unit)? = null,
@@ -466,7 +470,13 @@ fun SelectionBar(
             text = {
                 Column {
                     Text(
-                        stringResource(if (canDelete) Res.string.selection_delete_text else Res.string.selection_delete_text_mine),
+                        stringResource(
+                            when {
+                                toBin -> Res.string.email_bin_mail_text
+                                canDelete -> Res.string.selection_delete_text
+                                else -> Res.string.selection_delete_text_mine
+                            },
+                        ),
                     )
                     if (canDelete && askReason) DeleteReasonField(reason) { reason = it }
                 }
@@ -475,7 +485,7 @@ fun SelectionBar(
                 TextButton(onClick = {
                     choosing = false
                     onDelete(false, null)
-                }) { Text(stringResource(Res.string.message_delete_for_me)) }
+                }) { Text(stringResource(if (toBin) Res.string.email_move_to_bin else Res.string.message_delete_for_me)) }
             },
             confirmButton = {
                 if (canDelete) {
@@ -737,6 +747,50 @@ fun forwardMessages(
         }
         app.platform.toast(Res.string.forward_done)
     }
+}
+
+/**
+ * [events] from [from] as one mail in [chat]: their texts, one below the other, with their files.
+ * `MailSender` shows and sends it.
+ */
+fun forwardedMail(app: AppServices, from: ChatRef, events: List<TimelineEvent>, chat: ChatRef): MailToSend {
+    val bodies = events.mapNotNull { (it.content as? EventContent.Message)?.body }
+    val texts = bodies.mapNotNull { body ->
+        when (body) {
+            is MessageBody.Text -> body.text to body.html
+            is MessageBody.Notice -> body.text to body.html
+            is MessageBody.Emote -> body.text to body.html
+            is MessageBody.Media -> body.caption.ifBlank { null }?.let { it to null }
+            else -> null
+        }
+    }
+    val files = bodies.filterIsInstance<MessageBody.Media>().mapNotNull { body -> body.media?.let { body.kind to it } }
+    return MailToSend(
+        chat = chat,
+        text = FormattedText(
+            body = texts.joinToString("\n\n") { (text, _) -> text },
+            html = if (texts.any { (_, html) -> html != null }) {
+                texts.joinToString("<br><br>") { (text, html) -> html ?: escapedHtml(text).replace("\n", "<br>") }
+            } else {
+                null
+            },
+        ),
+        files = files.map { (_, media) -> media.filename ?: "file" },
+        uploads = {
+            files.map { (kind, media) ->
+                MediaUpload(
+                    path = app.core.get().loadMedia(from.accountId, media.source),
+                    filename = media.filename ?: "file",
+                    mimetype = media.mimetype ?: "application/octet-stream",
+                    kind = kind,
+                    width = media.width,
+                    height = media.height,
+                    durationMs = media.durationMs,
+                    waveform = emptyList(),
+                )
+            }
+        },
+    )
 }
 
 private suspend fun toast(app: AppServices, message: String) = withContext(Dispatchers.Main) {

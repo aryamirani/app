@@ -68,10 +68,11 @@ fun AccountPicker(
     selected: Account?,
     onSelect: (Account) -> Unit,
     modifier: Modifier = Modifier,
+    contentPadding: PaddingValues = PaddingValues(horizontal = 16.dp),
 ) {
     LazyRow(
         horizontalArrangement = Arrangement.spacedBy(8.dp),
-        contentPadding = PaddingValues(horizontal = 16.dp),
+        contentPadding = contentPadding,
         modifier = modifier,
     ) {
         items(accounts, key = { it.id }) { account ->

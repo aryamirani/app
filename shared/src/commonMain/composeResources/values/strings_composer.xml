@@ -49,6 +49,8 @@
     <string name="command_react">Reacts to the chosen message (↑ from here, or the one you’re replying to); without an emoji, pick one</string>
     <string name="command_edit">Edits your chosen message (none chosen: your last one); with text, changes it to that at once</string>
     <string name="command_delete">Deletes the chosen message for everyone</string>
+    <!-- In a mail chat. -->
+    <string name="command_delete_mail">Moves the chosen mail to the bin</string>
     <string name="command_forward">Forwards the chosen message</string>
     <string name="command_copy">Copies the chosen message’s text</string>
     <string name="command_pin">Pins the chosen message</string>
@@ -72,6 +74,8 @@
     <string name="command_call">Calls</string>
     <string name="command_video">Starts a video call</string>
     <string name="command_message_none">Choose a message first: ↑ from the message box</string>
+    <!-- %1$s: a command as typed, without its "/". -->
+    <string name="command_not_in_mail">Email has no /%1$s. To send it as text, put /send before it</string>
     <string name="command_message_cant">That can’t be done with this message</string>
     <string name="command_message_unchanged">It’s already so</string>
     <string name="command_no_calls">Calls aren’t available in this chat</string>

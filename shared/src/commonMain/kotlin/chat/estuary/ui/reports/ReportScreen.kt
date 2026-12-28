@@ -290,4 +290,5 @@ private fun appLine(app: AppServices): String {
 private fun networkLabel(network: NetworkKind): String = when (network) {
     NetworkKind.MATRIX -> "Matrix"
     NetworkKind.WHATS_APP -> "WhatsApp"
+    NetworkKind.EMAIL -> "email"
 }

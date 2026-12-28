@@ -254,7 +254,7 @@ private fun PasswordForm(state: LoginUiState, viewModel: LoginViewModel, enabled
 }
 
 @Composable
-private fun BusyButton(
+internal fun BusyButton(
     text: String,
     busy: Boolean,
     enabled: Boolean,

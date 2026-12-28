@@ -26,6 +26,7 @@ object Calls {
         NetworkKind.MATRIX -> app.prefs.current.matrixCalls
         // Groups only (not channels or broadcast lists).
         NetworkKind.WHATS_APP -> isDirect || (chat.id.endsWith("@g.us") && app.prefs.current.whatsAppCallsInEstuary)
+        NetworkKind.EMAIL -> false
     }
 
     /**
@@ -51,6 +52,7 @@ object Calls {
                 val option = wanted.takeIf { it in options } ?: options.firstOrNull() ?: return
                 startWhatsApp(app, context, chat, name, isDirect, option, video)
             }
+            NetworkKind.EMAIL -> Unit
         }
     }
 

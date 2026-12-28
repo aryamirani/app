@@ -154,9 +154,9 @@ fun Modifier.composerKeys(
 /**
  * While [count] suggestions show over the composer, a hardware keyboard's ↑ and ↓ move between
  * them ([onMove] with -1 or 1), and Tab, or Enter without Shift, picks the highlighted one
- * ([onPick]) instead of moving focus or sending.
+ * ([onPick], told whether it was Enter) instead of moving focus or sending.
  */
-fun Modifier.suggestionKeys(count: Int, onMove: (Int) -> Unit, onPick: () -> Unit): Modifier =
+fun Modifier.suggestionKeys(count: Int, onMove: (Int) -> Unit, onPick: (enter: Boolean) -> Unit): Modifier =
     onPreviewKeyEvent { event ->
         if (count == 0) return@onPreviewKeyEvent false
         val down = event.type == KeyEventType.KeyDown
@@ -167,7 +167,7 @@ fun Modifier.suggestionKeys(count: Int, onMove: (Int) -> Unit, onPick: () -> Uni
                 true
             }
             event.key == Key.Tab || enter -> {
-                if (down) onPick()
+                if (down) onPick(enter)
                 true
             }
             else -> false

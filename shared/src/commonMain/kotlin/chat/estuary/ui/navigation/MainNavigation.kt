@@ -49,8 +49,11 @@ import androidx.navigation3.runtime.EntryProviderScope
 import androidx.navigation3.runtime.entryProvider
 import androidx.navigation3.runtime.rememberSaveableStateHolderNavEntryDecorator
 import androidx.navigation3.ui.NavDisplay
+import chat.estuary.core.Account
 import chat.estuary.core.ChatRef
 import chat.estuary.core.ChatSummary
+import chat.estuary.core.CoreState
+import chat.estuary.core.EmailPerson
 import chat.estuary.resources.*
 import chat.estuary.ui.accounts.AddAccountScreen
 import chat.estuary.ui.diagnostics.CoreDiagnosticsScreen
@@ -58,6 +61,10 @@ import chat.estuary.ui.create.CreateRoomScreen
 import chat.estuary.ui.create.NewChatScreen
 import chat.estuary.ui.create.RoomDirectoryScreen
 import chat.estuary.ui.create.ScanQrScreen
+import chat.estuary.ui.email.EmailAccountScreen
+import chat.estuary.ui.email.EmailOriginalScreen
+import chat.estuary.ui.email.EmailSignInScreen
+import chat.estuary.ui.email.NewMailScreen
 import chat.estuary.ui.home.HomeScreen
 import chat.estuary.ui.security.IncomingVerificationPrompt
 import chat.estuary.ui.security.SecurityScreen
@@ -201,6 +208,18 @@ sealed interface Route {
 
     /** Link a new WhatsApp account, or relink [relinkAccountId] after the phone unlinked it. */
     data class WhatsAppLink(val relinkAccountId: String? = null) : Route
+
+    /** Add a mailbox, or give [accountId] a new password or other servers. */
+    data class EmailSignIn(val accountId: String? = null) : Route
+
+    /** An email account's own settings. */
+    data class Mailbox(val accountId: String) : Route
+
+    /** A new mail to [to], from account [accountId] unless the user picks another. */
+    data class NewMail(val accountId: String, val to: EmailPerson, val subject: String = "") : Route
+
+    /** A mail as it was sent. */
+    data class EmailOriginal(val chat: ChatRef, val eventId: String) : Route
 }
 
 /** A back stack. Kept in a ViewModel so it survives configuration changes. */
@@ -255,10 +274,15 @@ class NavViewModel(private val startRoute: Route, then: Route? = null) : ViewMod
         if (backStack.size > 1) backStack.remove(route)
     }
 
+    /** Signs in again to an account that was signed out: WhatsApp's phone unlinked it, a mailbox refused the password. */
+    fun signInAgain(account: Account) =
+        push(if (account.network == NetworkKind.EMAIL) Route.EmailSignIn(account.id) else Route.WhatsAppLink(account.id))
+
     /** Leaves the add-account flow, back to where it was started. */
     fun finishAddAccount() {
         backStack.removeAll {
-            it == Route.AddAccount || it == Route.MatrixLogin || it == Route.MatrixQrLogin || it is Route.WhatsAppLink
+            it == Route.AddAccount || it == Route.MatrixLogin || it == Route.MatrixQrLogin || it is Route.WhatsAppLink ||
+                it is Route.EmailSignIn
         }
         if (backStack.isEmpty()) backStack.add(startRoute)
     }
@@ -341,6 +365,13 @@ fun MainNavigation(modifier: Modifier = Modifier) {
         }
     }
     // Shares from other apps: straight to the chat for Direct Share, else pick chats.
+    LaunchedEffect(nav) {
+        app.newMailRequests.filterNotNull().collect { request ->
+            if (!app.consumeNewMail(request)) return@collect
+            val accounts = (app.core.state.value as? CoreState.Running)?.accounts.orEmpty()
+            accounts.firstOrNull { it.id == request.accountId }?.let { nav.push(Route.NewMail(it.id, request.to, request.subject)) }
+        }
+    }
     LaunchedEffect(nav) {
         app.shareRequests.filterNotNull().collect { share ->
             if (!app.consumeShare(share)) return@collect
@@ -437,7 +468,7 @@ fun MainNavigation(modifier: Modifier = Modifier) {
                     onOpenChat = nav::openChat,
                     onOpenSpace = { space, name -> nav.push(Route.Space(space, name)) },
                     onOpenSettings = { nav.push(Route.Settings) },
-                    onRelinkWhatsApp = { nav.push(Route.WhatsAppLink(it)) },
+                    onSignInAgain = nav::signInAgain,
                     onNewChat = { nav.push(Route.NewChat) },
                     onCreateRoom = { nav.push(Route.CreateRoom(it)) },
                     onScanQr = { nav.push(Route.ScanQr) },
@@ -476,7 +507,24 @@ fun MainNavigation(modifier: Modifier = Modifier) {
                 )
             }
             entry<Route.NewChat>(metadata = pane) {
-                NewChatScreen(onBack = nav::pop, onOpenChat = nav::openChat)
+                NewChatScreen(
+                    onBack = nav::pop,
+                    onOpenChat = nav::openChat,
+                    onNewMail = { account, to -> nav.push(Route.NewMail(account.id, to)) },
+                )
+            }
+            entry<Route.NewMail>(metadata = pane) { route ->
+                NewMailScreen(route.accountId, route.to, route.subject, onBack = nav::pop, onOpenChat = nav::openChat)
+            }
+            entry<Route.EmailOriginal>(metadata = ListDetailSceneStrategy.detailPane()) { route ->
+                EmailOriginalScreen(route.chat, route.eventId, onBack = nav::pop)
+            }
+            entry<Route.Mailbox>(metadata = pane) { route ->
+                EmailAccountScreen(
+                    route.accountId,
+                    onBack = nav::pop,
+                    onSignIn = { nav.push(Route.EmailSignIn(route.accountId)) },
+                )
             }
             entry<Route.CreateRoom>(metadata = pane) { route ->
                 CreateRoomScreen(
@@ -504,7 +552,14 @@ fun MainNavigation(modifier: Modifier = Modifier) {
                 )
             }
             entry<Route.ScanQr>(metadata = pane) {
-                ScanQrScreen(onBack = nav::pop, onOpenChat = nav::openChat)
+                ScanQrScreen(
+                    onBack = nav::pop,
+                    onOpenChat = nav::openChat,
+                    onNewMail = { account, link ->
+                        nav.pop()
+                        nav.push(Route.NewMail(account.id, EmailPerson(link.address), link.subject))
+                    },
+                )
             }
             entry<Route.Share>(metadata = pane) {
                 // Not pop(): the share ends as its chat opens, and this screen, on its way out, sees
@@ -522,6 +577,7 @@ fun MainNavigation(modifier: Modifier = Modifier) {
                     onOpenThreads = { nav.push(Route.Threads(route.chat, route.name)) },
                     onVerifyUser = { userId, name -> nav.push(Route.VerifyUser(route.chat.accountId, userId, name)) },
                     onVerifyDevice = { openSecurity(route.chat.accountId) },
+                    onOpenOriginal = { nav.push(Route.EmailOriginal(route.chat, it)) },
                 )
             }
             entry<Route.ChatInfo>(metadata = ListDetailSceneStrategy.detailPane()) { route ->
@@ -585,12 +641,13 @@ fun MainNavigation(modifier: Modifier = Modifier) {
                 SettingsScreen(
                     onBack = nav::pop,
                     onAddAccount = { nav.push(Route.AddAccount) },
-                    onRelinkWhatsApp = { nav.push(Route.WhatsAppLink(it)) },
+                    onSignInAgain = nav::signInAgain,
                     onOpenDiagnostics = { nav.push(Route.Diagnostics) },
                     onOpenAppearance = { nav.push(Route.Appearance) },
                     onOpenSecurity = { nav.push(Route.MatrixSecurity(it)) },
                     onOpenProfile = { id, network -> nav.push(Route.Profile(id, network)) },
                     onOpenPrivacy = { id, network -> nav.push(Route.Privacy(id, network)) },
+                    onOpenMailbox = { nav.push(Route.Mailbox(it)) },
                     onOpenNotifications = { nav.push(Route.MatrixNotifications(it)) },
                     onOpenStarred = { nav.push(Route.Starred(null)) },
                     onOpenEvents = { nav.push(Route.Events) },
@@ -738,6 +795,7 @@ private fun EntryProviderScope<Route>.addAccountEntries(nav: NavViewModel, canLe
             onBack = if (canLeave) nav::pop else null,
             onMatrix = { nav.push(Route.MatrixLogin) },
             onWhatsApp = { nav.push(Route.WhatsAppLink()) },
+            onEmail = { nav.push(Route.EmailSignIn()) },
             onRestore = if (canLeave || !backups) null else { { nav.push(Route.Backup) } },
         )
     }
@@ -760,6 +818,9 @@ private fun EntryProviderScope<Route>.addAccountEntries(nav: NavViewModel, canLe
             onLinked = nav::finishAddAccount,
             relinkAccountId = route.relinkAccountId,
         )
+    }
+    entry<Route.EmailSignIn>(metadata = pane) { route ->
+        EmailSignInScreen(onBack = nav::pop, onDone = nav::finishAddAccount, accountId = route.accountId)
     }
 }
 

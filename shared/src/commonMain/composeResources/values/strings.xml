@@ -195,7 +195,7 @@
     <string name="scan_hint">Point the camera at a matrix.to, wa.me or WhatsApp group invite code.</string>
     <string name="scan_permission">Estuary needs the camera to scan QR codes. Pictures never leave this device.</string>
     <string name="scan_allow_camera">Allow camera</string>
-    <string name="scan_unsupported">That code isn't a Matrix or WhatsApp link.</string>
+    <string name="scan_unsupported">That code isn't a link Estuary can open.</string>
     <string name="scan_no_account">Add an account on that network first.</string>
     <string name="share_title">Share invite link</string>
     <string name="share_copy">Copy</string>
@@ -213,7 +213,7 @@
     </plurals>
     <!-- Spaces -->
     <string name="spaces_empty">No spaces yet</string>
-    <string name="spaces_empty_hint">Spaces group Matrix rooms. Join one with New › New chat and its address or matrix.to link.</string>
+    <string name="spaces_empty_hint">Spaces group Matrix rooms. Join one with New › New chat and its address or matrix.to link. The folders of your mailboxes show here too.</string>
     <string name="space_empty">No chats here yet</string>
     <string name="space_empty_hint">You haven't joined any of this space's rooms.</string>
     <plurals name="space_summary">
@@ -381,7 +381,7 @@
     <string name="appearance_shape_rounded">Rounded</string>
     <string name="appearance_shape_square">Square</string>
     <string name="appearance_badges">Network badges</string>
-    <string name="appearance_badges_summary">The Matrix or WhatsApp logo on each avatar</string>
+    <string name="appearance_badges_summary">The network's logo on each avatar</string>
     <string name="appearance_info_badge">Network badge in chat info</string>
     <string name="appearance_info_badge_summary">Also on the big picture in chat and contact info, while network badges are on</string>
     <string name="appearance_messages">Messages</string>
@@ -853,8 +853,8 @@
     <string name="prefs_push_firebase">Google (Firebase)</string>
     <string name="prefs_push_unified">UnifiedPush</string>
     <string name="prefs_push_connection">Background connection</string>
-    <string name="prefs_push_summary_firebase">Google wakes Estuary when a message comes. Only the chat's and message's ids pass through Google and Estuary's push server; the message itself comes from your homeserver. WhatsApp always uses the background connection.</string>
-    <string name="prefs_push_summary_unified">Your UnifiedPush app (like ntfy) wakes Estuary when a message comes. WhatsApp always uses the background connection.</string>
+    <string name="prefs_push_summary_firebase">Google wakes Estuary when a message comes. Only the chat's and message's ids pass through Google and Estuary's push server; the message itself comes from your homeserver. WhatsApp and email always use the background connection.</string>
+    <string name="prefs_push_summary_unified">Your UnifiedPush app (like ntfy) wakes Estuary when a message comes. WhatsApp and email always use the background connection.</string>
     <string name="prefs_push_summary_connection">Estuary stays connected in the background, with an ongoing notification.</string>
     <string name="prefs_push_summary_unavailable">Push isn't available on this device, so Estuary stays connected in the background.</string>
     <string name="backup_saving">Saving the backup…</string>

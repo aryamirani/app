@@ -96,7 +96,7 @@ import org.jetbrains.compose.resources.stringResource
 /** Spaces and communities get rounded squares instead of circles, to tell them apart from chats. */
 private val SpaceShape = RoundedCornerShape(percent = 28)
 
-/** The Spaces tab: Matrix spaces and WhatsApp communities of all accounts. */
+/** The Spaces tab: Matrix spaces, WhatsApp communities and mailboxes' folders of all accounts. */
 @OptIn(ExperimentalMaterial3Api::class)
 @Composable
 fun SpacesTab(
@@ -117,14 +117,16 @@ fun SpacesTab(
         filters = if (filter in filters) {
             filters - filter
         } else {
-            // Matrix and WhatsApp exclude each other.
+            // The networks exclude each other.
             filters - filter.excluded() + filter
         }
     }
     val desktop = app.platform.mouseAndKeyboard
     val all = spaces?.let { all -> if (accountId == null) all else all.filter { it.space.accountId == accountId } }
-    // Network filters only when there are spaces of both networks to tell apart.
-    val bothNetworks = all.orEmpty().map { it.space.network }.toSet().size > 1
+    // Network filters only when there are spaces of several networks to tell apart.
+    val networks = remember(all, account) {
+        all.orEmpty().map { it.space.network }.toSet().takeIf { it.size > 1 && account == null }.orEmpty()
+    }
     // Scrolling down slides the title away and leaves the chips, as on the Chats tab.
     val scrollBehavior = TopAppBarDefaults.enterAlwaysScrollBehavior()
     Scaffold(
@@ -141,7 +143,7 @@ fun SpacesTab(
                             sort = prefs.spacesSort,
                             onSort = { sort -> app.prefs.update { it.copy(spacesSort = sort) } },
                             filters = filters,
-                            networks = bothNetworks && account == null,
+                            networks = networks,
                             onToggle = ::toggle,
                             onClear = { filters = emptySet() },
                             account = account,
@@ -162,7 +164,7 @@ fun SpacesTab(
                     sort = prefs.spacesSort,
                     onSort = { sort -> app.prefs.update { it.copy(spacesSort = sort) } },
                     filters = filters,
-                    networks = bothNetworks && account == null,
+                    networks = networks,
                     onToggle = ::toggle,
                     account = account,
                     onClearAccount = onClearAccount,
@@ -196,19 +198,22 @@ fun SpacesTab(
     }
 }
 
-/** Quick filters of the Spaces tab, like the Chats tab's. */
-enum class SpaceFilter {
+/** Quick filters of the Spaces tab, like the Chats tab's; [network]: only that network's spaces. */
+enum class SpaceFilter(val network: NetworkKind?) {
     /** Spaces with unread chats. */
-    Unread,
-    Matrix,
-    WhatsApp,
+    Unread(null),
+    Matrix(NetworkKind.MATRIX),
+    WhatsApp(NetworkKind.WHATS_APP),
+    Email(NetworkKind.EMAIL),
     ;
 
-    /** The filter this one can't be combined with. */
-    fun excluded(): Set<SpaceFilter> = when (this) {
-        Matrix -> setOf(WhatsApp)
-        WhatsApp -> setOf(Matrix)
-        Unread -> emptySet()
+    /** The filters this one can't be combined with. */
+    fun excluded(): Set<SpaceFilter> =
+        if (network == null) emptySet() else entries.filter { it != this && it.network != null }.toSet()
+
+    companion object {
+        /** Those with something to tell apart: [networks] are the ones there are, if several. */
+        fun available(networks: Set<NetworkKind>): List<SpaceFilter> = entries.filter { it.network == null || it.network in networks }
     }
 }
 
@@ -216,8 +221,7 @@ enum class SpaceFilter {
 private fun arrange(spaces: List<SpaceSummary>, filters: Set<SpaceFilter>, sort: SpaceSort): List<SpaceSummary> {
     val shown = spaces.filter { space ->
         (SpaceFilter.Unread !in filters || space.unreadChatCount > 0u || space.mentionChatCount > 0u) &&
-            (SpaceFilter.Matrix !in filters || space.space.network == NetworkKind.MATRIX) &&
-            (SpaceFilter.WhatsApp !in filters || space.space.network == NetworkKind.WHATS_APP)
+            filters.all { it.network == null || it.network == space.space.network }
     }
     return when (sort) {
         SpaceSort.Alphabetical -> shown
@@ -235,7 +239,7 @@ private fun SpaceFilterMenu(
     sort: SpaceSort,
     onSort: (SpaceSort) -> Unit,
     filters: Set<SpaceFilter>,
-    networks: Boolean,
+    networks: Set<NetworkKind>,
     onToggle: (SpaceFilter) -> Unit,
     onClear: () -> Unit,
     account: Account?,
@@ -243,7 +247,7 @@ private fun SpaceFilterMenu(
     modifier: Modifier = Modifier,
 ) {
     var open by remember { mutableStateOf(false) }
-    val available = SpaceFilter.entries.filter { networks || it == SpaceFilter.Unread }
+    val available = SpaceFilter.available(networks)
     val shown = buildList {
         account?.let { add(accountName(it)) }
         available.filter { it in filters }.forEach { add(spaceFilterLabel(it)) }
@@ -280,11 +284,7 @@ private fun SpaceFilterMenu(
                 DropdownMenuItem(
                     text = { Text(spaceFilterLabel(filter)) },
                     leadingIcon = { tick(filter in filters) },
-                    trailingIcon = when (filter) {
-                        SpaceFilter.Matrix -> { { NetworkBadge(NetworkKind.MATRIX, Modifier.size(18.dp)) } }
-                        SpaceFilter.WhatsApp -> { { NetworkBadge(NetworkKind.WHATS_APP, Modifier.size(18.dp)) } }
-                        SpaceFilter.Unread -> null
-                    },
+                    trailingIcon = filter.network?.let { { NetworkBadge(it, Modifier.size(18.dp)) } },
                     onClick = { onToggle(filter) },
                 )
             }
@@ -307,11 +307,8 @@ private fun SpaceFilterMenu(
 }
 
 @Composable
-private fun spaceFilterLabel(filter: SpaceFilter): String = when (filter) {
-    SpaceFilter.Unread -> stringResource(Res.string.filter_unread)
-    SpaceFilter.Matrix -> networkName(NetworkKind.MATRIX)
-    SpaceFilter.WhatsApp -> networkName(NetworkKind.WHATS_APP)
-}
+private fun spaceFilterLabel(filter: SpaceFilter): String =
+    filter.network?.let { networkName(it) } ?: stringResource(Res.string.filter_unread)
 
 /** The order (a chip with a menu) and the quick filters of the Spaces tab. */
 @Composable
@@ -319,7 +316,7 @@ private fun SpaceFilterRow(
     sort: SpaceSort,
     onSort: (SpaceSort) -> Unit,
     filters: Set<SpaceFilter>,
-    networks: Boolean,
+    networks: Set<NetworkKind>,
     onToggle: (SpaceFilter) -> Unit,
     account: Account?,
     onClearAccount: () -> Unit,
@@ -364,25 +361,13 @@ private fun SpaceFilterRow(
                 }
             }
         }
-        val available = SpaceFilter.entries.filter { networks || it == SpaceFilter.Unread }
+        val available = SpaceFilter.available(networks)
         items(available, key = { it.name }) { filter ->
             FilterChip(
                 selected = filter in filters,
                 onClick = { onToggle(filter) },
-                leadingIcon = when (filter) {
-                    SpaceFilter.Matrix -> { { NetworkBadge(NetworkKind.MATRIX, Modifier.size(18.dp)) } }
-                    SpaceFilter.WhatsApp -> { { NetworkBadge(NetworkKind.WHATS_APP, Modifier.size(18.dp)) } }
-                    SpaceFilter.Unread -> null
-                },
-                label = {
-                    Text(
-                        when (filter) {
-                            SpaceFilter.Unread -> stringResource(Res.string.filter_unread)
-                            SpaceFilter.Matrix -> networkName(NetworkKind.MATRIX)
-                            SpaceFilter.WhatsApp -> networkName(NetworkKind.WHATS_APP)
-                        },
-                    )
-                },
+                leadingIcon = filter.network?.let { { NetworkBadge(it, Modifier.size(18.dp)) } },
+                label = { Text(spaceFilterLabel(filter)) },
             )
         }
     }
@@ -410,6 +395,8 @@ fun SpaceScreen(
     val viewModel = coreViewModel(key = "space:${space.accountId}:${space.id}") { SpaceViewModel(it, space) }
     val state by viewModel.state.collectAsStateWithLifecycle()
     val snackbar = remember { SnackbarHostState() }
+    // A mailbox's folder: it has no info, and all that's in it is the user's.
+    val isFolder = space.network == NetworkKind.EMAIL
     LaunchedEffect(viewModel) {
         viewModel.joined.collect { joined ->
             when (joined) {
@@ -426,7 +413,7 @@ fun SpaceScreen(
         topBar = {
             TopAppBar(
                 title = {
-                    Row(verticalAlignment = Alignment.CenterVertically, modifier = Modifier.clickable(onClick = onOpenInfo)) {
+                    Row(verticalAlignment = Alignment.CenterVertically, modifier = Modifier.clickable(enabled = !isFolder, onClick = onOpenInfo)) {
                         InitialsAvatar(
                             state.space?.name ?: name,
                             space.id,
@@ -444,8 +431,10 @@ fun SpaceScreen(
                     }
                 },
                 actions = {
-                    IconButton(onClick = onOpenInfo) {
-                        Icon(Icons.Default.Info, stringResource(Res.string.space_info))
+                    if (!isFolder) {
+                        IconButton(onClick = onOpenInfo) {
+                            Icon(Icons.Default.Info, stringResource(Res.string.space_info))
+                        }
                     }
                     // Grouping its chats in the Chats list.
                     var menuOpen by remember { mutableStateOf(false) }
@@ -468,8 +457,8 @@ fun SpaceScreen(
                 CircularProgressIndicator()
             }
             nothing && !state.childrenLoading -> EmptyState(
-                title = stringResource(Res.string.space_empty),
-                body = stringResource(Res.string.space_empty_hint),
+                title = stringResource(if (isFolder) Res.string.folder_empty else Res.string.space_empty),
+                body = stringResource(if (isFolder) Res.string.folder_empty_hint else Res.string.space_empty_hint),
                 modifier = Modifier.padding(padding),
             )
             else -> {
@@ -487,7 +476,9 @@ fun SpaceScreen(
                     modifier = Modifier.fillMaxSize(),
                 ) {
                     if (state.subspaces.isNotEmpty()) {
-                        item(key = "header:spaces") { SectionHeader(stringResource(Res.string.tab_spaces)) }
+                        item(key = "header:spaces") {
+                            SectionHeader(stringResource(if (isFolder) Res.string.folder_folders else Res.string.tab_spaces))
+                        }
                         items(state.subspaces, key = { "space:${it.chat.id}" }) { child ->
                             SpaceChildRow(
                                 child = child,
@@ -498,7 +489,9 @@ fun SpaceScreen(
                         }
                     }
                     if (chats.isNotEmpty()) {
-                        item(key = "header:chats") { SectionHeader(stringResource(Res.string.space_your_chats)) }
+                        item(key = "header:chats") {
+                            SectionHeader(stringResource(if (isFolder) Res.string.folder_chats else Res.string.space_your_chats))
+                        }
                         items(chats, key = { "chat:${it.chat.id}" }) { chat ->
                             // The same swipe actions as in the Chats list.
                             SwipeActionsRow(
@@ -583,10 +576,11 @@ private fun SpaceChildRow(child: SpaceChild, joining: Boolean, onOpen: () -> Uni
             Text(child.name, style = chatNameStyle, maxLines = 1, overflow = TextOverflow.Ellipsis)
             val summary = listOfNotNull(
                 child.topic,
-                if (child.isSpace) {
-                    pluralStringResource(Res.plurals.space_rooms, child.childrenCount.toInt(), child.childrenCount.toInt())
-                } else {
-                    pluralStringResource(Res.plurals.space_members, child.memberCount.toInt(), child.memberCount.toInt())
+                when {
+                    child.chat.network == NetworkKind.EMAIL ->
+                        pluralStringResource(Res.plurals.folder_chat_count, child.childrenCount.toInt(), child.childrenCount.toInt())
+                    child.isSpace -> pluralStringResource(Res.plurals.space_rooms, child.childrenCount.toInt(), child.childrenCount.toInt())
+                    else -> pluralStringResource(Res.plurals.space_members, child.memberCount.toInt(), child.memberCount.toInt())
                 },
             ).joinToString(" · ")
             Text(
@@ -622,6 +616,17 @@ private fun SpaceChildRow(child: SpaceChild, joining: Boolean, onOpen: () -> Uni
             }
         }
     }
+}
+
+/** "12 chats · 2 folders", of a mailbox's folder. */
+@Composable
+private fun folderSummary(folder: SpaceSummary): String {
+    val chats = folder.joinedChatCount.toInt()
+    val folders = folder.chatIds.size - chats
+    return listOfNotNull(
+        if (chats > 0) pluralStringResource(Res.plurals.folder_chat_count, chats, chats) else null,
+        if (folders > 0) pluralStringResource(Res.plurals.folder_folder_count, folders, folders) else null,
+    ).joinToString(" · ")
 }
 
 @Composable
@@ -669,11 +674,16 @@ private fun SpaceRow(space: SpaceSummary, onClick: () -> Unit) {
             }
             Row(verticalAlignment = Alignment.CenterVertically) {
                 Text(
-                    pluralStringResource(Res.plurals.space_summary,
-                        space.joinedChatCount.toInt(),
-                        space.joinedChatCount.toInt(),
-                        space.memberCount.toInt(),
-                    ),
+                    if (space.space.network == NetworkKind.EMAIL) {
+                        folderSummary(space)
+                    } else {
+                        pluralStringResource(
+                            Res.plurals.space_summary,
+                            space.joinedChatCount.toInt(),
+                            space.joinedChatCount.toInt(),
+                            space.memberCount.toInt(),
+                        )
+                    },
                     style = MaterialTheme.typography.bodyMedium,
                     color = colors.onSurfaceVariant,
                     maxLines = 1,

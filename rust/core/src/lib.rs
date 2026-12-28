@@ -9,6 +9,7 @@
 //!   traits, storage, search, secrets and the shared runtime
 //! - `estuary-matrix`   Matrix (matrix-sdk + matrix-sdk-ui)
 //! - `estuary-whatsapp` WhatsApp (whatsapp-rust), as a linked device
+//! - `estuary-email`    email (IMAP and SMTP), its threads as chats
 //!
 //! Here:
 //! - `api`                UniFFI-exported types and functions (the only public surface)
@@ -41,6 +42,7 @@ use estuary_base::{accounts, og, runtime, search, secrets, store, util, vcard};
 /// The `Network` traits (estuary-base) and the backends implementing them.
 mod networks {
     pub(crate) use estuary_base::networks::*;
+    pub(crate) use estuary_email as email;
     pub(crate) use estuary_matrix as matrix;
     pub(crate) use estuary_whatsapp as whatsapp;
 }

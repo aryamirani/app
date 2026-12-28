@@ -119,6 +119,9 @@ enum class MessageCommand {
     Reply, Copy, CopyImage, Share, Translate, Link, Edit, Retry, Discard, Thread, ReplyPrivately, Star,
     Forward, Save, SaveSticker, Select, Pin, Info, History, Source, Report, DeleteForMe, Delete,
 
+    /** Mail: the mail as it was sent. */
+    Original,
+
     /** Reacting (the menu's row of emoji, not one of its rows): `/react` without an emoji. */
     React,
 }
@@ -158,6 +161,8 @@ fun messageActions(
     onInfo: (() -> Unit)? = null,
     /** WhatsApp groups that allow it: report someone's message to the admins. */
     onReport: (() -> Unit)? = null,
+    /** Mail that has more than its text here: opens it as it was sent. */
+    onOriginal: (() -> Unit)? = null,
     accountId: String = "",
 ): List<MessageAction> {
     val copyLabel = stringResource(Res.string.message_copy)
@@ -214,6 +219,9 @@ fun messageActions(
         }
     }
     if (editable) add(MessageCommand.Edit, stringResource(Res.string.message_edit), { Icon(Icons.Default.Edit, null) }, onEdit)
+    if (onOriginal != null && sent) {
+        add(MessageCommand.Original, stringResource(Res.string.email_open_original), { Icon(painterResource(Res.drawable.ic_open_in_new), null) }, onOriginal)
+    }
     if (onRetry != null) {
         add(MessageCommand.Retry, stringResource(Res.string.message_retry), { Icon(painterResource(Res.drawable.ic_forward), null) }, onRetry)
     }
@@ -279,7 +287,9 @@ fun messageActions(
     }
     // The two next to each other, so it's clear which is which.
     if (onDeleteForMe != null && sent) {
-        add(MessageCommand.DeleteForMe, stringResource(Res.string.message_delete_for_me), { Icon(Icons.Default.Delete, null) }, onDeleteForMe)
+        // Mail goes to the mailbox's bin.
+        val label = if (event.email != null) Res.string.email_move_to_bin else Res.string.message_delete_for_me
+        add(MessageCommand.DeleteForMe, stringResource(label), { Icon(Icons.Default.Delete, null) }, onDeleteForMe)
     }
     if (event.canDelete && sent && event.sendState == SendState.Sent) {
         add(MessageCommand.Delete, stringResource(Res.string.selection_delete_everyone), { Icon(Icons.Default.Delete, null, tint = MaterialTheme.colorScheme.error) }, onAskDelete)

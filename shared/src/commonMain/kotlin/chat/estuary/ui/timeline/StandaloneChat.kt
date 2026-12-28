@@ -11,23 +11,28 @@ import androidx.compose.runtime.setValue
 import chat.estuary.notifications.ChatTarget
 import chat.estuary.ui.chatinfo.ThreadsScreen
 import chat.estuary.ui.common.AppBackHandler
+import chat.estuary.ui.email.EmailOriginalScreen
 
-/** What a [StandaloneChat] shows: the chat, or over it the list of its threads, or a thread. */
+/** What a [StandaloneChat] shows: the chat, or over it the list of its threads, a thread, or a mail as it was sent. */
 @Stable
-class StandaloneChatState internal constructor(thread: String?, listing: Boolean) {
+class StandaloneChatState internal constructor(thread: String?, listing: Boolean, original: String?) {
     /** The thread shown, by its first message. */
     internal var thread by mutableStateOf(thread)
 
     /** The list of threads is open (under [thread], if one was opened from it). */
     internal var listing by mutableStateOf(listing)
 
-    internal val canGoBack get() = thread != null || listing
+    /** The mail shown as it was sent. */
+    internal var original by mutableStateOf(original)
+
+    internal val canGoBack get() = thread != null || listing || original != null
 
     /** Closes what's on top; `false` if that's the chat itself. */
     fun back(): Boolean {
         when {
             thread != null -> thread = null
             listing -> listing = false
+            original != null -> original = null
             else -> return false
         }
         return true
@@ -36,12 +41,16 @@ class StandaloneChatState internal constructor(thread: String?, listing: Boolean
 
 @Composable
 fun rememberStandaloneChatState(): StandaloneChatState = rememberSaveable(
-    saver = listSaver(save = { listOf(it.thread, it.listing) }, restore = { StandaloneChatState(it[0] as String?, it[1] as Boolean) }),
-) { StandaloneChatState(thread = null, listing = false) }
+    saver = listSaver(
+        save = { listOf(it.thread, it.listing, it.original) },
+        restore = { StandaloneChatState(it[0] as String?, it[1] as Boolean, it[2] as String?) },
+    ),
+) { StandaloneChatState(thread = null, listing = false, original = null) }
 
 /**
  * One chat outside the app's main screen: in an Android bubble ([inBubble]) or a desktop window of
- * its own. Its threads, and the list of them, open in its place; Back returns to it, where it was.
+ * its own. Its threads, the list of them, and a mail as it was sent open in its place; Back returns
+ * to it, where it was.
  */
 @Composable
 fun StandaloneChat(target: ChatTarget, state: StandaloneChatState = rememberStandaloneChatState(), inBubble: Boolean = false) {
@@ -54,6 +63,7 @@ fun StandaloneChat(target: ChatTarget, state: StandaloneChatState = rememberStan
     // Before the screens, whose own (a selection, an open panel) come first.
     AppBackHandler(enabled = state.canGoBack, onBack = back)
     val thread = state.thread
+    val original = state.original
     when {
         thread != null -> saved.SaveableStateProvider(threadKey(thread)) {
             TimelineScreen(
@@ -68,6 +78,7 @@ fun StandaloneChat(target: ChatTarget, state: StandaloneChatState = rememberStan
         state.listing -> saved.SaveableStateProvider("threads") {
             ThreadsScreen(target.chat, onBack = back, onOpenThread = { state.thread = it })
         }
+        original != null -> EmailOriginalScreen(target.chat, original, onBack = back)
         else -> saved.SaveableStateProvider("chat") {
             TimelineScreen(
                 chat = target.chat,
@@ -77,6 +88,7 @@ fun StandaloneChat(target: ChatTarget, state: StandaloneChatState = rememberStan
                 inBubble = inBubble,
                 onOpenThread = { state.thread = it },
                 onOpenThreads = { state.listing = true },
+                onOpenOriginal = { state.original = it },
             )
         }
     }

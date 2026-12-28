@@ -53,6 +53,7 @@ import chat.estuary.core.MemberAction
 import chat.estuary.core.MemberState
 import chat.estuary.core.NetworkKind
 import chat.estuary.ui.common.InitialsAvatar
+import chat.estuary.ui.timeline.UserProfileSheet
 import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.delay
 import kotlinx.coroutines.withContext
@@ -129,7 +130,7 @@ fun MembersScreen(chat: ChatRef, onBack: () -> Unit, onInvite: () -> Unit, modif
                 val list = sections[section] ?: continue
                 item(key = "title-${section.name}") {
                     Text(
-                        "${stringResource(section.title)} · ${list.size}",
+                        "${stringResource(if (chat.network == NetworkKind.EMAIL) Res.string.ci_section_people else section.title)} · ${list.size}",
                         style = MaterialTheme.typography.titleSmall,
                         color = MaterialTheme.colorScheme.primary,
                         modifier = Modifier.padding(start = 24.dp, top = 12.dp, bottom = 4.dp),
@@ -142,7 +143,10 @@ fun MembersScreen(chat: ChatRef, onBack: () -> Unit, onInvite: () -> Unit, modif
         }
     }
     val member = selected
-    if (member != null && details != null) {
+    if (member != null && chat.network == NetworkKind.EMAIL) {
+        // No roles or permissions: who they are, and mail with them.
+        UserProfileSheet(chat, member.userId, member.name, member.avatarUrl, onDismiss = { selected = null })
+    } else if (member != null && details != null) {
         val saved = stringResource(Res.string.ci_member_tag_saved)
         MemberSheet(
             member,
@@ -226,7 +230,8 @@ private const val MAX_MEMBER_TAG = 30
  * nothing to people).
  */
 private fun shownId(member: ChatMember, network: NetworkKind): String? {
-    if (network != NetworkKind.WHATS_APP) return member.userId
+    // (People who write mail without a name are called by their address.)
+    if (network != NetworkKind.WHATS_APP) return member.userId.takeUnless { it == member.name }
     // A member known by their anonymous id (`@lid`) has their number as their picture's id.
     val jid = listOfNotNull(member.userId, member.avatarUrl).firstOrNull { it.endsWith("@s.whatsapp.net") } ?: return null
     val number = jid.substringBefore('@').substringBefore(':')

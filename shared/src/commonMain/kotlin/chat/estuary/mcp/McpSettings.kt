@@ -1,5 +1,6 @@
 package chat.estuary.mcp
 
+import chat.estuary.core.NetworkKind
 import chat.estuary.prefs.KeyValueStore
 import kotlinx.coroutines.flow.MutableStateFlow
 import kotlinx.coroutines.flow.StateFlow
@@ -34,6 +35,9 @@ enum class McpPermission(val key: String) {
 
     /** Editing and deleting the user's own messages. */
     EditMessages("edit_messages"),
+
+    /** Email accounts: left out altogether without it, and the others say what may be done with their mail. */
+    Email("email"),
     ;
 
     companion object {
@@ -56,7 +60,9 @@ data class McpSettings(
 ) {
     fun allows(permission: McpPermission): Boolean = permission in permissions
 
-    fun shows(accountId: String): Boolean = accounts.isEmpty() || accountId in accounts
+    /** Whether assistants see this account, which is on [network]. */
+    fun shows(accountId: String, network: NetworkKind): Boolean =
+        (accounts.isEmpty() || accountId in accounts) && (network != NetworkKind.EMAIL || allows(McpPermission.Email))
 
     companion object {
         /** Where the server listens on this computer unless the user picks another port. */

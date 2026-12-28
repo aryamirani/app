@@ -440,6 +440,7 @@ private fun permissionLabels(permission: McpPermission): Pair<StringResource, St
     McpPermission.MarkRead -> Res.string.mcp_perm_mark_read to Res.string.mcp_perm_mark_read_summary
     McpPermission.ManageChats -> Res.string.mcp_perm_manage_chats to Res.string.mcp_perm_manage_chats_summary
     McpPermission.EditMessages -> Res.string.mcp_perm_edit_messages to Res.string.mcp_perm_edit_messages_summary
+    McpPermission.Email -> Res.string.mcp_allow_email to Res.string.mcp_allow_email_summary
 }
 
 /** Claude Code's command for an HTTP server, for every project (`--scope user`). */

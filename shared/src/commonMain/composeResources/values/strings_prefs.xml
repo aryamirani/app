@@ -142,7 +142,7 @@
     <string name="prefs_jump_to_unread_summary">Chats with new messages open where you left off, instead of at the newest message</string>
     <string name="prefs_show_chat_space">Show spaces in the chat list</string>
     <string name="prefs_reaction_notifications">Reactions</string>
-    <string name="prefs_show_chat_space_summary">Chats in a Matrix space or WhatsApp community show which one, like WhatsApp</string>
+    <string name="prefs_show_chat_space_summary">Chats in a Matrix space, WhatsApp community or mailbox folder show which one, like WhatsApp</string>
     <!-- Settings › Storage -->
     <string name="storage_title">Storage</string>
     <string name="storage_settings_summary">See and clear what chats' files take</string>

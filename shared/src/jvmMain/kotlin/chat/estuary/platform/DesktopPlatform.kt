@@ -34,6 +34,23 @@ import java.awt.Toolkit
 import java.net.URI
 import java.awt.datatransfer.StringSelection
 import java.awt.datatransfer.DataFlavor
+import java.util.concurrent.CompletableFuture
+
+/**
+ * Windows: where links and files are opened, a thread that stays (`WindowsShellThread` in the
+ * desktop app says why); false if it can't run the task. Set before any window opens.
+ */
+object ShellCalls {
+    @Volatile
+    var thread: ((task: () -> Unit) -> Boolean)? = null
+
+    /** Runs [call] there and waits for it, or right here where there's no such thread. */
+    internal fun run(call: () -> Unit) {
+        val done = CompletableFuture<Unit>()
+        val task = { runCatching(call).fold(done::complete, done::completeExceptionally); Unit }
+        if (thread?.invoke(task) == true) done.get() else call()
+    }
+}
 
 /** [Platform] on the desktop: toasts in the window ([ToastHost] over [toasts]), the system clipboard. */
 class DesktopPlatform(private val scope: CoroutineScope, private val dataDir: File, private val cacheDir: File) : Platform {
@@ -176,7 +193,7 @@ class DesktopPlatform(private val scope: CoroutineScope, private val dataDir: Fi
     private fun systemOpen(target: String, file: Boolean): Boolean {
         val action = if (file) Desktop.Action.OPEN else Desktop.Action.BROWSE
         val viaJava = Desktop.isDesktopSupported() && Desktop.getDesktop().isSupported(action) && runCatching {
-            if (file) Desktop.getDesktop().open(File(target)) else Desktop.getDesktop().browse(URI(target))
+            ShellCalls.run { if (file) Desktop.getDesktop().open(File(target)) else Desktop.getDesktop().browse(URI(target)) }
         }.isSuccess
         if (viaJava || isWindows) return viaJava
         return listOf(listOf("xdg-open", target), listOf("gio", "open", target)).any { command ->

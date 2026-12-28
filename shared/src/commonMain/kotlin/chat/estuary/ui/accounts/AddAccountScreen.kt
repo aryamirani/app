@@ -9,6 +9,7 @@ import androidx.compose.foundation.layout.size
 import androidx.compose.material3.ExperimentalMaterial3Api
 import androidx.compose.material3.MaterialTheme
 import androidx.compose.material3.OutlinedCard
+import androidx.compose.material3.Surface
 import androidx.compose.material3.Text
 import androidx.compose.runtime.Composable
 import androidx.compose.ui.Alignment
@@ -32,6 +33,7 @@ fun AddAccountScreen(
     onBack: (() -> Unit)?,
     onMatrix: () -> Unit,
     onWhatsApp: () -> Unit,
+    onEmail: () -> Unit,
     modifier: Modifier = Modifier,
     /** On a phone without accounts yet: restore a backup instead. */
     onRestore: (() -> Unit)? = null,
@@ -55,6 +57,13 @@ fun AddAccountScreen(
             description = stringResource(Res.string.add_account_whatsapp_summary),
             onClick = onWhatsApp,
         )
+        NetworkChoice(
+            network = NetworkKind.EMAIL,
+            title = stringResource(Res.string.network_email),
+            description = stringResource(Res.string.add_account_email_summary),
+            onClick = onEmail,
+            tag = stringResource(Res.string.email_beta),
+        )
         if (onRestore != null) {
             androidx.compose.material3.TextButton(onClick = onRestore, modifier = Modifier.fillMaxWidth()) {
                 Text(stringResource(Res.string.add_account_restore))
@@ -64,7 +73,7 @@ fun AddAccountScreen(
 }
 
 @Composable
-private fun NetworkChoice(network: NetworkKind, title: String, description: String, onClick: () -> Unit) {
+private fun NetworkChoice(network: NetworkKind, title: String, description: String, onClick: () -> Unit, tag: String? = null) {
     OutlinedCard(onClick = onClick, modifier = Modifier.fillMaxWidth()) {
         Row(
             horizontalArrangement = Arrangement.spacedBy(16.dp),
@@ -73,7 +82,14 @@ private fun NetworkChoice(network: NetworkKind, title: String, description: Stri
         ) {
             NetworkBadge(network, Modifier.size(44.dp))
             Column(verticalArrangement = Arrangement.spacedBy(2.dp)) {
-                Text(title, style = MaterialTheme.typography.titleMedium)
+                Row(verticalAlignment = Alignment.CenterVertically, horizontalArrangement = Arrangement.spacedBy(8.dp)) {
+                    Text(title, style = MaterialTheme.typography.titleMedium)
+                    if (tag != null) {
+                        Surface(shape = MaterialTheme.shapes.small, color = MaterialTheme.colorScheme.secondaryContainer) {
+                            Text(tag, style = MaterialTheme.typography.labelSmall, modifier = Modifier.padding(horizontal = 8.dp, vertical = 2.dp))
+                        }
+                    }
+                }
                 Text(
                     description,
                     style = MaterialTheme.typography.bodyMedium,
@@ -87,5 +103,5 @@ private fun NetworkChoice(network: NetworkKind, title: String, description: Stri
 @Preview(showBackground = true)
 @Composable
 private fun AddAccountPreview() {
-    EstuaryTheme { AddAccountScreen(onBack = null, onMatrix = {}, onWhatsApp = {}) }
+    EstuaryTheme { AddAccountScreen(onBack = null, onMatrix = {}, onWhatsApp = {}, onEmail = {}) }
 }

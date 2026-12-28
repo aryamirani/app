@@ -69,7 +69,8 @@ data class CreateRoomState(val busy: Boolean = false, val error: String? = null)
 
 class CreateRoomViewModel(private val holder: CoreHolder) : ViewModel() {
     val accounts: StateFlow<List<Account>> = holder.state
-        .map { (it as? CoreState.Running)?.accounts.orEmpty() }
+        // Mail has no groups to make.
+        .map { state -> (state as? CoreState.Running)?.accounts.orEmpty().filter { it.network != NetworkKind.EMAIL } }
         .stateIn(viewModelScope, SharingStarted.WhileSubscribed(5_000), emptyList())
 
     private val _state = MutableStateFlow(CreateRoomState())

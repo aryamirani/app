@@ -448,6 +448,7 @@ fn timeline_event(event: &EventTimelineItem, own: Option<&UserId>, names: &Names
         deletion: redacted.then(|| deletion(event, own, names)).flatten(),
         // Known already: asks no server.
         unverified: unverified(event.get_shield(false)),
+        email: None,
         reactions,
         // MSC4553: forwards can't be edited.
         can_edit: event.is_editable() && !forwarded.is_some_and(|f| f.is_msc4553),

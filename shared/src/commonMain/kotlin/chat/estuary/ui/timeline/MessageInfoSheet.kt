@@ -16,6 +16,7 @@ import androidx.compose.foundation.layout.width
 import androidx.compose.foundation.lazy.LazyColumn
 import androidx.compose.foundation.lazy.LazyListScope
 import androidx.compose.foundation.lazy.items
+import androidx.compose.foundation.text.selection.SelectionContainer
 import androidx.compose.material3.CircularProgressIndicator
 import androidx.compose.material3.ExperimentalMaterial3Api
 import androidx.compose.material3.HorizontalDivider
@@ -30,6 +31,8 @@ import androidx.compose.ui.Modifier
 import androidx.compose.ui.text.style.TextOverflow
 import androidx.compose.ui.unit.dp
 import chat.estuary.core.CoreException
+import chat.estuary.core.EmailInfo
+import chat.estuary.core.EmailPerson
 import chat.estuary.core.MessageInfo
 import chat.estuary.core.ReadReceipt
 import chat.estuary.core.TimelineEvent
@@ -38,6 +41,7 @@ import chat.estuary.ui.common.InitialsAvatar
 import chat.estuary.ui.common.eventContentText
 import chat.estuary.ui.common.formatDateDivider
 import chat.estuary.ui.common.formatTime
+import chat.estuary.ui.email.nameAndAddress
 import org.jetbrains.compose.resources.stringResource
 
 /**
@@ -123,6 +127,12 @@ fun MessageInfoSheet(
                             )
                         }
                     }
+                    val mail = event.email
+                    if (mail != null) {
+                        // Mail says who it went to, never who read it.
+                        item(key = "mail") { MailLines(event, mail) }
+                        return@LazyColumn
+                    }
                     item(key = "read-header") {
                         HorizontalDivider(Modifier.padding(top = 8.dp))
                         SectionTitle(stringResource(Res.string.message_info_read_by))
@@ -147,6 +157,33 @@ fun MessageInfoSheet(
                 }
             }
         }
+    }
+}
+
+/** Who a mail is from and went to, each with their address, and its subject. */
+@Composable
+private fun MailLines(event: TimelineEvent, mail: EmailInfo) {
+    val user = EmailPerson("", stringResource(Res.string.timeline_you))
+    SelectionContainer {
+        Column {
+            listOf(
+                Res.string.email_from to listOf(EmailPerson(event.senderId, event.senderName)),
+                Res.string.email_to to if (mail.isToUser) listOf(user) + mail.to else mail.to,
+                Res.string.email_cc to if (mail.isCcUser) listOf(user) + mail.cc else mail.cc,
+                Res.string.email_bcc to if (mail.isBccUser) listOf(user) + mail.bcc else mail.bcc,
+            ).forEach { (label, people) ->
+                if (people.isNotEmpty()) MailLine(stringResource(label), people.joinToString("\n") { it.nameAndAddress })
+            }
+            mail.subject?.let { MailLine(stringResource(Res.string.email_new_subject), it) }
+        }
+    }
+}
+
+@Composable
+private fun MailLine(label: String, value: String) {
+    Column(Modifier.fillMaxWidth().padding(horizontal = 24.dp, vertical = 6.dp)) {
+        Text(label, style = MaterialTheme.typography.labelLarge, color = MaterialTheme.colorScheme.primary)
+        Text(value, style = MaterialTheme.typography.bodyLarge)
     }
 }
 

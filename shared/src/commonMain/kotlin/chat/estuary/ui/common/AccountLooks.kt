@@ -12,6 +12,7 @@ import androidx.compose.ui.platform.LocalInspectionMode
 import chat.estuary.app.AppServices
 import chat.estuary.app.LocalApp
 import chat.estuary.core.Account
+import chat.estuary.core.NetworkKind
 import chat.estuary.core.CoreState
 import chat.estuary.prefs.AccountLook
 import kotlinx.coroutines.flow.MutableStateFlow
@@ -43,6 +44,9 @@ val ACCOUNT_COLORS = listOf(
 @Immutable
 data class AccountLookInfo(val label: String, val color: Color, val colorIndex: Int, val distinguish: Boolean, val hasOwnLabel: Boolean)
 
+/** What an account is called: its name on its network, else its address. A mailbox is known by its address. */
+val Account.ownName: String get() = displayName?.takeIf { network != NetworkKind.EMAIL } ?: userId
+
 /** The [AccountLookInfo] of each account, by account id. Equal when the looks are. */
 @Immutable
 data class AccountLooks(private val byId: Map<String, AccountLookInfo>) {
@@ -64,7 +68,7 @@ fun accountLooks(accounts: List<Account>, chosen: Map<String, AccountLook>): Acc
         val siblings = byNetwork[account.network].orEmpty()
         // Its name, unless another account on the network has the same one (the same person
         // twice): then its address.
-        val name = account.displayName?.takeIf { name -> siblings.count { it.displayName == name } == 1 }
+        val name = account.ownName.takeIf { name -> siblings.count { it.ownName == name } == 1 }
         val colorIndex = own?.color?.takeIf { it in ACCOUNT_COLORS.indices } ?: (index % ACCOUNT_COLORS.size)
         account.id to AccountLookInfo(
             label = own?.label?.takeIf { it.isNotBlank() } ?: name ?: account.userId,
@@ -83,7 +87,7 @@ fun accountLooks(accounts: List<Account>, chosen: Map<String, AccountLook>): Acc
  */
 @Composable
 fun accountName(account: Account): String =
-    LocalAccountLooks.current.of(account.id)?.label ?: account.displayName ?: account.userId
+    LocalAccountLooks.current.of(account.id)?.label ?: account.ownName
 
 /** The accounts' looks now, for code outside Compose (notifications). */
 fun AppServices.currentAccountLooks(): AccountLooks =

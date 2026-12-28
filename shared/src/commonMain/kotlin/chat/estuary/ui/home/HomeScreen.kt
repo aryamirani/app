@@ -12,6 +12,7 @@ import androidx.compose.runtime.setValue
 import chat.estuary.app.LocalApp
 import chat.estuary.resources.*
 import chat.estuary.ui.inbox.rememberPinWithLimit
+import chat.estuary.ui.media.prefetchAvatars
 import chat.estuary.ui.common.AppPopup
 import androidx.compose.foundation.layout.Box
 import androidx.compose.foundation.layout.fillMaxHeight
@@ -49,6 +50,7 @@ import androidx.lifecycle.compose.collectAsStateWithLifecycle
 import chat.estuary.core.EstuaryCore
 import chat.estuary.core.ChatRef
 import chat.estuary.core.ChatSummary
+import chat.estuary.core.ConnectionState
 import chat.estuary.prefs.StartTab
 import chat.estuary.ui.common.coreViewModel
 import chat.estuary.ui.inbox.ChatsTab
@@ -164,6 +166,10 @@ fun HomeScreen(
             }
         }
     }
+    val connected = inboxState.accounts.filter { it.connection == ConnectionState.Connected }.map { it.id }
+    // The loaded chats' pictures, before they're scrolled to (again once an account connects).
+    val avatars = inboxState.chats.orEmpty().mapNotNull { chat -> chat.avatarUrl?.let { chat.chat.accountId to it } }
+    LaunchedEffect(avatars, connected) { prefetchAvatars(app, avatars) }
     // Filters on an account that's gone (signed out) are dropped.
     LaunchedEffect(inboxState.accounts) {
         val ids = inboxState.accounts.map { it.id }

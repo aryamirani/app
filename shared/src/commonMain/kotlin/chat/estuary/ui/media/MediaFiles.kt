@@ -196,6 +196,31 @@ private object Avatars {
         reloads[key] = (reloads[key] ?: 0) + 1
     }
 
+    /** Asks the core for a picture (or waits for the load already running); `null` if it can't be had now. */
+    suspend fun load(app: AppServices, accountId: String, avatarUrl: String): String? {
+        val key = "$accountId|$avatarUrl"
+        val load = inFlight.value[key] ?: run {
+            val mine = app.appScope.async(start = CoroutineStart.LAZY) {
+                try {
+                    app.core.get().loadAvatar(accountId, avatarUrl).orEmpty()
+                } catch (_: CoreException) {
+                    null
+                }
+            }
+            mine.invokeOnCompletion { inFlight.update { now -> if (now[key] === mine) now - key else now } }
+            var winner: Deferred<String?> = mine
+            inFlight.update { now ->
+                val other = now[key]
+                winner = other ?: mine
+                if (other != null) now else now + (key to mine)
+            }
+            if (winner !== mine) mine.cancel()
+            winner
+        }
+        load.start()
+        return load.await()?.also { known.put(key, KnownAvatar(it, nowMs())) }
+    }
+
     fun watch(app: AppServices) {
         if (watching) return
         watching = true
@@ -245,6 +270,16 @@ suspend fun forgetAvatar(app: AppServices, accountId: String, avatarUrl: String)
     Avatars.generation++
 }
 
+/**
+ * Has the pictures of [avatars] (account id, `avatar_url`) ready before they're scrolled to: from
+ * the core's disk cache, else fetched, one at a time so those on screen come first.
+ */
+suspend fun prefetchAvatars(app: AppServices, avatars: List<Pair<String, String>>) {
+    for ((accountId, avatarUrl) in avatars) {
+        if (Avatars.known["$accountId|$avatarUrl"] == null) Avatars.load(app, accountId, avatarUrl)
+    }
+}
+
 /** The picture of [avatarUrl] (an `avatar_url` from the core), or `null` while loading / if none. */
 @Composable
 fun rememberAvatarPath(accountId: String?, avatarUrl: String?): String? {
@@ -261,31 +296,9 @@ fun rememberAvatarPath(accountId: String?, avatarUrl: String?): String? {
             path = known.path
             return@LaunchedEffect
         }
-        val load = Avatars.inFlight.value[key] ?: run {
-            val mine = app.appScope.async(start = CoroutineStart.LAZY) {
-                try {
-                    app.core.get().loadAvatar(accountId, avatarUrl).orEmpty()
-                } catch (_: CoreException) {
-                    null
-                }
-            }
-            mine.invokeOnCompletion { Avatars.inFlight.update { now -> if (now[key] === mine) now - key else now } }
-            var winner: Deferred<String?> = mine
-            Avatars.inFlight.update { now ->
-                val other = now[key]
-                winner = other ?: mine
-                if (other != null) now else now + (key to mine)
-            }
-            if (winner !== mine) mine.cancel()
-            winner
-        }
-        load.start()
-        val result = load.await()
-        if (result != null) {
-            Avatars.known.put(key, KnownAvatar(result, nowMs()))
-            // Shown before: the file may hold a new picture now.
-            if (path != null) Avatars.versions[key] = (Avatars.versions[key] ?: 0) + 1
-        }
+        val result = Avatars.load(app, accountId, avatarUrl)
+        // Shown before: the file may hold a new picture now.
+        if (result != null && path != null) Avatars.versions[key] = (Avatars.versions[key] ?: 0) + 1
         path = result ?: path
     }
     return path?.takeIf { it.isNotEmpty() }

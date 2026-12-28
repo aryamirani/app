@@ -102,6 +102,7 @@ import chat.estuary.core.MessageBody
 import chat.estuary.core.NetworkKind
 import chat.estuary.ui.common.InitialsAvatar
 import chat.estuary.ui.home.AccountFilterChip
+import chat.estuary.ui.media.prefetchAvatars
 import chat.estuary.ui.common.LoadMoreEffect
 import chat.estuary.ui.common.NetworkBadge
 import chat.estuary.ui.common.AccountBadge
@@ -252,6 +253,9 @@ fun ChatsTab(
     // options can group its space, so they need the spaces too.
     val spaces = rememberSpaces(enabled = appPrefs.showChatSpace || appPrefs.groupsAnySpace || optionsFor != null)
     val allChatSpaces = remember(spaces) { chatSpaceMap(spaces) }
+    LaunchedEffect(spaces) {
+        prefetchAvatars(app, spaces.mapNotNull { s -> s.avatarUrl?.let { s.space.accountId to it } })
+    }
     val chatSpaces = if (appPrefs.showChatSpace) allChatSpaces else emptyMap()
     val groupedSpaces = remember(spaces, appPrefs.groupSpaceChats, appPrefs.spaceGrouping) {
         chatSpaceMap(spaces.filter { appPrefs.groupsSpace(it.space.accountId, it.space.id) })

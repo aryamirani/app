@@ -90,6 +90,7 @@ import chat.estuary.core.NotificationLevel
 import chat.estuary.ui.common.InitialsAvatar
 import chat.estuary.ui.common.coreViewModel
 import chat.estuary.ui.matrix.LeaveSpaceDialog
+import chat.estuary.ui.theme.LocalAppearance
 import chat.estuary.ui.matrix.PeerVerificationRow
 import kotlinx.coroutines.launch
 import org.jetbrains.compose.resources.pluralStringResource
@@ -577,7 +578,7 @@ private fun Header(
                 details.name,
                 details.chat.id,
                 size = 104.dp,
-                network = details.chat.network,
+                network = details.chat.network.takeIf { LocalAppearance.current.networkBadgeInInfo },
                 avatarUrl = details.avatarUrl,
                 accountId = details.chat.accountId,
                 onClick = onChangeAvatar,

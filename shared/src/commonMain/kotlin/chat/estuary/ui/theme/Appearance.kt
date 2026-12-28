@@ -62,6 +62,8 @@ data class Appearance(
     val pureBlack: Boolean = false,
     val avatarShape: AvatarShape = AvatarShape.Circle,
     val networkBadges: Boolean = true,
+    /** With [networkBadges]: also on the big picture in a chat's info. */
+    val networkBadgeInInfo: Boolean = true,
     val density: ListDensity = ListDensity.Comfortable,
     /** Lines of the latest message under each chat: 0 to 2. */
     val previewLines: Int = 2,
@@ -155,6 +157,7 @@ class AppearanceStore(private val stored: KeyValueStore) {
             putBoolean("pure_black", value.pureBlack)
             putString("avatar_shape", value.avatarShape.name)
             putBoolean("network_badges", value.networkBadges)
+            putBoolean("network_badge_in_info", value.networkBadgeInInfo)
             putString("density", value.density.name)
             putInt("preview_lines", value.previewLines)
             putFloat("interface_scale", value.interfaceScale)
@@ -180,6 +183,7 @@ class AppearanceStore(private val stored: KeyValueStore) {
                 pureBlack = stored.getBoolean("pure_black", d.pureBlack),
                 avatarShape = stored.enum("avatar_shape", d.avatarShape),
                 networkBadges = stored.getBoolean("network_badges", d.networkBadges),
+                networkBadgeInInfo = stored.getBoolean("network_badge_in_info", d.networkBadgeInInfo),
                 density = stored.enum("density", d.density),
                 previewLines = stored.getInt("preview_lines", d.previewLines).coerceIn(0, 2),
                 interfaceScale = scaleNear(stored.getFloat("interface_scale", d.interfaceScale)),

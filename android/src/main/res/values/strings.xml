@@ -29,6 +29,7 @@
     <string name="notification_channel_messages">Messages</string>
     <string name="notification_channel_messages_description">New messages in your chats</string>
     <string name="notification_you">You</string>
+    <string name="notification_channel_problems">Problems</string>
     <string name="notification_channel_connection">Connection</string>
     <string name="notification_channel_connection_description">Shown while Estuary stays connected in the background</string>
 

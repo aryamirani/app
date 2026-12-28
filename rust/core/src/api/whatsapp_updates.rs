@@ -33,6 +33,12 @@ impl EstuaryCore {
         }
     }
 
+    /// Whether changes (pins, mutes, unread marks) show before the server has them, and are
+    /// undone if it refuses. Call it like [`Self::set_whatsapp_updates`].
+    pub fn set_instant_changes(&self, on: bool) {
+        estuary_base::instant::set(on);
+    }
+
     /// The status updates of the last day, by author, of every WhatsApp account: each account's
     /// own first, then those with unseen updates, latest first.
     pub async fn whatsapp_statuses(&self) -> Result<Vec<StatusAuthor>, CoreError> {

@@ -15,6 +15,7 @@ import org.jetbrains.compose.resources.getPluralString
 import org.jetbrains.compose.resources.getString
 import chat.estuary.ui.common.UiText
 import chat.estuary.ui.common.asUiText
+import chat.estuary.ui.common.plus
 import chat.estuary.ui.common.with
 import org.jetbrains.compose.resources.StringResource
 
@@ -68,6 +69,9 @@ interface Platform {
 
     /** A short message over the app: Android's toast, a toast-like bubble on the desktop. */
     fun toast(text: UiText, long: Boolean = false)
+
+    /** Something that went wrong in the background: a system notification on Android, else a toast. */
+    fun notify(title: UiText, text: UiText) = toast(title + UiText.Plain("\n") + text, long = true)
 
     /**
      * Puts [text] on the clipboard. [label]: what it is, for systems that show it. [sensitive]

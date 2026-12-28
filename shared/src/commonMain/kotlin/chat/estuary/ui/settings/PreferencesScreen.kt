@@ -252,6 +252,12 @@ private fun MessageRows(prefs: AppPrefs, store: AppPrefsStore) {
         onChange = { on -> store.update { it.copy(jumpToUnread = on) } },
     )
     SwitchRow(
+        title = stringResource(Res.string.prefs_instant_settings),
+        summary = stringResource(Res.string.prefs_instant_settings_summary),
+        checked = prefs.instantSettings,
+        onChange = { on -> store.update { it.copy(instantSettings = on) } },
+    )
+    SwitchRow(
         title = stringResource(Res.string.prefs_map_previews),
         summary = stringResource(Res.string.prefs_map_previews_summary),
         checked = prefs.mapPreviews,

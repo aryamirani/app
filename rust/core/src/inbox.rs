@@ -12,11 +12,13 @@
 
 use std::{
     collections::{HashMap, HashSet},
+    future::Future,
     path::PathBuf,
     sync::Arc,
     time::Duration,
 };
 
+use estuary_base::instant::{self, Changes};
 use futures_util::StreamExt;
 use rusqlite::{Connection, OptionalExtension, Row, ToSql, params, params_from_iter, types::Type};
 use serde::{Serialize, de::DeserializeOwned};
@@ -122,8 +124,29 @@ const CHAT_COLUMNS: &str = "c.account_id, c.chat_id, c.network, c.name, c.avatar
                             c.marked_unread, c.preview, c.invite, c.is_favourite, \
                             c.is_low_priority, c.is_muted, c.is_channel";
 
+/// What the user can switch on a chat from the list.
+#[derive(Debug, Clone, Copy, PartialEq, Eq, Hash)]
+pub(crate) enum Flag {
+    Favourite,
+    LowPriority,
+    MarkedUnread,
+    Muted,
+}
+
+impl Flag {
+    fn column(self) -> &'static str {
+        match self {
+            Self::Favourite => "is_favourite",
+            Self::LowPriority => "is_low_priority",
+            Self::MarkedUnread => "marked_unread",
+            Self::Muted => "is_muted",
+        }
+    }
+}
+
 pub(crate) struct Inbox {
     db: Database,
+    flags: Arc<Changes<(String, String, Flag), bool>>,
     /// Bumped after every write that changed something; subscriptions query again.
     version: watch::Sender<u64>,
     /// Bumped with it for a change the user just made: subscriptions query again at once.
@@ -134,6 +157,7 @@ impl Inbox {
     /// Opens (or creates) the index. Blocking file I/O.
     pub(crate) fn open(path: PathBuf) -> Result<Arc<Self>, CoreError> {
         Ok(Arc::new(Self {
+            flags: Arc::default(),
             db: Database::open_blocking(path, MIGRATIONS)?,
             version: watch::channel(0).0,
             urgent: watch::channel(0).0,
@@ -142,6 +166,62 @@ impl Inbox {
 
     fn changed(&self) {
         self.version.send_modify(|v| *v = v.wrapping_add(1));
+    }
+
+    /// Switches `flag` of `chat` in the list at once, and on its network with `send` (see
+    /// [`Changes::change`]). Without instant changes the network's own update shows it.
+    pub(crate) async fn change_flag(
+        self: &Arc<Self>,
+        chat: ChatRef,
+        flag: Flag,
+        on: bool,
+        send: impl Future<Output = Result<(), CoreError>> + Send + 'static,
+    ) -> Result<(), CoreError> {
+        if !instant::on() {
+            return send.await;
+        }
+        let column = flag.column();
+        let row = chat.clone();
+        let before = self
+            .db
+            .call(move |conn| {
+                conn.query_row(
+                    &format!("SELECT {column} FROM chats WHERE account_id = ?1 AND chat_id = ?2"),
+                    [&row.account_id, &row.id],
+                    |r| r.get::<_, bool>(0),
+                )
+                .optional()
+            })
+            .await?
+            .unwrap_or(!on);
+        let key = (chat.account_id.clone(), chat.id.clone(), flag);
+        let inbox = self.clone();
+        let show = move |on| {
+            let (inbox, chat) = (inbox.clone(), chat.clone());
+            async move { inbox.show_flag(chat, flag, on).await }
+        };
+        self.flags.change(key, before, on, show, send).await
+    }
+
+    async fn show_flag(&self, chat: ChatRef, flag: Flag, on: bool) -> Result<(), CoreError> {
+        let column = flag.column();
+        let changed = self
+            .db
+            .call(move |conn| {
+                conn.execute(
+                    &format!(
+                        "UPDATE chats SET {column} = ?3
+                         WHERE account_id = ?1 AND chat_id = ?2 AND {column} IS NOT ?3"
+                    ),
+                    params![chat.account_id, chat.id, on],
+                )
+            })
+            .await?;
+        if changed > 0 {
+            self.urgent.send_modify(|v| *v = v.wrapping_add(1));
+            self.changed();
+        }
+        Ok(())
     }
 
     /// Shows a chat as read right away, ahead of its network's own update (which says the same).
@@ -1383,6 +1463,29 @@ mod tests {
         inbox.write_chats(&"mx".into(), more, &mut state).await.unwrap();
         let page = inbox.chats(InboxQuery::default(), 10).await.unwrap();
         assert_eq!(page.chats[0].unread_count, 1);
+    }
+
+    #[tokio::test]
+    async fn a_refused_pin_goes_back_in_the_list() {
+        let inbox = inbox("flags");
+        let mut state = Indexed::default();
+        let chats = vec![chat("mx", "!a", "A", Some(30), 0)];
+        inbox.write_chats(&"mx".into(), chats.clone(), &mut state).await.unwrap();
+        let pinned = async |inbox: &Inbox| {
+            inbox.chats(InboxQuery::default(), 10).await.unwrap().chats[0].is_favourite
+        };
+        let seen = inbox.clone();
+        let chat = chats[0].chat.clone();
+        let refused = inbox
+            .change_flag(chat.clone(), Flag::Favourite, true, async move {
+                assert!(seen.chats(InboxQuery::default(), 10).await.unwrap().chats[0].is_favourite);
+                Err(CoreError::network("no"))
+            })
+            .await;
+        assert!(refused.is_err());
+        assert!(!pinned(&inbox).await);
+        inbox.change_flag(chat, Flag::Favourite, true, async { Ok(()) }).await.unwrap();
+        assert!(pinned(&inbox).await);
     }
 
     #[tokio::test]

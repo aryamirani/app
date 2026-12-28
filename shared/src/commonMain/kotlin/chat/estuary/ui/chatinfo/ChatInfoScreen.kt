@@ -121,7 +121,10 @@ interface ChatInfoNavigation {
 }
 
 @Composable
-fun chatInfoViewModel(chat: ChatRef) = coreViewModel(key = "chatinfo:${chat.accountId}:${chat.id}") { ChatInfoViewModel(it, chat) }
+fun chatInfoViewModel(chat: ChatRef): ChatInfoViewModel {
+    val app = LocalApp.current
+    return coreViewModel(key = "chatinfo:${chat.accountId}:${chat.id}") { ChatInfoViewModel(app, chat) }
+}
 
 /**
  * Chat info, one layout for both networks (WhatsApp's group info and Element X's room details):

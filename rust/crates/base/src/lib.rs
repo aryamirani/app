@@ -9,6 +9,7 @@
 //!   Kotlin by estuary-core (see `estuary_ffi`)
 //! - `error`     [`CoreError`], returned by every fallible call
 //! - `accounts`  the account registry: every signed-in account of every network
+//! - `instant`   showing a change before the server has it, and undoing it if refused
 //! - `networks`  the `Network` / `NetworkTimeline` traits each backend implements
 //! - `search`    full-text message search helpers shared by the networks
 //! - `store`     app-owned SQLite (the inbox index, WhatsApp messages, message indexes)
@@ -19,6 +20,7 @@
 pub mod accounts;
 pub mod api;
 pub mod error;
+pub mod instant;
 pub mod networks;
 pub mod og;
 pub mod redact;

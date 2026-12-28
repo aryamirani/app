@@ -1,14 +1,16 @@
 package chat.estuary.ui.chatinfo
 
 import chat.estuary.media.MediaTools
+import chat.estuary.ui.common.InstantSettings
+import chat.estuary.ui.common.with
 import androidx.lifecycle.ViewModel
 import androidx.lifecycle.viewModelScope
+import chat.estuary.app.AppServices
 import chat.estuary.core.ChatChange
 import chat.estuary.core.ChatDetails
 import chat.estuary.core.ChatMember
 import chat.estuary.core.ChatRef
 import chat.estuary.core.CoreException
-import chat.estuary.core.CoreHolder
 import chat.estuary.core.MemberAction
 import chat.estuary.core.userMessage
 import kotlinx.coroutines.Dispatchers
@@ -33,7 +35,9 @@ data class ChatInfoState(
 )
 
 /** One chat's info and settings, for the chat info screens (each has its own copy). */
-class ChatInfoViewModel(private val holder: CoreHolder, val chat: ChatRef) : ViewModel() {
+class ChatInfoViewModel(private val app: AppServices, val chat: ChatRef) : ViewModel() {
+    private val holder = app.core
+    private val instant = InstantSettings(app, "${chat.accountId}:${chat.id}")
     private val _state = MutableStateFlow(ChatInfoState())
     val state: StateFlow<ChatInfoState> = _state.asStateFlow()
 
@@ -48,8 +52,8 @@ class ChatInfoViewModel(private val holder: CoreHolder, val chat: ChatRef) : Vie
         viewModelScope.launch {
             try {
                 val core = holder.get()
-                val details = core.chatDetails(chat)
-                _state.update { it.copy(details = details, error = null) }
+                val details = instant.read { core.chatDetails(chat) }
+                _state.update { it.copy(details = details ?: it.details, error = null) }
                 val members = core.chatMembers(chat)
                 _state.update { it.copy(members = members) }
             } catch (e: CoreException) {
@@ -74,7 +78,12 @@ class ChatInfoViewModel(private val holder: CoreHolder, val chat: ChatRef) : Vie
         }
     }
 
-    fun change(change: ChatChange, done: String? = null) = act(done) { holder.get().changeChat(chat, change) }
+    fun change(change: ChatChange, done: String? = null) {
+        val changed = if (instant.on) _state.value.details?.with(change) else null
+        if (changed == null) return act(done) { holder.get().changeChat(chat, change) }
+        _state.update { it.copy(details = changed) }
+        instant.save(::reload) { holder.get().changeChat(chat, change) }
+    }
 
     fun member(userId: String, action: MemberAction, done: String? = null) =
         act(done) { holder.get().memberAction(chat, userId, action) }

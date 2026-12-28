@@ -91,7 +91,7 @@ class EstuaryApplication : Application(), SingletonImageLoader.Factory, AppServi
     override val appScope = CoroutineScope(SupervisorJob() + Dispatchers.Default)
 
     /** Set up with the app (not lazily): it follows which activity is in front from the start. */
-    override val platform: AndroidPlatform = AndroidPlatform(this, appScope)
+    override val platform: AndroidPlatform = AndroidPlatform(this, appScope) { title, text -> notifier.notifyProblem(title, text) }
 
     override val calls: CallLauncher by lazy { AndroidCalls(this, platform) }
 

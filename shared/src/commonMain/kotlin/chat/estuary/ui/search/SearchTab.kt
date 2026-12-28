@@ -87,6 +87,7 @@ import chat.estuary.ui.common.InitialsAvatar
 import chat.estuary.ui.common.LoadMoreEffect
 import chat.estuary.ui.common.coreViewModel
 import chat.estuary.ui.common.formatChatTimestamp
+import chat.estuary.ui.common.tellFailed
 import chat.estuary.ui.inbox.ChatOptionsSheet
 import chat.estuary.ui.inbox.ChatRow
 import chat.estuary.ui.inbox.SwipeActionsRow
@@ -615,7 +616,7 @@ private fun changeChat(app: AppServices, change: suspend EstuaryCore.() -> Unit)
         try {
             app.core.get().change()
         } catch (e: CoreException) {
-            withContext(Dispatchers.Main) { app.platform.toast(e.userMessage(), long = true) }
+            app.tellFailed(e)
         }
     }
 }

@@ -183,6 +183,8 @@ data class AppPrefs(
     val markForwarded: Boolean = true,
     /** Opening a chat with unread messages starts at the first unread one (else at the newest). */
     val jumpToUnread: Boolean = true,
+    /** Settings on a server show a change at once; if saving fails they go back, with a notification. */
+    val instantSettings: Boolean = true,
     /** Shared places show a small map (OpenStreetMap's tiles, fetched from its servers). */
     val mapPreviews: Boolean = true,
     /** How Matrix messages arrive while Estuary isn't open ([PushDelivery]). */
@@ -402,6 +404,7 @@ class AppPrefsStore(
             largeEmoji = bool("large_emoji", defaults.largeEmoji),
             markForwarded = bool("mark_forwarded", defaults.markForwarded),
             jumpToUnread = bool("jump_to_unread", defaults.jumpToUnread),
+            instantSettings = bool("instant_settings", defaults.instantSettings),
             mapPreviews = bool("map_previews", defaults.mapPreviews),
             pushDelivery = stored.getString("push_delivery")
                 ?.let { name -> PushDelivery.entries.firstOrNull { it.name == name } } ?: defaults.pushDelivery,
@@ -505,6 +508,7 @@ class AppPrefsStore(
         putBoolean("large_emoji", p.largeEmoji)
         putBoolean("mark_forwarded", p.markForwarded)
         putBoolean("jump_to_unread", p.jumpToUnread)
+        putBoolean("instant_settings", p.instantSettings)
         putBoolean("map_previews", p.mapPreviews)
         putString("push_delivery", p.pushDelivery.name)
         putString("auto_photos", p.autoDownloadPhotos.name)

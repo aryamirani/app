@@ -42,6 +42,7 @@ import androidx.compose.ui.text.style.TextAlign
 import androidx.compose.ui.unit.dp
 import androidx.lifecycle.compose.collectAsStateWithLifecycle
 import chat.estuary.ui.timeline.MessageText
+import kotlinx.coroutines.Dispatchers
 import chat.estuary.app.LocalApp
 import chat.estuary.core.ChannelDetails
 import chat.estuary.core.ChatRef
@@ -67,6 +68,8 @@ import chat.estuary.resources.channel_verified
 import chat.estuary.ui.common.AppPopup
 import chat.estuary.ui.common.InitialsAvatar
 import chat.estuary.ui.common.SheetDialog
+import chat.estuary.ui.common.changeNow
+import chat.estuary.ui.common.tellFailed
 import kotlinx.coroutines.launch
 import org.jetbrains.compose.resources.stringResource
 
@@ -106,10 +109,7 @@ fun ChannelBar(chat: ChatRef, muted: Boolean) {
                 modifier = Modifier.weight(1f),
             )
             TextButton(onClick = {
-                app.appScope.launch {
-                    runCatching { app.core.get().setMuted(chat, !muted) }
-                        .onFailure { app.platform.toast(it.userMessage(), long = true) }
-                }
+                app.changeNow { setMuted(chat, !muted) }
             }) {
                 Text(stringResource(if (muted) Res.string.channel_unmute else Res.string.channel_mute))
             }
@@ -281,10 +281,14 @@ fun ChannelInfoScreen(chat: ChatRef, onBack: () -> Unit, onLeft: () -> Unit, mod
                     Row(horizontalArrangement = Arrangement.spacedBy(8.dp, Alignment.CenterHorizontally), modifier = Modifier.fillMaxWidth()) {
                         muted?.let { isMuted ->
                             OutlinedButton(onClick = {
-                                scope.launch {
+                                if (app.prefs.current.instantSettings) muted = !isMuted
+                                app.appScope.launch(Dispatchers.Main) {
                                     runCatching { app.core.get().setMuted(chat, !isMuted) }
                                         .onSuccess { muted = !isMuted }
-                                        .onFailure { app.platform.toast(it.userMessage(), long = true) }
+                                        .onFailure {
+                                            muted = isMuted
+                                            app.tellFailed(it)
+                                        }
                                 }
                             }) { Text(stringResource(if (isMuted) Res.string.channel_unmute else Res.string.channel_mute)) }
                         }

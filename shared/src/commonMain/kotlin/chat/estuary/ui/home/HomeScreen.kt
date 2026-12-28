@@ -87,7 +87,7 @@ fun HomeScreen(
     notices: NoticeActions = NoticeActions(),
 ) {
     val app = LocalApp.current
-    val inbox = coreViewModel { InboxViewModel(it, app.prefs.prefs.map { prefs -> prefs.pinFavourites }) }
+    val inbox = coreViewModel { InboxViewModel(app, app.prefs.prefs.map { prefs -> prefs.pinFavourites }) }
     val inboxState by inbox.state.collectAsStateWithLifecycle()
     val core by produceState<EstuaryCore?>(null) { value = app.core.get() }
     // The tab the app opens on (Settings › Chat list › Start); back leads to it.

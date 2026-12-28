@@ -44,8 +44,9 @@ import androidx.compose.ui.unit.dp
 import androidx.lifecycle.ViewModel
 import androidx.lifecycle.compose.collectAsStateWithLifecycle
 import androidx.lifecycle.viewModelScope
+import chat.estuary.app.AppServices
+import chat.estuary.app.LocalApp
 import chat.estuary.core.CoreException
-import chat.estuary.core.CoreHolder
 import chat.estuary.core.DefaultNotificationMode
 import chat.estuary.core.MatrixNotificationSettings
 import chat.estuary.core.userMessage
@@ -53,6 +54,7 @@ import chat.estuary.ui.chatinfo.Card
 import chat.estuary.ui.chatinfo.ChoiceDialog
 import chat.estuary.ui.chatinfo.InfoRow
 import chat.estuary.ui.chatinfo.SwitchRow
+import chat.estuary.ui.common.InstantSettings
 import chat.estuary.ui.common.coreViewModel
 import kotlinx.coroutines.channels.Channel
 import kotlinx.coroutines.flow.Flow
@@ -72,7 +74,9 @@ data class NotificationSettingsState(
 )
 
 /** The notification settings (push rules) of Matrix account [accountId]. */
-class NotificationSettingsViewModel(private val holder: CoreHolder, private val accountId: String) : ViewModel() {
+class NotificationSettingsViewModel(private val app: AppServices, private val accountId: String) : ViewModel() {
+    private val holder = app.core
+    private val instant = InstantSettings(app, "notifications:$accountId")
     private val _state = MutableStateFlow(NotificationSettingsState())
     val state: StateFlow<NotificationSettingsState> = _state.asStateFlow()
 
@@ -86,8 +90,8 @@ class NotificationSettingsViewModel(private val holder: CoreHolder, private val 
     private fun reload() {
         viewModelScope.launch {
             try {
-                val settings = holder.get().matrixNotificationSettings(accountId)
-                _state.update { it.copy(settings = settings, error = null) }
+                val settings = instant.read { holder.get().matrixNotificationSettings(accountId) }
+                _state.update { it.copy(settings = settings ?: it.settings, error = null) }
             } catch (e: CoreException) {
                 _state.update { it.copy(error = e.userMessage()) }
             }
@@ -96,6 +100,10 @@ class NotificationSettingsViewModel(private val holder: CoreHolder, private val 
 
     /** Shows [optimistic] at once, runs [block], then reads the settings back. */
     private fun change(optimistic: (MatrixNotificationSettings) -> MatrixNotificationSettings, block: suspend () -> Unit) {
+        if (instant.on) {
+            _state.update { s -> s.copy(settings = s.settings?.let(optimistic)) }
+            return instant.save(::reload, block)
+        }
         if (_state.value.busy) return
         _state.update { s -> s.copy(busy = true, settings = s.settings?.let(optimistic)) }
         viewModelScope.launch {
@@ -139,7 +147,8 @@ class NotificationSettingsViewModel(private val holder: CoreHolder, private val 
 @OptIn(ExperimentalMaterial3Api::class)
 @Composable
 fun NotificationSettingsScreen(accountId: String, onBack: () -> Unit, modifier: Modifier = Modifier) {
-    val viewModel = coreViewModel(key = "notifications:$accountId") { NotificationSettingsViewModel(it, accountId) }
+    val app = LocalApp.current
+    val viewModel = coreViewModel(key = "notifications:$accountId") { NotificationSettingsViewModel(app, accountId) }
     val state by viewModel.state.collectAsStateWithLifecycle()
     val snackbar = remember { SnackbarHostState() }
     LaunchedEffect(viewModel) { viewModel.messages.collect { snackbar.showSnackbar(it) } }

@@ -4,6 +4,7 @@ import androidx.compose.runtime.getValue
 import androidx.compose.runtime.setValue
 import chat.estuary.app.LocalApp
 import chat.estuary.resources.*
+import chat.estuary.ui.common.InstantSettings
 import chat.estuary.ui.common.SheetDialog
 import androidx.compose.foundation.background
 import androidx.compose.foundation.clickable
@@ -363,13 +364,14 @@ fun PrivacyScreen(accountId: String, network: NetworkKind, onBack: () -> Unit) {
     var defaultTimer by remember { mutableStateOf<UInt?>(null) }
     var choosingTimer by remember { mutableStateOf(false) }
     var reload by remember { mutableIntStateOf(0) }
+    val instant = remember(accountId) { InstantSettings(app, "privacy:$accountId") }
     LaunchedEffect(reload) {
         val core = app.core.get()
         try {
-            prefs = core.accountPrefs(accountId)
+            instant.read { core.accountPrefs(accountId) }?.let { prefs = it }
             if (network == NetworkKind.WHATS_APP) {
-                settings = core.privacySettings(accountId)
-                defaultTimer = runCatching { core.whatsappDefaultTimer(accountId) }.getOrNull()
+                instant.read { core.privacySettings(accountId) }?.let { settings = it }
+                runCatching { instant.read { core.whatsappDefaultTimer(accountId) } }.getOrNull()?.let { defaultTimer = it }
             }
             blocked = core.blockedPeople(accountId)
         } catch (e: CoreException) {
@@ -387,6 +389,13 @@ fun PrivacyScreen(accountId: String, network: NetworkKind, onBack: () -> Unit) {
             reload++
         }
     }
+    /** [show] changes the screen at once, if the user wants that. */
+    fun set(show: () -> Unit, save: suspend () -> Unit) {
+        if (!instant.on) return run(save)
+        show()
+        instant.save({ reload++ }, save)
+    }
+    fun setPrefs(changed: AccountPrefs) = set({ prefs = changed }) { app.core.get().setAccountPrefs(accountId, changed) }
     SimpleScaffold(stringResource(Res.string.privacy_title), onBack, snackbar) { padding ->
         LazyColumn(contentPadding = padding) {
             item {
@@ -397,13 +406,13 @@ fun PrivacyScreen(accountId: String, network: NetworkKind, onBack: () -> Unit) {
                         stringResource(if (network == NetworkKind.MATRIX) Res.string.privacy_read_receipts_matrix else Res.string.privacy_read_receipts_wa),
                         current?.sendReadReceipts ?: true,
                         current != null,
-                    ) { on -> current?.let { run { app.core.get().setAccountPrefs(accountId, it.copy(sendReadReceipts = on)) } } }
+                    ) { on -> prefs?.let { setPrefs(it.copy(sendReadReceipts = on)) } }
                     SwitchRow(
                         stringResource(Res.string.privacy_typing),
                         stringResource(Res.string.privacy_typing_hint),
                         current?.sendTyping ?: true,
                         current != null,
-                    ) { on -> current?.let { run { app.core.get().setAccountPrefs(accountId, it.copy(sendTyping = on)) } } }
+                    ) { on -> prefs?.let { setPrefs(it.copy(sendTyping = on)) } }
                     if (network == NetworkKind.MATRIX) {
                         SwitchRow(
                             stringResource(Res.string.privacy_previews_encrypted),
@@ -474,7 +483,7 @@ fun PrivacyScreen(accountId: String, network: NetworkKind, onBack: () -> Unit) {
             onDismiss = { choosingTimer = false },
         ) { i ->
             choosingTimer = false
-            run { app.core.get().setWhatsappDefaultTimer(accountId, values[i]) }
+            set({ defaultTimer = values[i] }) { app.core.get().setWhatsappDefaultTimer(accountId, values[i]) }
         }
     }
     choosing?.let { setting ->
@@ -490,7 +499,9 @@ fun PrivacyScreen(accountId: String, network: NetworkKind, onBack: () -> Unit) {
                                 .fillMaxWidth()
                                 .selectable(selected = option == setting.value) {
                                     choosing = null
-                                    run { app.core.get().setPrivacy(accountId, setting.key, option) }
+                                    set({ settings = settings.map { if (it.key == setting.key) it.copy(value = option) else it } }) {
+                                        app.core.get().setPrivacy(accountId, setting.key, option)
+                                    }
                                 }
                                 .padding(vertical = 4.dp),
                         ) {

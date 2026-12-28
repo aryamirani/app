@@ -11,6 +11,7 @@ import chat.estuary.ui.common.ScaffoldPadding
 import chat.estuary.ui.common.ScaffoldTopPadding
 import chat.estuary.ui.common.UnreadFilterButton
 import chat.estuary.ui.common.arrowKeysMoveFocus
+import chat.estuary.ui.common.changeNow
 import chat.estuary.ui.status.StatusStrip
 import chat.estuary.ui.status.rememberStatuses
 import kotlinx.coroutines.flow.flowOf
@@ -113,6 +114,7 @@ import androidx.compose.material3.IconButton
 import androidx.compose.material.icons.filled.Check
 import androidx.compose.material.icons.filled.MoreVert
 import chat.estuary.ui.common.networkName
+import chat.estuary.ui.common.tellFailed
 import chat.estuary.ui.theme.EstuaryTheme
 import chat.estuary.core.CoreException
 import chat.estuary.core.ChatList
@@ -804,17 +806,8 @@ private fun MarkUnreadOption(chat: ChatSummary, onDismiss: () -> Unit) {
         colors = ListItemDefaults.colors(containerColor = Color.Transparent),
         modifier = Modifier.clickable {
             onDismiss()
-            app.appScope.launch {
-                val _ = runCatching {
-                    val core = app.core.get()
-                    if (unread) {
-                        // Shows as read at once; the receipts follow (both networks).
-                        core.markChatRead(chat.chat)
-                    } else {
-                        core.setMarkedUnread(chat.chat, true)
-                    }
-                }
-            }
+            // Read shows at once; the receipts follow (both networks).
+            app.changeNow { if (unread) markChatRead(chat.chat) else setMarkedUnread(chat.chat, true) }
         },
     ) { Text(stringResource(if (unread) Res.string.chat_option_mark_read else Res.string.chat_option_mark_unread)) }
 }
@@ -822,9 +815,7 @@ private fun MarkUnreadOption(chat: ChatSummary, onDismiss: () -> Unit) {
 /** Mute switch: asks the core for the current state, then changes it on the server / phone. */
 @Composable
 private fun MuteOption(chat: ChatSummary, whatsApp: Boolean) {
-    val platform = LocalApp.current.platform
     val app = LocalApp.current
-    val scope = androidx.compose.runtime.rememberCoroutineScope()
     var muted by androidx.compose.runtime.remember(chat.chat) { androidx.compose.runtime.mutableStateOf<Boolean?>(null) }
     androidx.compose.runtime.LaunchedEffect(chat.chat) {
         muted = try {
@@ -836,12 +827,14 @@ private fun MuteOption(chat: ChatSummary, whatsApp: Boolean) {
     val current = muted
     val toggle = {
         if (current != null) {
-            scope.launch {
+            if (app.prefs.current.instantSettings) muted = !current
+            app.appScope.launch(Dispatchers.Main) {
                 try {
                     app.core.get().setMuted(chat.chat, !current)
                     muted = !current
                 } catch (e: CoreException) {
-                    platform.toast(e.message.orEmpty())
+                    muted = current
+                    app.tellFailed(e)
                 }
             }
         }

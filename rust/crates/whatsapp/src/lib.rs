@@ -4151,8 +4151,18 @@ impl WhatsAppNetwork {
     /// read at once; the receipts go out in the background, now or after the next connect.
     /// (Channels: read here only, whatsapp-rust has no receipt for posts seen.)
     pub(crate) async fn mark_read(&self, chat: &str) -> Result<(), CoreError> {
+        let marked = self.store.chat(chat).await?.is_some_and(|row| row.marked_unread);
         self.store.mark_read(chat).await?;
         self.send_receipts_later();
+        // A chat marked unread has no receipt to send: the user's other devices are told apart.
+        if marked && let Some(this) = self.me.upgrade() {
+            let chat = chat.to_owned();
+            runtime::handle().spawn(async move {
+                if let Err(e) = this.set_marked_unread_impl(&chat, false).await {
+                    warn!("cannot clear a WhatsApp chat's unread mark on the phone: {e}");
+                }
+            });
+        }
         Ok(())
     }
 

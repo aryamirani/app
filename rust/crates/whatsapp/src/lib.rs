@@ -1754,7 +1754,7 @@ impl WhatsAppNetwork {
                 } else {
                     info.timestamp.as_millis()
                 };
-                self.note_timer(&chat, seconds, at_ms).await;
+                self.note_message_timer(&chat, seconds, at_ms).await;
             }
             Incoming::Ignore => {}
         }

@@ -3,6 +3,7 @@ package chat.estuary.ui.settings
 import androidx.compose.runtime.Composable
 import chat.estuary.prefs.AppPrefs
 import chat.estuary.prefs.AppPrefsStore
+import org.jetbrains.compose.resources.StringResource
 
 /**
  * Settings only some platforms have, drawn where the shared settings screens leave room for them
@@ -10,6 +11,9 @@ import chat.estuary.prefs.AppPrefsStore
  * Each draws nothing where the platform has no such setting.
  */
 interface PlatformSettings {
+    /** The rows shown here now, for Settings' search: on [section]'s page or (`null`) on Settings itself. */
+    fun searchable(section: PreferenceSection?, prefs: AppPrefs): List<StringResource> = emptyList()
+
     /** Over the main screen once: asks for what the platform needs to deliver messages. */
     @Composable
     fun StartupPrompts() {}

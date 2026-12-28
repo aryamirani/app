@@ -19,6 +19,7 @@ import chat.estuary.app.LocalApp
 import chat.estuary.resources.*
 import chat.estuary.ui.common.SheetDialog
 import chat.estuary.ui.settings.RoomPackPopup
+import chat.estuary.ui.settings.foundSetting
 
 import chat.estuary.notifications.ChatTarget
 import androidx.compose.foundation.clickable
@@ -761,7 +762,7 @@ fun Card(title: String?, content: @Composable () -> Unit) {
                 title,
                 style = MaterialTheme.typography.titleSmall,
                 color = MaterialTheme.colorScheme.primary,
-                modifier = Modifier.padding(start = 12.dp, bottom = 6.dp, top = 8.dp),
+                modifier = Modifier.foundSetting(title).padding(start = 12.dp, bottom = 6.dp, top = 8.dp),
             )
         }
         Surface(shape = RoundedCornerShape(24.dp), color = MaterialTheme.colorScheme.surfaceContainer) {
@@ -789,7 +790,7 @@ fun InfoRow(
             else -> null
         },
         colors = ListItemDefaults.colors(containerColor = Color.Transparent),
-        modifier = if (onClick != null && enabled) Modifier.clickable(onClick = onClick) else Modifier,
+        modifier = Modifier.foundSetting(title).then(if (onClick != null && enabled) Modifier.clickable(onClick = onClick) else Modifier),
     ) {
         Text(title, color = if (enabled) color else color.copy(alpha = 0.5f))
     }
@@ -801,7 +802,7 @@ fun SwitchRow(title: String, subtitle: String?, checked: Boolean, enabled: Boole
         supportingContent = subtitle?.let { { Text(it) } },
         trailingContent = { Switch(checked = checked, onCheckedChange = onChange, enabled = enabled) },
         colors = ListItemDefaults.colors(containerColor = Color.Transparent),
-        modifier = Modifier.clickable(enabled = enabled) { onChange(!checked) },
+        modifier = Modifier.foundSetting(title).clickable(enabled = enabled) { onChange(!checked) },
     ) {
         Text(title)
     }

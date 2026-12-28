@@ -26,6 +26,7 @@ import androidx.compose.foundation.lazy.grid.GridItemSpan
 import androidx.compose.foundation.lazy.grid.LazyVerticalGrid
 import androidx.compose.foundation.lazy.grid.items
 import androidx.compose.foundation.lazy.items
+import androidx.compose.foundation.lazy.rememberLazyListState
 import androidx.compose.foundation.selection.selectable
 import androidx.compose.foundation.selection.toggleable
 import androidx.compose.foundation.shape.RoundedCornerShape
@@ -86,6 +87,7 @@ import chat.estuary.ui.media.MediaLoad
 import chat.estuary.ui.media.PdfListPreview
 import chat.estuary.ui.media.formatSize
 import chat.estuary.ui.media.rememberTile
+import chat.estuary.ui.settings.SeekFoundSetting
 import chat.estuary.ui.timeline.PreviewPrefs
 import kotlinx.coroutines.launch
 import org.jetbrains.compose.resources.pluralStringResource
@@ -397,8 +399,10 @@ fun PrivacyScreen(accountId: String, network: NetworkKind, onBack: () -> Unit) {
             reload++
         }
     }
+    val list = rememberLazyListState()
+    SeekFoundSetting(list, loaded = blocked != null)
     SimpleScaffold(stringResource(Res.string.privacy_title), onBack, snackbar) { padding ->
-        LazyColumn(contentPadding = padding) {
+        LazyColumn(state = list, contentPadding = padding) {
             item {
                 Card(stringResource(Res.string.privacy_section_activity)) {
                     val current = prefs

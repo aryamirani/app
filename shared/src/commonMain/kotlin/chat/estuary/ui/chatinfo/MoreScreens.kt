@@ -1,5 +1,6 @@
 package chat.estuary.ui.chatinfo
 
+import chat.estuary.ui.common.LruCache
 import androidx.compose.runtime.getValue
 import androidx.compose.runtime.setValue
 import chat.estuary.app.LocalApp
@@ -345,6 +346,11 @@ fun ThreadsScreen(chat: ChatRef, onBack: () -> Unit, onOpenThread: (String) -> U
 
 // --- Privacy -----------------------------------------------------------------------------
 
+private class LastPrivacy(val settings: List<PrivacySetting>, val timer: UInt?, val blocked: List<BlockedPerson>)
+
+/** Accounts' privacy as last read: shown while it's read again. Main thread. */
+private val lastPrivacy = LruCache<String, LastPrivacy>(16)
+
 /**
  * One account's privacy: read receipts and typing; WhatsApp's who-sees-what settings; link
  * previews in encrypted Matrix rooms; and the people blocked.
@@ -355,12 +361,13 @@ fun PrivacyScreen(accountId: String, network: NetworkKind, onBack: () -> Unit) {
     val scope = rememberCoroutineScope()
     val snackbar = remember { SnackbarHostState() }
     var prefs by remember { mutableStateOf<AccountPrefs?>(null) }
-    var settings by remember { mutableStateOf<List<PrivacySetting>>(emptyList()) }
-    var blocked by remember { mutableStateOf<List<BlockedPerson>?>(null) }
+    val last = remember { lastPrivacy[accountId] }
+    var settings by remember { mutableStateOf(last?.settings.orEmpty()) }
+    var blocked by remember { mutableStateOf(last?.blocked) }
     var choosing by remember { mutableStateOf<PrivacySetting?>(null) }
     var previews by remember { mutableStateOf(PreviewPrefs.inEncrypted(app)) }
     // WhatsApp: the timer new chats start with (seconds; 0 = off), and its dialog.
-    var defaultTimer by remember { mutableStateOf<UInt?>(null) }
+    var defaultTimer by remember { mutableStateOf(last?.timer) }
     var choosingTimer by remember { mutableStateOf(false) }
     var reload by remember { mutableIntStateOf(0) }
     LaunchedEffect(reload) {
@@ -371,7 +378,9 @@ fun PrivacyScreen(accountId: String, network: NetworkKind, onBack: () -> Unit) {
                 settings = core.privacySettings(accountId)
                 defaultTimer = runCatching { core.whatsappDefaultTimer(accountId) }.getOrNull()
             }
-            blocked = core.blockedPeople(accountId)
+            val people = core.blockedPeople(accountId)
+            blocked = people
+            lastPrivacy.put(accountId, LastPrivacy(settings, defaultTimer, people))
         } catch (e: CoreException) {
             snackbar.showSnackbar(e.userMessage())
             if (blocked == null) blocked = emptyList()

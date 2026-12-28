@@ -1,5 +1,7 @@
 package chat.estuary.ui.chatinfo
 
+import chat.estuary.ui.common.lastOwnProfile
+import chat.estuary.ui.common.ownProfile
 import chat.estuary.platform.rememberMediaPicker
 import androidx.compose.runtime.getValue
 import androidx.compose.runtime.setValue
@@ -266,16 +268,17 @@ fun ProfileScreen(accountId: String, network: NetworkKind, onBack: () -> Unit, m
     val app = LocalApp.current
     val scope = rememberCoroutineScope()
     val snackbar = remember { SnackbarHostState() }
-    var profile by remember { mutableStateOf<OwnProfile?>(null) }
-    var name by remember { mutableStateOf("") }
-    var about by remember { mutableStateOf("") }
+    var profile by remember { mutableStateOf(lastOwnProfile(accountId)) }
+    var name by remember { mutableStateOf(profile?.name.orEmpty()) }
+    var about by remember { mutableStateOf(profile?.about.orEmpty()) }
     var busy by remember { mutableStateOf(false) }
     val reload: suspend () -> Unit = {
         try {
-            val p = app.core.get().ownProfile(accountId)
+            val p = app.ownProfile(accountId)
+            // What the user typed meanwhile stays.
+            if (name == profile?.name.orEmpty()) name = p.name.orEmpty()
+            if (about == profile?.about.orEmpty()) about = p.about.orEmpty()
             profile = p
-            name = p.name.orEmpty()
-            about = p.about.orEmpty()
         } catch (e: CoreException) {
             snackbar.showSnackbar(e.userMessage())
         }

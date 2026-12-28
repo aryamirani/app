@@ -1,6 +1,5 @@
 package chat.estuary.ui.home
 
-import chat.estuary.core.ConnectionState
 import chat.estuary.core.CoreException
 import chat.estuary.ui.common.ownProfile
 import chat.estuary.ui.theme.LocalAppearance
@@ -52,6 +51,7 @@ import androidx.lifecycle.compose.collectAsStateWithLifecycle
 import chat.estuary.core.EstuaryCore
 import chat.estuary.core.ChatRef
 import chat.estuary.core.ChatSummary
+import chat.estuary.core.ConnectionState
 import chat.estuary.prefs.StartTab
 import chat.estuary.ui.common.coreViewModel
 import chat.estuary.ui.inbox.ChatsTab

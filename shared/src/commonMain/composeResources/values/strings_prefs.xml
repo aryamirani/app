@@ -194,4 +194,7 @@
     <string name="storage_kind_audio">Audio</string>
     <string name="storage_kind_documents">Documents</string>
     <string name="storage_kind_other">Other</string>
+    <string name="prefs_instant_settings">Show changes instantly</string>
+    <string name="prefs_instant_settings_summary">Settings, and read, pinned, muted and archived chats, change right away and are saved in the background. If one can't be saved, it's undone and you get a notification</string>
+    <string name="instant_settings_failed">A change couldn't be saved</string>
 </resources>

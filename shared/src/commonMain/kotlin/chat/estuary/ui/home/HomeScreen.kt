@@ -90,7 +90,7 @@ fun HomeScreen(
     notices: NoticeActions = NoticeActions(),
 ) {
     val app = LocalApp.current
-    val inbox = coreViewModel { InboxViewModel(it, app.prefs.prefs.map { prefs -> prefs.pinFavourites }) }
+    val inbox = coreViewModel { InboxViewModel(app, app.prefs.prefs.map { prefs -> prefs.pinFavourites }) }
     val inboxState by inbox.state.collectAsStateWithLifecycle()
     // The user's own profiles, ready for Settings (again once an account connects).
     LaunchedEffect(inboxState.accounts.filter { it.connection == ConnectionState.Connected }.map { it.id }) {

@@ -38,6 +38,7 @@ use std::{
     time::{Duration, Instant},
 };
 
+use estuary_base::instant;
 use futures_util::StreamExt;
 use tokio::{sync::OnceCell, time::MissedTickBehavior};
 
@@ -57,6 +58,7 @@ pub use self::{
     timeline::ChatTimeline,
     whatsapp_link::WhatsAppLink,
 };
+use crate::inbox::Flag;
 use crate::{
     accounts::{AccountRegistry, Backend},
     error::CoreError,
@@ -368,11 +370,10 @@ impl EstuaryCore {
     pub async fn set_favourite(&self, chat: ChatRef, favourite: bool) -> Result<(), CoreError> {
         let shared = self.shared.clone();
         runtime::run(async move {
-            shared
-                .accounts
-                .get(&chat.account_id)?
-                .set_favourite(&chat.id, favourite)
-                .await
+            let network = shared.accounts.get(&chat.account_id)?;
+            let id = chat.id.clone();
+            let send = async move { network.set_favourite(&id, favourite).await };
+            shared.inbox.change_flag(chat, Flag::Favourite, favourite, send).await
         })
         .await
     }
@@ -498,11 +499,10 @@ impl EstuaryCore {
     pub async fn set_low_priority(&self, chat: ChatRef, low: bool) -> Result<(), CoreError> {
         let shared = self.shared.clone();
         runtime::run(async move {
-            shared
-                .accounts
-                .get(&chat.account_id)?
-                .set_low_priority(&chat.id, low)
-                .await
+            let network = shared.accounts.get(&chat.account_id)?;
+            let id = chat.id.clone();
+            let send = async move { network.set_low_priority(&id, low).await };
+            shared.inbox.change_flag(chat, Flag::LowPriority, low, send).await
         })
         .await
     }
@@ -945,8 +945,16 @@ impl EstuaryCore {
     pub async fn mark_chat_read(&self, chat: ChatRef) -> Result<(), CoreError> {
         let shared = self.shared.clone();
         runtime::run(async move {
-            shared.accounts.get(&chat.account_id)?.mark_chat_read(&chat.id).await?;
-            shared.inbox.mark_read(chat).await
+            let network = shared.accounts.get(&chat.account_id)?;
+            if !instant::on() {
+                network.mark_chat_read(&chat.id).await?;
+                return shared.inbox.mark_read(chat).await;
+            }
+            shared.inbox.mark_read(chat.clone()).await?;
+            let id = chat.id.clone();
+            // After an earlier "mark as unread" that's still being sent, so that one can't win.
+            let send = async move { network.mark_chat_read(&id).await };
+            shared.inbox.change_flag(chat, Flag::MarkedUnread, false, send).await
         })
         .await
     }
@@ -955,11 +963,10 @@ impl EstuaryCore {
     pub async fn set_marked_unread(&self, chat: ChatRef, unread: bool) -> Result<(), CoreError> {
         let shared = self.shared.clone();
         runtime::run(async move {
-            shared
-                .accounts
-                .get(&chat.account_id)?
-                .set_marked_unread(&chat.id, unread)
-                .await
+            let network = shared.accounts.get(&chat.account_id)?;
+            let id = chat.id.clone();
+            let send = async move { network.set_marked_unread(&id, unread).await };
+            shared.inbox.change_flag(chat, Flag::MarkedUnread, unread, send).await
         })
         .await
     }
@@ -1328,11 +1335,10 @@ impl EstuaryCore {
     pub async fn set_muted(&self, chat: ChatRef, muted: bool) -> Result<(), CoreError> {
         let shared = self.shared.clone();
         runtime::run(async move {
-            shared
-                .accounts
-                .get(&chat.account_id)?
-                .set_muted(&chat.id, muted)
-                .await
+            let network = shared.accounts.get(&chat.account_id)?;
+            let id = chat.id.clone();
+            let send = async move { network.set_muted(&id, muted).await };
+            shared.inbox.change_flag(chat, Flag::Muted, muted, send).await
         })
         .await
     }

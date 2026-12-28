@@ -49,7 +49,12 @@ import java.lang.ref.WeakReference
  * [Platform] on Android. Apps (share sheet, …) open over the activity in front, so they stay in
  * the app's task; toasts and the clipboard need only the application.
  */
-class AndroidPlatform(private val app: Application, private val scope: CoroutineScope) : Platform {
+class AndroidPlatform(
+    private val app: Application,
+    private val scope: CoroutineScope,
+    /** Posts a notification; `false` when they're off. */
+    private val postNotification: (title: String, text: String) -> Boolean,
+) : Platform {
     override val systemName: String =
         "Android ${android.os.Build.VERSION.RELEASE} (${android.os.Build.MANUFACTURER} ${android.os.Build.MODEL})"
 
@@ -163,6 +168,12 @@ class AndroidPlatform(private val app: Application, private val scope: Coroutine
             override fun onActivitySaveInstanceState(activity: Activity, outState: Bundle) = Unit
             override fun onActivityDestroyed(activity: Activity) = Unit
         })
+    }
+
+    override fun notify(title: UiText, text: UiText) {
+        scope.launch {
+            if (!postNotification(title.load(), text.load())) super.notify(title, text)
+        }
     }
 
     override fun toast(text: UiText, long: Boolean) {

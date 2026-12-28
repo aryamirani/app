@@ -2,6 +2,7 @@ package chat.estuary.ui.inbox
 
 import androidx.lifecycle.ViewModel
 import androidx.lifecycle.viewModelScope
+import chat.estuary.app.AppServices
 import chat.estuary.core.Account
 import chat.estuary.core.ChatKind
 import chat.estuary.core.ChatList
@@ -16,6 +17,7 @@ import chat.estuary.core.InboxQuery
 import chat.estuary.core.NetworkKind
 import chat.estuary.core.inboxFlow
 import chat.estuary.core.userMessage
+import chat.estuary.ui.common.changeNow
 import kotlinx.coroutines.ExperimentalCoroutinesApi
 import kotlinx.coroutines.channels.Channel
 import kotlinx.coroutines.flow.Flow
@@ -113,7 +115,9 @@ data class InboxUiState(
 
 /** [favouritesFirst]: Settings › Chat list › Favourites at the top. */
 @OptIn(ExperimentalCoroutinesApi::class)
-class InboxViewModel(private val holder: CoreHolder, favouritesFirst: Flow<Boolean>) : ViewModel() {
+class InboxViewModel(private val app: AppServices, favouritesFirst: Flow<Boolean>) : ViewModel() {
+
+    private val holder: CoreHolder = app.core
 
     private val filters = MutableStateFlow<List<ChatFilter>>(emptyList())
     private val account = MutableStateFlow<String?>(null)
@@ -218,24 +222,10 @@ class InboxViewModel(private val holder: CoreHolder, favouritesFirst: Flow<Boole
     }
 
     /** Favourite (Matrix tag / WhatsApp pin) on or off. */
-    fun setFavourite(chat: ChatSummary, favourite: Boolean) = launchAction {
-        holder.get().setFavourite(chat.chat, favourite)
-    }
+    fun setFavourite(chat: ChatSummary, favourite: Boolean) = app.changeNow { setFavourite(chat.chat, favourite) }
 
     /** Low priority (Matrix tag / WhatsApp archive) on or off. */
-    fun setLowPriority(chat: ChatSummary, low: Boolean) = launchAction {
-        holder.get().setLowPriority(chat.chat, low)
-    }
-
-    private fun launchAction(action: suspend () -> Unit) {
-        viewModelScope.launch {
-            try {
-                action()
-            } catch (e: CoreException) {
-                _messages.send(e.userMessage())
-            }
-        }
-    }
+    fun setLowPriority(chat: ChatSummary, low: Boolean) = app.changeNow { setLowPriority(chat.chat, low) }
 
     /** Loads the next page, once the current one has arrived. */
     fun loadMore() {

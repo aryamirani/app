@@ -78,7 +78,7 @@ private fun appearanceRows(mouse: Boolean) = listOfNotNull(
 private fun rows(section: PreferenceSection, prefs: AppPrefs) = when (section) {
     PreferenceSection.Messages -> listOfNotNull(
         Res.string.prefs_enter_sends, Res.string.prefs_room_events, Res.string.prefs_large_emoji, Res.string.prefs_mark_forwarded,
-        Res.string.prefs_jump_to_unread, Res.string.prefs_map_previews, Res.string.prefs_unsupported_whatsapp, Res.string.prefs_unsupported_matrix,
+        Res.string.prefs_jump_to_unread, Res.string.prefs_instant_settings, Res.string.prefs_map_previews, Res.string.prefs_unsupported_whatsapp, Res.string.prefs_unsupported_matrix,
         Res.string.prefs_hide_widget_data.takeIf { prefs.showUnsupportedMatrix }, Res.string.prefs_hidden_types.takeIf { prefs.showUnsupportedMatrix },
     )
     PreferenceSection.ChatList -> listOf(

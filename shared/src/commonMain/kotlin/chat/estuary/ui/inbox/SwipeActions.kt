@@ -6,6 +6,7 @@ import org.jetbrains.compose.resources.StringResource
 import org.jetbrains.compose.resources.DrawableResource
 import org.jetbrains.compose.resources.painterResource
 import chat.estuary.resources.*
+import chat.estuary.ui.common.changeNow
 import androidx.compose.animation.core.Animatable
 import androidx.compose.foundation.background
 import androidx.compose.foundation.gestures.detectHorizontalDragGestures
@@ -177,22 +178,10 @@ fun runSwipeAction(
         SwipeAction.None -> Unit
         SwipeAction.Archive -> onSetLowPriority(chat, !chat.isLowPriority)
         SwipeAction.Pin -> onSetFavourite(chat, !chat.isFavourite)
-        SwipeAction.ReadUnread -> app.appScope.launch {
-            val _ = runCatching {
-                val core = app.core.get()
-                if (chat.isMarkedUnread || chat.unreadCount > 0u) {
-                    core.markChatRead(chat.chat)
-                } else {
-                    core.setMarkedUnread(chat.chat, true)
-                }
-            }
+        SwipeAction.ReadUnread -> app.changeNow {
+            if (chat.isMarkedUnread || chat.unreadCount > 0u) markChatRead(chat.chat) else setMarkedUnread(chat.chat, true)
         }
-        SwipeAction.Mute -> app.appScope.launch {
-            val _ = runCatching {
-                val core = app.core.get()
-                core.setMuted(chat.chat, !core.isMuted(chat.chat))
-            }
-        }
+        SwipeAction.Mute -> app.changeNow { setMuted(chat.chat, !chat.isMuted) }
         SwipeAction.Call -> app.calls.start(chat.chat, chat.name, chat.isDirect, video = false)
     }
 }

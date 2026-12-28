@@ -6,7 +6,8 @@ import chat.estuary.prefs.AppPrefs
  * The preferences the core itself follows, rather than the UI: whether links sent on WhatsApp get
  * a preview, whether WhatsApp's Status and Channels are kept and fetched at all, whether
  * clearing and deleting WhatsApp chats go between Estuary and the phone, and the kinds of Matrix
- * messages left out of chats (what their types start with).
+ * messages left out of chats (what their types start with), and whether changes show before the
+ * server has them.
  */
 internal data class CorePrefs(
     val sendLinkPreviews: Boolean,
@@ -14,6 +15,7 @@ internal data class CorePrefs(
     val whatsAppChannels: Boolean,
     val whatsAppSyncDeletes: Boolean,
     val hiddenEventTypes: List<String>,
+    val instantChanges: Boolean,
 ) {
     constructor(prefs: AppPrefs) : this(
         prefs.sendLinkPreviews,
@@ -21,6 +23,7 @@ internal data class CorePrefs(
         prefs.whatsAppChannels,
         prefs.whatsAppSyncDeletes,
         prefs.hiddenEventTypes,
+        prefs.instantSettings,
     )
 }
 
@@ -30,4 +33,5 @@ internal fun EstuaryCore.applyPrefs(prefs: CorePrefs) {
     setWhatsappUpdates(prefs.whatsAppStatus, prefs.whatsAppChannels)
     setWhatsappSyncDeletes(prefs.whatsAppSyncDeletes)
     matrixSetHiddenEventTypes(prefs.hiddenEventTypes)
+    setInstantChanges(prefs.instantChanges)
 }

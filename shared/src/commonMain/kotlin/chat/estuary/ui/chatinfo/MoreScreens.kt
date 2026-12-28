@@ -93,6 +93,7 @@ import chat.estuary.ui.timeline.PreviewPrefs
 import kotlinx.coroutines.launch
 import org.jetbrains.compose.resources.pluralStringResource
 import org.jetbrains.compose.resources.stringResource
+import chat.estuary.ui.common.InstantSettings
 
 @OptIn(ExperimentalMaterial3Api::class)
 @Composable
@@ -382,13 +383,14 @@ fun PrivacyScreen(accountId: String, network: NetworkKind, onBack: () -> Unit) {
     var defaultTimer by remember { mutableStateOf(last?.timer) }
     var choosingTimer by remember { mutableStateOf(false) }
     var reload by remember { mutableIntStateOf(0) }
+    val instant = remember(accountId) { InstantSettings(app, "privacy:$accountId") }
     LaunchedEffect(reload) {
         val core = app.core.get()
         try {
-            prefs = core.accountPrefs(accountId)
+            instant.read { core.accountPrefs(accountId) }?.let { prefs = it }
             if (network == NetworkKind.WHATS_APP) {
-                settings = core.privacySettings(accountId)
-                defaultTimer = runCatching { core.whatsappDefaultTimer(accountId) }.getOrNull()
+                instant.read { core.privacySettings(accountId) }?.let { settings = it }
+                runCatching { instant.read { core.whatsappDefaultTimer(accountId) } }.getOrNull()?.let { defaultTimer = it }
             }
             val people = core.blockedPeople(accountId)
             blocked = people
@@ -408,6 +410,15 @@ fun PrivacyScreen(accountId: String, network: NetworkKind, onBack: () -> Unit) {
             reload++
         }
     }
+    /** [show] changes the screen at once, if the user wants that. */
+    fun set(show: () -> Unit, save: suspend () -> Unit) {
+        if (!instant.on) return run(save)
+        show()
+        instant.save({ reload++ }, save)
+    }
+    fun setChoice(key: PrivacyKey, choice: PrivacyChoice, save: suspend () -> Unit) =
+        set({ settings = settings.map { if (it.key == key) it.copy(value = choice) else it } }, save)
+    fun setPrefs(changed: AccountPrefs) = set({ prefs = changed }) { app.core.get().setAccountPrefs(accountId, changed) }
     val list = rememberLazyListState()
     SeekFoundSetting(list, loaded = blocked != null)
     SimpleScaffold(stringResource(Res.string.privacy_title), onBack, snackbar) { padding ->
@@ -420,13 +431,13 @@ fun PrivacyScreen(accountId: String, network: NetworkKind, onBack: () -> Unit) {
                         stringResource(if (network == NetworkKind.MATRIX) Res.string.privacy_read_receipts_matrix else Res.string.privacy_read_receipts_wa),
                         current?.sendReadReceipts ?: true,
                         current != null,
-                    ) { on -> current?.let { run { app.core.get().setAccountPrefs(accountId, it.copy(sendReadReceipts = on)) } } }
+                    ) { on -> prefs?.let { setPrefs(it.copy(sendReadReceipts = on)) } }
                     SwitchRow(
                         stringResource(Res.string.privacy_typing),
                         stringResource(Res.string.privacy_typing_hint),
                         current?.sendTyping ?: true,
                         current != null,
-                    ) { on -> current?.let { run { app.core.get().setAccountPrefs(accountId, it.copy(sendTyping = on)) } } }
+                    ) { on -> prefs?.let { setPrefs(it.copy(sendTyping = on)) } }
                     if (network == NetworkKind.MATRIX) {
                         SwitchRow(
                             stringResource(Res.string.privacy_previews_encrypted),
@@ -497,7 +508,7 @@ fun PrivacyScreen(accountId: String, network: NetworkKind, onBack: () -> Unit) {
             onDismiss = { choosingTimer = false },
         ) { i ->
             choosingTimer = false
-            run { app.core.get().setWhatsappDefaultTimer(accountId, values[i]) }
+            set({ defaultTimer = values[i] }) { app.core.get().setWhatsappDefaultTimer(accountId, values[i]) }
         }
     }
     choosing?.let { setting ->
@@ -516,7 +527,7 @@ fun PrivacyScreen(accountId: String, network: NetworkKind, onBack: () -> Unit) {
                                     if (option == PrivacyChoice.CONTACTS_EXCEPT) {
                                         excepting = setting.key
                                     } else {
-                                        run { app.core.get().setPrivacy(accountId, setting.key, option) }
+                                        setChoice(setting.key, option) { app.core.get().setPrivacy(accountId, setting.key, option) }
                                     }
                                 }
                                 .padding(vertical = 4.dp),
@@ -534,7 +545,7 @@ fun PrivacyScreen(accountId: String, network: NetworkKind, onBack: () -> Unit) {
     excepting?.let { key ->
         ExceptDialog(accountId, key, onDismiss = { excepting = null }) { userIds ->
             excepting = null
-            run { app.core.get().setPrivacyExceptions(accountId, key, userIds) }
+            setChoice(key, PrivacyChoice.CONTACTS_EXCEPT) { app.core.get().setPrivacyExceptions(accountId, key, userIds) }
         }
     }
 }

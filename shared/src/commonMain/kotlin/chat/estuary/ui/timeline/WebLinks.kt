@@ -18,11 +18,12 @@ internal fun isWebAddress(url: String): Boolean =
  * also common file types (`main.rs`, `notes.md`, `setup.py`) count only with a path after them,
  * and word-like new endings (`.world`, `.live`) only in lower case, so a missing space after a
  * full stop ("the end.Today") isn't a link. Addresses in emails and Matrix IDs
- * (`alice@example.com`, `@alice:example.org`) aren't taken apart.
+ * (`alice@example.com`, `@alice:example.org`) aren't taken apart. [all]: also links with any
+ * other scheme, for other apps and files (`spotify://…`).
  */
-fun findWebLinks(text: String): List<WebLink> {
+fun findWebLinks(text: String, all: Boolean = false): List<WebLink> {
     val links = ArrayList<WebLink>()
-    for (match in URL.findAll(text)) {
+    for (match in (if (all) ANY_URL else URL).findAll(text)) {
         val raw = match.value
         val url = if (raw.startsWith("www.", ignoreCase = true)) "https://$raw" else raw
         links += WebLink(match.range, raw, url)
@@ -53,6 +54,9 @@ private fun isLinkableTld(tld: String, hasPath: Boolean): Boolean {
 
 /** Web links with a scheme or `www.`, without trailing punctuation. */
 private val URL = Regex("""\b(?:https?://|www\.)[^\s<>"]+[^\s<>"'.,;:!?)\]}]""", RegexOption.IGNORE_CASE)
+
+/** As [URL], with any scheme. */
+private val ANY_URL = Regex("""\b(?:[a-z][a-z0-9+.-]*://|www\.)[^\s<>"]+[^\s<>"'.,;:!?)\]}]""", RegexOption.IGNORE_CASE)
 
 /**
  * `label.label.tld[:port][/path]`, not inside a longer word, email address, path or Matrix ID.

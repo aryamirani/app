@@ -16,6 +16,8 @@ import androidx.compose.ui.graphics.Color
 import androidx.compose.ui.platform.LocalUriHandler
 import androidx.compose.ui.text.AnnotatedString
 import androidx.compose.ui.text.LinkAnnotation
+import androidx.lifecycle.compose.collectAsStateWithLifecycle
+import chat.estuary.prefs.LinksShown
 import androidx.compose.ui.text.LinkInteractionListener
 import androidx.compose.ui.text.SpanStyle
 import androidx.compose.ui.text.TextLinkStyles
@@ -77,9 +79,11 @@ fun MessageText(
         messageFrom = stringResource(Res.string.link_pill_message_from),
         withExcerpt = stringResource(Res.string.link_pill_excerpt),
     )
-    val parsed = remember(text, html, matrixLinks != null, chat != null, whatsAppChat != null) {
-        val key = ParsedKey(text, html, pillify = matrixLinks != null, matrixChat = chat != null, whatsApp = whatsAppChat != null)
-        parsedMessages[key] ?: parseLinks(text, html, key.pillify, key.matrixChat, key.whatsApp).also { parsedMessages.put(key, it) }
+    val prefs by app.prefs.prefs.collectAsStateWithLifecycle()
+    val linksShown = prefs.linksShown
+    val parsed = remember(text, html, matrixLinks != null, chat != null, whatsAppChat != null, linksShown) {
+        val key = ParsedKey(text, html, pillify = matrixLinks != null, matrixChat = chat != null, whatsApp = whatsAppChat != null, allLinks = linksShown == LinksShown.All)
+        parsedMessages[key] ?: parseLinks(text, html, key.pillify, key.matrixChat, key.whatsApp, key.allLinks).also { parsedMessages.put(key, it) }
     }
     if (chat != null && parsed.sources.isNotEmpty()) {
         LaunchedEffect(parsed, chat) {
@@ -105,7 +109,7 @@ fun MessageText(
     }
     // Estuary's own font has no emoji, so they already come from the emoji font.
     val emojiFont = if (LocalAppearance.current.systemFont) systemEmojiFont else null
-    val annotated = remember(parsed, pills, linkColor, prefix, matrixLinks, whatsAppChat, quoteColor, emojiFont) {
+    val annotated = remember(parsed, pills, linkColor, prefix, matrixLinks, whatsAppChat, quoteColor, emojiFont, linksShown) {
         val styles = LinkStyles(
             web = TextLinkStyles(SpanStyle(color = linkColor, textDecoration = TextDecoration.Underline)),
             id = TextLinkStyles(SpanStyle(color = linkColor, fontWeight = FontWeight.Medium)),
@@ -133,7 +137,8 @@ fun MessageText(
         } else {
             linkify(text, parsed.tokens, pills, styles, matrixLinks != null, open)
         }
-        val quoted = body.withQuotes(quoteColor)
+        val linked = if (linksShown == LinksShown.None) body.flatMapAnnotations { if (it.item is LinkAnnotation.Url) emptyList() else listOf(it) } else body
+        val quoted = linked.withQuotes(quoteColor)
         (if (prefix.isEmpty()) quoted else AnnotatedString(prefix) + quoted).withEmojiFont(emojiFont)
     }
     val accountId = chat?.accountId ?: whatsAppChat?.accountId
@@ -416,7 +421,7 @@ private class PillAnchor(
 private val AnnotatedString.hasLinks: Boolean get() = hasLinkAnnotations(0, length)
 
 /** What [parseLinks] read, by what it was given: a message scrolled back to isn't read again. */
-private data class ParsedKey(val text: String, val html: String?, val pillify: Boolean, val matrixChat: Boolean, val whatsApp: Boolean)
+private data class ParsedKey(val text: String, val html: String?, val pillify: Boolean, val matrixChat: Boolean, val whatsApp: Boolean, val allLinks: Boolean)
 
 private val parsedMessages = LruCache<ParsedKey, ParsedLinks>(300)
 
@@ -442,20 +447,21 @@ private class ParsedLinks(
 /**
  * [pillify]: show Matrix links as pills. [matrixChat]: the message is in a Matrix chat, where
  * Matrix IDs written out become pills too once found, and custom emoji show as pictures.
- * [whatsApp]: the message is in a WhatsApp chat, where mentions show as pills.
+ * [whatsApp]: the message is in a WhatsApp chat, where mentions show as pills. [allLinks]: as
+ * [findWebLinks]' `all`.
  */
-private fun parseLinks(text: String, html: String?, pillify: Boolean, matrixChat: Boolean, whatsApp: Boolean): ParsedLinks {
+private fun parseLinks(text: String, html: String?, pillify: Boolean, matrixChat: Boolean, whatsApp: Boolean, allLinks: Boolean): ParsedLinks {
     if (html != null && !onlyLines(html, text)) {
         val (withEmoji, emoji) = if (matrixChat) markEmoji(html) else html to emptyList()
         // Quotes are marked first, so the pills' and links' places are found in the final HTML.
-        val prepared = markHtmlQuotes(autolinkHtml(forAndroid(spaceParagraphs(softBreaksToBr(withEmoji))), written = pillify && matrixChat))
+        val prepared = markHtmlQuotes(autolinkHtml(forAndroid(spaceParagraphs(softBreaksToBr(withEmoji))), written = pillify && matrixChat, allLinks))
         if (whatsApp) {
             val mentions = mentionAnchors(prepared)
             return ParsedLinks(prepared, mentions.map { it.first }, emptyList(), emoji, mentions.map { it.second.pill() })
         }
         return ParsedLinks(prepared, if (pillify) pillAnchors(prepared) else emptyList(), emptyList(), emoji)
     }
-    return ParsedLinks(null, emptyList(), tokenize(text, pillify, written = pillify && matrixChat), emptyList())
+    return ParsedLinks(null, emptyList(), tokenize(text, pillify, written = pillify && matrixChat, allLinks), emptyList())
 }
 
 /**
@@ -464,7 +470,7 @@ private fun parseLinks(text: String, html: String?, pillify: Boolean, matrixChat
  * [written], Matrix IDs written out (`@person:server`, `#room:server`) become links too, marked
  * as such.
  */
-fun autolinkHtml(html: String, written: Boolean): String {
+fun autolinkHtml(html: String, written: Boolean, allLinks: Boolean = false): String {
     val out = StringBuilder(html.length + 64)
     var inLink = 0
     var inCode = 0
@@ -474,7 +480,7 @@ fun autolinkHtml(html: String, written: Boolean): String {
         if (inLink > 0 || inCode > 0) {
             out.append(part)
         } else {
-            out.append(autolinkText(part, written))
+            out.append(autolinkText(part, written, allLinks))
         }
     }
     for (tag in TAG.findAll(html)) {
@@ -496,8 +502,8 @@ fun autolinkHtml(html: String, written: Boolean): String {
 private val TAG_NAME = Regex("""^</?\s*([A-Za-z0-9]+)""")
 
 /** Web links (and with [written], Matrix IDs worth looking up) in a piece of HTML text, as `<a>`. */
-private fun autolinkText(part: String, written: Boolean): String {
-    val matches = linkMatches(part, ids = written)
+private fun autolinkText(part: String, written: Boolean, allLinks: Boolean): String {
+    val matches = linkMatches(part, ids = written, allLinks)
     if (matches.isEmpty()) return part
     val out = StringBuilder(part.length + 64 * matches.size)
     var at = 0
@@ -517,10 +523,10 @@ private fun autolinkText(part: String, written: Boolean): String {
 }
 
 /** [written]: Matrix IDs written out become pills once found. */
-private fun tokenize(text: String, pillify: Boolean, written: Boolean): List<Token> {
+private fun tokenize(text: String, pillify: Boolean, written: Boolean, allLinks: Boolean): List<Token> {
     val tokens = mutableListOf<Token>()
     var at = 0
-    for ((range, raw, url) in linkMatches(text, ids = true)) {
+    for ((range, raw, url) in linkMatches(text, ids = true, allLinks)) {
         if (range.first < at) continue
         val link = when {
             url != null -> parseMatrixLink(url)
@@ -538,8 +544,8 @@ private fun tokenize(text: String, pillify: Boolean, written: Boolean): List<Tok
 private data class LinkMatch(val range: IntRange, val raw: String, val url: String?)
 
 /** Web links in [text] and, with [ids], Matrix IDs written out, in order. */
-private fun linkMatches(text: String, ids: Boolean): List<LinkMatch> {
-    val web = findWebLinks(text).map { LinkMatch(it.range, it.raw, it.url) }
+private fun linkMatches(text: String, ids: Boolean, allLinks: Boolean): List<LinkMatch> {
+    val web = findWebLinks(text, allLinks).map { LinkMatch(it.range, it.raw, it.url) }
     if (!ids) return web
     return (web + MATRIX_ID.findAll(text).map { LinkMatch(it.range, it.value, null) })
         .sortedBy { it.range.first }

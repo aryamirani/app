@@ -2,6 +2,8 @@ package chat.estuary.ui.timeline
 
 import chat.estuary.app.LocalApp
 import chat.estuary.platform.Platform
+import chat.estuary.prefs.LinksShown
+import androidx.lifecycle.compose.collectAsStateWithLifecycle
 import chat.estuary.platform.localDateTimeRangeText
 import androidx.compose.runtime.getValue
 import androidx.compose.runtime.setValue
@@ -102,15 +104,20 @@ fun EventCard(event: EventInfo, accountId: String, onRespond: (EventResponse) ->
             )
         }
         event.joinLink?.let { link ->
-            // Whoever sent the event wrote it: a file: or app address must not open from a tap.
-            val web = isWebAddress(link)
+            val prefs by LocalApp.current.prefs.prefs.collectAsStateWithLifecycle()
+            // Whoever sent the event wrote it: a file: or app address opens only if the user wants those.
+            val opens = when (prefs.linksShown) {
+                LinksShown.All -> true
+                LinksShown.Web -> isWebAddress(link)
+                LinksShown.None -> false
+            }
             Text(
                 link,
                 style = MaterialTheme.typography.bodyMedium,
-                color = if (web) colors.primary else colors.onSurfaceVariant,
+                color = if (opens) colors.primary else colors.onSurfaceVariant,
                 maxLines = 1,
                 overflow = TextOverflow.Ellipsis,
-                modifier = Modifier.padding(top = 2.dp).clickable(enabled = web) { platform.openLink(link) },
+                modifier = Modifier.padding(top = 2.dp).clickable(enabled = opens) { platform.openLink(link) },
             )
         }
         event.description?.let {

@@ -34,6 +34,9 @@ interface AppRequests {
     /** A message to scroll to once its chat opens (a search result): (chat, event id). */
     val pendingFocus: MutableStateFlow<Pair<ChatRef, String>?>
 
+    /** The title of the setting to scroll to on the page Settings' search just opened. */
+    val pendingSetting: MutableStateFlow<String?>
+
     /** Chats currently on screen (in the app or a bubble); they get no notifications. */
     val visibleChats: StateFlow<Set<ChatRef>>
 
@@ -89,6 +92,8 @@ class AppRequestsState : AppRequests {
     override val matrixAccountsBefore = MutableStateFlow<Set<String>?>(null)
 
     override val pendingFocus = MutableStateFlow<Pair<ChatRef, String>?>(null)
+
+    override val pendingSetting = MutableStateFlow<String?>(null)
 
     private val _visibleChats = MutableStateFlow<Set<ChatRef>>(emptySet())
     override val visibleChats: StateFlow<Set<ChatRef>> = _visibleChats.asStateFlow()

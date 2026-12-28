@@ -489,7 +489,7 @@ fun SwitchRow(
         supportingContent = { Text(summary) },
         trailingContent = { Switch(checked = checked, onCheckedChange = null, enabled = enabled) },
         colors = ListItemDefaults.colors(containerColor = Color.Transparent),
-        modifier = Modifier.toggleable(value = checked, enabled = enabled, role = Role.Switch, onValueChange = onChange),
+        modifier = Modifier.foundSetting(title).toggleable(value = checked, enabled = enabled, role = Role.Switch, onValueChange = onChange),
     ) { Text(title) }
 }
 
@@ -531,7 +531,7 @@ fun <T> ChoiceRow(
             }
         },
         colors = ListItemDefaults.colors(containerColor = Color.Transparent),
-        modifier = Modifier.clickable(role = Role.DropdownList) { open = true },
+        modifier = Modifier.foundSetting(title).clickable(role = Role.DropdownList) { open = true },
     ) { Text(title) }
 }
 

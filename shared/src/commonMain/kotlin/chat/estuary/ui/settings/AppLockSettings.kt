@@ -70,7 +70,7 @@ fun PasscodeLockRows(lock: PasscodeLock, prefs: AppPrefs, store: AppPrefsStore) 
             Text(stringResource(if (passcodeSet) Res.string.prefs_passcode_summary_on else Res.string.prefs_passcode_summary_off))
         },
         colors = ListItemDefaults.colors(containerColor = Color.Transparent),
-        modifier = Modifier.clickable { setting = if (passcodeSet) SetPasscode.Change else SetPasscode.New },
+        modifier = Modifier.foundSetting(stringResource(Res.string.prefs_passcode)).clickable { setting = if (passcodeSet) SetPasscode.Change else SetPasscode.New },
     ) { Text(stringResource(Res.string.prefs_passcode)) }
     SwitchRow(
         title = stringResource(Res.string.prefs_app_lock),

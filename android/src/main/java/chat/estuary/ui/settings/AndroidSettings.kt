@@ -26,6 +26,7 @@ import chat.estuary.EstuaryApplication
 import chat.estuary.prefs.AppPrefs
 import chat.estuary.prefs.AppPrefsStore
 import chat.estuary.prefs.PushDelivery
+import chat.estuary.prefs.whatsAppCallsInEstuary
 import chat.estuary.privacy.LocalLockPrompt
 import chat.estuary.push.Push
 import chat.estuary.resources.Res
@@ -36,6 +37,16 @@ import org.jetbrains.compose.resources.stringResource
 
 /** Android's own settings: battery and notification access, push, full-screen calls, app lock. */
 class AndroidSettings(private val app: EstuaryApplication) : PlatformSettings {
+
+    override fun searchable(section: PreferenceSection?, prefs: AppPrefs) = when (section) {
+        null -> listOf(Res.string.settings_background, Res.string.settings_notifications, Res.string.settings_battery, Res.string.settings_stop)
+        PreferenceSection.Notifications -> listOf(Res.string.prefs_push)
+        PreferenceSection.Privacy -> listOfNotNull(Res.string.prefs_app_lock, Res.string.prefs_app_lock_delay.takeIf { prefs.appLock })
+        PreferenceSection.Calls -> listOfNotNull(
+            Res.string.prefs_calls_full_screen.takeIf { (prefs.matrixCalls || prefs.whatsAppCallsInEstuary) && !app.fullScreenCallsAllowed() },
+        )
+        else -> emptyList()
+    }
 
     /** Notifications, battery and full-screen calls, asked for once. */
     @Composable
@@ -59,7 +70,7 @@ class AndroidSettings(private val app: EstuaryApplication) : PlatformSettings {
             supportingContent = { Text(stringResource(Res.string.settings_stop_summary)) },
             leadingContent = { Icon(painterResource(Res.drawable.ic_power), contentDescription = null) },
             colors = ListItemDefaults.colors(containerColor = Color.Transparent),
-            modifier = Modifier.clickable { asking = true },
+            modifier = Modifier.foundSetting(stringResource(Res.string.settings_stop)).clickable { asking = true },
         ) {
             Text(stringResource(Res.string.settings_stop))
         }
@@ -135,7 +146,7 @@ class AndroidSettings(private val app: EstuaryApplication) : PlatformSettings {
         if (allowed) return
         ListItem(
             supportingContent = { Text(stringResource(Res.string.prefs_calls_full_screen_summary)) },
-            modifier = Modifier.clickable {
+            modifier = Modifier.foundSetting(stringResource(Res.string.prefs_calls_full_screen)).clickable {
                 val _ = runCatching {
                     context.startActivity(
                         Intent(

@@ -137,7 +137,7 @@ internal fun GestureSettings(prefs: AppPrefs, store: AppPrefsStore) {
 private fun DistanceRow(value: Int, range: IntRange, onChange: (Int) -> Unit) {
     var moved by remember(value) { mutableFloatStateOf(value.toFloat()) }
     val title = stringResource(Res.string.prefs_swipe_distance)
-    Column(Modifier.padding(horizontal = 16.dp, vertical = 8.dp)) {
+    Column(Modifier.foundSetting(title).padding(horizontal = 16.dp, vertical = 8.dp)) {
         Text(title, style = MaterialTheme.typography.bodyLarge)
         ValueSlider(
             value = moved,

@@ -144,7 +144,7 @@ fun BackgroundAccessRows() {
         },
         leadingContent = { Icon(Icons.Default.Notifications, contentDescription = null) },
         colors = ListItemDefaults.colors(containerColor = Color.Transparent),
-        modifier = Modifier.clickable { open(context.notificationSettingsIntent()) },
+        modifier = Modifier.foundSetting(stringResource(Res.string.settings_notifications)).clickable { open(context.notificationSettingsIntent()) },
     ) {
         Text(stringResource(Res.string.settings_notifications))
     }
@@ -154,7 +154,7 @@ fun BackgroundAccessRows() {
         },
         leadingContent = { Icon(Icons.Default.Settings, contentDescription = null) },
         colors = ListItemDefaults.colors(containerColor = Color.Transparent),
-        modifier = Modifier.clickable {
+        modifier = Modifier.foundSetting(stringResource(Res.string.settings_battery)).clickable {
             open(
                 if (unrestricted) {
                     Intent(Settings.ACTION_IGNORE_BATTERY_OPTIMIZATION_SETTINGS)

@@ -88,7 +88,8 @@ fun McpScreen(onBack: () -> Unit) {
     val settings by mcp.settings.settings.collectAsState()
     val status by mcp.status.collectAsState()
     val activity by mcp.activity.collectAsState()
-    var advanced by rememberSaveable { mutableStateOf(false) }
+    // Open when the search is after a row in it.
+    var advanced by rememberSaveable { mutableStateOf(app.pendingSetting.value != null) }
     var askNewToken by remember { mutableStateOf(false) }
     var editPort by remember { mutableStateOf(false) }
     // Read when shown (made on first use), again after a new one.
@@ -173,7 +174,7 @@ fun McpScreen(onBack: () -> Unit) {
                     ListItem(
                         supportingContent = { Text(stringResource(Res.string.mcp_port_summary, settings.port)) },
                         colors = ListItemDefaults.colors(containerColor = Color.Transparent),
-                        modifier = Modifier.clickable { editPort = true },
+                        modifier = Modifier.foundSetting(stringResource(Res.string.mcp_port)).clickable { editPort = true },
                     ) {
                         Text(stringResource(Res.string.mcp_port))
                     }

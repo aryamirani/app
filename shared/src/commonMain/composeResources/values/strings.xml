@@ -222,6 +222,7 @@
     </plurals>
     <!-- Search -->
     <string name="search_placeholder">Search chats and messages</string>
+    <string name="settings_search">Search settings</string>
     <string name="search_clear">Clear</string>
     <string name="search_hint_title">Search everything</string>
     <string name="search_hint_body">Find chats by name or phone number, and messages by their words, across all your accounts.</string>

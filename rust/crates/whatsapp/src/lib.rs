@@ -952,22 +952,14 @@ impl WhatsAppNetwork {
             }
             // Reaction and vote counts of an open channel's posts.
             Event::NewsletterLiveUpdate(update) => self.on_channel_counts(update).await,
-            // A person or group set, changed or removed their picture: it's shown again under
-            // every avatar URL it has (the id, and a person's phone-number form).
             Event::PictureUpdate(update) => {
-                let id = update.jid.to_non_ad().to_string();
-                let mut avatars = vec![id.clone()];
-                if !update.jid.is_group()
-                    && let Ok(Some(digits)) = self.store.phone_of(&id).await
-                {
-                    let phone = format!("{digits}@s.whatsapp.net");
-                    if phone != id {
-                        avatars.push(phone);
-                    }
-                }
-                for avatar in avatars {
-                    let _ = self.avatar_changes.send(avatar);
-                }
+                self.on_picture_changed(
+                    &update.jid,
+                    update.author.clone(),
+                    update.picture_id.clone(),
+                    update.timestamp.as_millis(),
+                )
+                .await;
             }
             Event::ContactUpdate(update) => {
                 // The other form of the person: the action names both, one of them usually the
@@ -5541,6 +5533,22 @@ mod tests {
         assert_eq!(bodies(&network, BOB).await, [row("mine", "me", text("no"))]);
         receive(&network, (BOB, "me", "u"), EditAttribute::SenderRevoke, revoke("mine"), None).await;
         assert_eq!(bodies(&network, BOB).await, [row("mine", "me", StoredBody::Revoked { by: None })]);
+    }
+
+    #[tokio::test]
+    async fn a_new_group_picture_is_shown_again_and_noted_once() {
+        let (network, _account) = network("picture").await;
+        let mut changes = network.avatar_changes.subscribe();
+        let group: Jid = GROUP.parse().unwrap();
+        // Changed here, then WhatsApp tells about the same picture.
+        for at in [1_000, 2_000] {
+            let author = Some(BOB.parse().unwrap());
+            network.on_picture_changed(&group, author, Some("7".into()), at).await;
+            assert_eq!(changes.try_recv().as_deref(), Ok(GROUP));
+        }
+        let event = StoredBody::Group { event: messages::StoredGroupEvent::PictureChanged };
+        let noted = [("picture-7".to_owned(), BOB.to_owned(), event)];
+        assert_eq!(bodies(&network, GROUP).await, noted);
     }
 
     #[tokio::test]

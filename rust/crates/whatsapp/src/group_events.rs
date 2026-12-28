@@ -128,6 +128,7 @@ pub(crate) fn state_change(event: &StoredGroupEvent, name: impl Fn(&str) -> Stri
         StoredGroupEvent::Described { description } => StateChange::RoomTopicChanged {
             topic: description.clone(),
         },
+        StoredGroupEvent::PictureChanged => StateChange::RoomAvatarChanged,
         StoredGroupEvent::Created => StateChange::RoomCreated,
         StoredGroupEvent::ThemeChanged { by, cleared } => StateChange::ChatThemeChanged {
             user: name(by),
@@ -148,6 +149,75 @@ impl WhatsAppNetwork {
             .clone()
             .or_else(|| update.participant.clone())
             .map(|jid| jid.to_non_ad());
+        let timestamp_ms = update.timestamp.as_millis();
+        // The same notification can arrive again (offline delivery): the same id each time.
+        let id = format!(
+            "group-{}-{}",
+            update
+                .notification_id
+                .clone()
+                .unwrap_or_else(|| timestamp_ms.to_string()),
+            update.action_index
+        );
+        let name = update.notify.clone().filter(|n| !n.trim().is_empty());
+        self.keep_group_event(chat, id, actor, name, timestamp_ms, event)
+            .await;
+    }
+
+    /// `jid`'s picture was set, changed or removed (by `author`, for a group): it's shown again
+    /// under every avatar URL it has (the id, and a person's phone-number form), and a group's
+    /// chat says so. WhatsApp doesn't tell the device that made the change, so that one calls
+    /// this itself; `picture_id` keeps the two from being shown twice.
+    pub(super) async fn on_picture_changed(
+        &self,
+        jid: &Jid,
+        author: Option<Jid>,
+        picture_id: Option<String>,
+        timestamp_ms: i64,
+    ) {
+        let id = jid.to_non_ad().to_string();
+        let mut avatars = vec![id.clone()];
+        if !jid.is_group()
+            && let Ok(Some(digits)) = self.store.phone_of(&id).await
+        {
+            let phone = format!("{digits}@s.whatsapp.net");
+            if phone != id {
+                avatars.push(phone);
+            }
+        }
+        for avatar in avatars {
+            let _ = self.avatar_changes.send(avatar);
+        }
+        if jid.is_group() {
+            let event_id = format!(
+                "picture-{}",
+                picture_id
+                    .filter(|id| !id.is_empty())
+                    .unwrap_or_else(|| timestamp_ms.to_string())
+            );
+            let author = author.map(|jid| jid.to_non_ad());
+            self.keep_group_event(
+                id,
+                event_id,
+                author,
+                None,
+                timestamp_ms,
+                StoredGroupEvent::PictureChanged,
+            )
+            .await;
+        }
+    }
+
+    /// Stores `event`, made by `actor`, as a line in group `chat`.
+    async fn keep_group_event(
+        &self,
+        chat: String,
+        id: String,
+        actor: Option<Jid>,
+        sender_name: Option<String>,
+        timestamp_ms: i64,
+        event: StoredGroupEvent,
+    ) {
         let own = self.client_opt().map(|client| [client.pn(), client.lid()]);
         let from_me = actor.as_ref().is_some_and(|actor| {
             own.iter()
@@ -162,21 +232,11 @@ impl WhatsAppNetwork {
             },
             None => chat.clone(),
         };
-        let timestamp_ms = update.timestamp.as_millis();
-        // The same notification can arrive again (offline delivery): the same id each time.
-        let id = format!(
-            "group-{}-{}",
-            update
-                .notification_id
-                .clone()
-                .unwrap_or_else(|| timestamp_ms.to_string()),
-            update.action_index
-        );
         let message = NewMessage {
             chat: chat.clone(),
             id,
             sender: sender.clone(),
-            sender_name: update.notify.clone().filter(|n| !n.trim().is_empty()),
+            sender_name,
             from_me,
             timestamp_ms,
             body: StoredBody::Group { event },
@@ -297,6 +357,10 @@ mod tests {
         assert_eq!(
             state_change(&StoredGroupEvent::Described { description: None }, name),
             StateChange::RoomTopicChanged { topic: None }
+        );
+        assert_eq!(
+            state_change(&StoredGroupEvent::PictureChanged, name),
+            StateChange::RoomAvatarChanged
         );
     }
 

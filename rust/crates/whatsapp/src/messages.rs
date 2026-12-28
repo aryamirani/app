@@ -758,6 +758,8 @@ pub(crate) enum StoredGroupEvent {
         #[serde(default, skip_serializing_if = "Option::is_none")]
         description: Option<String>,
     },
+    /// The group's picture set, changed or removed.
+    PictureChanged,
     Created,
     /// The chat's shared theme set (or removed: `cleared`) by `by`. In direct chats too.
     ThemeChanged {
@@ -778,7 +780,10 @@ impl StoredGroupEvent {
             | Self::Promoted { people }
             | Self::Demoted { people } => people,
             Self::ThemeChanged { by, .. } => std::slice::from_ref(by),
-            Self::Renamed { .. } | Self::Described { .. } | Self::Created => &[],
+            Self::Renamed { .. }
+            | Self::Described { .. }
+            | Self::PictureChanged
+            | Self::Created => &[],
         }
     }
 }

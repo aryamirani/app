@@ -410,19 +410,24 @@ impl WhatsAppNetwork {
                 let data = tokio::fs::read(&path)
                     .await
                     .map_err(|e| CoreError::storage(format!("cannot read the picture: {e}")))?;
-                groups
-                    .set_profile_picture(jid, data)
+                let set = groups
+                    .set_profile_picture(jid.clone(), data)
                     .await
-                    .map(drop)
-                    .map_err(failed("cannot change the picture"))
+                    .map_err(failed("cannot change the picture"))?;
+                let now = chrono::Utc::now().timestamp_millis();
+                self.on_picture_changed(&jid, client.pn(), Some(set.id), now)
+                    .await;
+                Ok(())
             }
             ChatChange::RemoveAvatar => {
                 group_only()?;
                 groups
-                    .remove_profile_picture(jid)
+                    .remove_profile_picture(jid.clone())
                     .await
-                    .map(drop)
-                    .map_err(failed("cannot remove the picture"))
+                    .map_err(failed("cannot remove the picture"))?;
+                let now = chrono::Utc::now().timestamp_millis();
+                self.on_picture_changed(&jid, client.pn(), None, now).await;
+                Ok(())
             }
             ChatChange::MuteUntil { until_ms } => self.mute_until(chat, until_ms).await,
             ChatChange::Notifications { level } => match level {

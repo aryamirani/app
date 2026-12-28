@@ -1,5 +1,6 @@
 package chat.estuary.ui.matrix
 
+import chat.estuary.ui.common.LruCache
 import androidx.compose.runtime.getValue
 import androidx.compose.runtime.setValue
 import chat.estuary.resources.*
@@ -71,9 +72,12 @@ data class NotificationSettingsState(
     val error: String? = null,
 )
 
+/** Accounts' notification settings as last read: shown while they're read again. Main thread. */
+private val lastRead = LruCache<String, MatrixNotificationSettings>(16)
+
 /** The notification settings (push rules) of Matrix account [accountId]. */
 class NotificationSettingsViewModel(private val holder: CoreHolder, private val accountId: String) : ViewModel() {
-    private val _state = MutableStateFlow(NotificationSettingsState())
+    private val _state = MutableStateFlow(NotificationSettingsState(settings = lastRead[accountId]))
     val state: StateFlow<NotificationSettingsState> = _state.asStateFlow()
 
     private val _messages = Channel<String>(Channel.BUFFERED)
@@ -88,6 +92,7 @@ class NotificationSettingsViewModel(private val holder: CoreHolder, private val 
             try {
                 val settings = holder.get().matrixNotificationSettings(accountId)
                 _state.update { it.copy(settings = settings, error = null) }
+                lastRead.put(accountId, settings)
             } catch (e: CoreException) {
                 _state.update { it.copy(error = e.userMessage()) }
             }

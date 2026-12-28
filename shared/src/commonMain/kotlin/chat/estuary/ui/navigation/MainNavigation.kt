@@ -793,7 +793,7 @@ private fun <T> AnimatedContentTransitionScope<T>.backward(): ContentTransform =
         (slideOutOfContainer(SlideDirection.End, tween(NAV_MS, easing = FastOutSlowInEasing)) { it / NAV_SHARE } +
             fadeOut(tween(NAV_FADE_MS)))
 
-private const val NAV_MS = 250
+internal const val NAV_MS = 250
 private const val NAV_FADE_MS = 200
 
 /** How far the screen on top moves: this fraction (1/n) of the width. */

@@ -1,5 +1,7 @@
 package chat.estuary.ui.settings
 
+import chat.estuary.ui.common.lastOwnProfile
+import chat.estuary.ui.common.ownProfile
 import chat.estuary.app.LocalApp
 import androidx.compose.runtime.getValue
 import androidx.compose.runtime.setValue
@@ -471,11 +473,11 @@ private fun AccountRow(
     }
     val look = LocalAccountLooks.current.of(account.id)
     // The user's own picture on this account.
-    val ownAvatar by produceState<String?>(null, account.id, account.displayName) {
+    val ownAvatar by produceState(lastOwnProfile(account.id)?.avatarUrl, account.id, account.displayName) {
         value = try {
-            app.core.get().ownProfile(account.id).avatarUrl
+            app.ownProfile(account.id).avatarUrl
         } catch (_: CoreException) {
-            null
+            value
         }
     }
     Column {

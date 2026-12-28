@@ -1,5 +1,8 @@
 package chat.estuary.ui.chatinfo
 
+import chat.estuary.ui.common.LruCache
+import chat.estuary.ui.navigation.NAV_MS
+import kotlinx.coroutines.delay
 import chat.estuary.media.MediaTools
 import androidx.lifecycle.ViewModel
 import androidx.lifecycle.viewModelScope
@@ -32,6 +35,9 @@ data class ChatInfoState(
     val left: Boolean = false,
 )
 
+/** Chats' info as last read: shown while it's read again. Main thread. */
+private val lastRead = LruCache<ChatRef, ChatInfoState>(32)
+
 /** One chat's info and settings, for the chat info screens (each has its own copy). */
 class ChatInfoViewModel(private val holder: CoreHolder, val chat: ChatRef) : ViewModel() {
     private val _state = MutableStateFlow(ChatInfoState())
@@ -41,6 +47,12 @@ class ChatInfoViewModel(private val holder: CoreHolder, val chat: ChatRef) : Vie
     val messages: Flow<String> = _messages.receiveAsFlow()
 
     init {
+        viewModelScope.launch {
+            // Not while the screen slides in: a big group's info takes a moment to lay out.
+            delay(NAV_MS.toLong())
+            val last = lastRead[chat] ?: return@launch
+            _state.update { if (it.details == null) last else it }
+        }
         reload()
     }
 
@@ -52,6 +64,7 @@ class ChatInfoViewModel(private val holder: CoreHolder, val chat: ChatRef) : Vie
                 _state.update { it.copy(details = details, error = null) }
                 val members = core.chatMembers(chat)
                 _state.update { it.copy(members = members) }
+                lastRead.put(chat, ChatInfoState(_state.value.details, members))
             } catch (e: CoreException) {
                 _state.update { it.copy(error = e.userMessage()) }
             }

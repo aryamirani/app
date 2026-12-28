@@ -1,5 +1,6 @@
 package chat.estuary.ui.timeline
 
+import chat.estuary.ui.common.LruCache
 import androidx.compose.runtime.getValue
 import androidx.compose.runtime.setValue
 import chat.estuary.platform.toast
@@ -49,6 +50,9 @@ import chat.estuary.ui.matrix.needsAction
 import kotlinx.coroutines.launch
 import org.jetbrains.compose.resources.stringResource
 
+/** People as last read, by chat and id: shown while they're read again. Main thread. */
+private val lastInfo = LruCache<Pair<ChatRef, String>, UserInfo>(64)
+
 /**
  * A chat member's profile: picture, name, ID or number, About / status and their role here, with
  * Message (their direct chat), Mention, Copy ID and Block. Matrix: also whether they are
@@ -68,7 +72,7 @@ fun UserProfileSheet(
     val platform = LocalApp.current.platform
     val app = LocalApp.current
     val scope = rememberCoroutineScope()
-    var info by remember { mutableStateOf<UserInfo?>(null) }
+    var info by remember { mutableStateOf(lastInfo[chat to userId]) }
     var reload by remember { mutableIntStateOf(0) }
     var confirmBlock by remember { mutableStateOf(false) }
     // WhatsApp: naming them in the contacts, and the chat's security code.
@@ -76,9 +80,9 @@ fun UserProfileSheet(
     var securityCode by remember { mutableStateOf<String?>(null) }
     LaunchedEffect(userId, reload) {
         info = try {
-            app.core.get().userInfo(chat, userId)
+            app.core.get().userInfo(chat, userId).also { lastInfo.put(chat to userId, it) }
         } catch (_: CoreException) {
-            null
+            info
         }
     }
     val shownName = info?.name ?: name ?: userId

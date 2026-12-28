@@ -1,7 +1,7 @@
 //! WhatsApp privacy settings and blocked contacts, read receipts and typing, chats marked
 //! unread, starred messages, deleting for oneself, and a chat's gallery.
 
-use std::collections::HashMap;
+use std::collections::{HashMap, HashSet};
 
 use whatsapp_rust::{
     Jid, NodeBuilder, Server,
@@ -253,14 +253,29 @@ impl WhatsAppNetwork {
             }
             people.push(jid);
         }
+        // Contacts who aren't on WhatsApp see nothing anyway: they don't stop the others.
+        let mut absent = HashSet::new();
         for chunk in unknown.chunks(100) {
-            client
+            let found = client
                 .contacts()
                 .is_on_whatsapp(chunk)
                 .await
                 .map_err(failed("cannot look up your contacts"))?;
+            absent.extend(
+                found
+                    .into_iter()
+                    .filter(|user| !user.is_registered && user.contact_error.is_none())
+                    .map(|user| user.jid),
+            );
+        }
+        // Nobody else to leave out: say so.
+        if users.is_empty() && people.iter().all(|jid| absent.contains(jid)) {
+            absent.clear();
         }
         for jid in people {
+            if absent.contains(&jid) {
+                continue;
+            }
             let other = self.other_form(&jid).await;
             let (lid, pn_jid) = if jid.is_lid() {
                 (Some(jid.clone()), other)

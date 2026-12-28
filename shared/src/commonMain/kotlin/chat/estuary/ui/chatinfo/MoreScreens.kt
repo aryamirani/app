@@ -4,6 +4,7 @@ import androidx.compose.runtime.getValue
 import androidx.compose.runtime.setValue
 import chat.estuary.app.LocalApp
 import chat.estuary.resources.*
+import chat.estuary.ui.common.InitialsAvatar
 import chat.estuary.ui.common.SheetDialog
 import androidx.compose.foundation.background
 import androidx.compose.foundation.clickable
@@ -78,7 +79,6 @@ import chat.estuary.core.PrivacySetting
 import chat.estuary.core.StarredMessage
 import chat.estuary.core.ThreadSummary
 import chat.estuary.core.userMessage
-import chat.estuary.ui.common.InitialsAvatar
 import chat.estuary.ui.common.formatChatTimestamp
 import chat.estuary.ui.common.messageBodyText
 import chat.estuary.ui.media.LoadBadge
@@ -552,14 +552,29 @@ private fun ExceptDialog(accountId: String, setting: PrivacyKey, onDismiss: () -
                 error != null -> Text(error!!)
                 all == null -> Box(Modifier.fillMaxWidth().padding(16.dp), contentAlignment = Alignment.Center) { CircularProgressIndicator() }
                 else -> Column {
-                    OutlinedTextField(
-                        value = query,
-                        onValueChange = { query = it },
-                        placeholder = { Text(stringResource(Res.string.privacy_except_search)) },
-                        singleLine = true,
-                        shape = RoundedCornerShape(24.dp),
-                        modifier = Modifier.fillMaxWidth().padding(bottom = 8.dp),
-                    )
+                    Row(verticalAlignment = Alignment.CenterVertically, modifier = Modifier.padding(bottom = 8.dp)) {
+                        OutlinedTextField(
+                            value = query,
+                            onValueChange = { query = it },
+                            placeholder = { Text(stringResource(Res.string.privacy_except_search)) },
+                            singleLine = true,
+                            shape = RoundedCornerShape(24.dp),
+                            modifier = Modifier.weight(1f),
+                        )
+                        val everyone = all.isNotEmpty() && picked.size == all.size
+                        Row(
+                            verticalAlignment = Alignment.CenterVertically,
+                            modifier = Modifier
+                                .toggleable(value = everyone, enabled = all.isNotEmpty(), role = Role.Checkbox) { on ->
+                                    picked.clear()
+                                    if (on) picked.addAll(all.map { it.userId })
+                                }
+                                .padding(start = 12.dp, top = 12.dp, bottom = 12.dp),
+                        ) {
+                            Text(stringResource(Res.string.storage_select_all), Modifier.padding(end = 8.dp))
+                            Checkbox(checked = everyone, onCheckedChange = null)
+                        }
+                    }
                     val shown = all.filter { (it.name ?: "").contains(query.trim(), ignoreCase = true) || it.userId.contains(query.trim()) }
                     if (shown.isEmpty()) Text(stringResource(Res.string.search_no_results), modifier = Modifier.padding(16.dp))
                     LazyColumn(Modifier.heightIn(max = 420.dp)) {

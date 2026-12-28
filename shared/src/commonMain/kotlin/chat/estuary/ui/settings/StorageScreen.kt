@@ -228,6 +228,7 @@ private fun StorageRow(title: String, summary: String, bytes: Long, onClear: (()
             }
         },
         colors = ListItemDefaults.colors(containerColor = Color.Transparent),
+        modifier = Modifier.foundSetting(title),
     ) { Text(title) }
 }
 

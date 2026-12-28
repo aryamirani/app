@@ -68,6 +68,7 @@ import chat.estuary.prefs.AppPrefs
 import chat.estuary.prefs.AppPrefsStore
 import chat.estuary.prefs.AutoDownload
 import chat.estuary.prefs.StartTab
+import chat.estuary.prefs.LinksShown
 import chat.estuary.prefs.ReactionNotifications
 import chat.estuary.ui.emoji.EmojiPrefs
 import chat.estuary.ui.emoji.SKIN_TONES
@@ -182,6 +183,22 @@ private fun NotificationRows(prefs: AppPrefs, store: AppPrefsStore) {
 
 @Composable
 private fun LinkRows(prefs: AppPrefs, store: AppPrefsStore) {
+    ChoiceRow(
+        title = stringResource(Res.string.prefs_links_shown),
+        summary = stringResource(Res.string.prefs_links_shown_summary),
+        options = LinksShown.entries,
+        selected = prefs.linksShown,
+        label = {
+            stringResource(
+                when (it) {
+                    LinksShown.All -> Res.string.prefs_links_shown_all
+                    LinksShown.Web -> Res.string.prefs_links_shown_web
+                    LinksShown.None -> Res.string.prefs_links_shown_none
+                },
+            )
+        },
+        onSelect = { choice -> store.update { it.copy(linksShown = choice) } },
+    )
     SwitchRow(
         title = stringResource(Res.string.prefs_links_in_app),
         summary = stringResource(Res.string.prefs_links_in_app_summary),
@@ -472,7 +489,7 @@ fun SwitchRow(
         supportingContent = { Text(summary) },
         trailingContent = { Switch(checked = checked, onCheckedChange = null, enabled = enabled) },
         colors = ListItemDefaults.colors(containerColor = Color.Transparent),
-        modifier = Modifier.toggleable(value = checked, enabled = enabled, role = Role.Switch, onValueChange = onChange),
+        modifier = Modifier.foundSetting(title).toggleable(value = checked, enabled = enabled, role = Role.Switch, onValueChange = onChange),
     ) { Text(title) }
 }
 
@@ -514,7 +531,7 @@ fun <T> ChoiceRow(
             }
         },
         colors = ListItemDefaults.colors(containerColor = Color.Transparent),
-        modifier = Modifier.clickable(role = Role.DropdownList) { open = true },
+        modifier = Modifier.foundSetting(title).clickable(role = Role.DropdownList) { open = true },
     ) { Text(title) }
 }
 

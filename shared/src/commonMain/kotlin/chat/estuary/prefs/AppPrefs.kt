@@ -91,6 +91,14 @@ enum class SwipeAction {
 /** Which way a message is swiped to reply to it. */
 enum class ReplySwipe { Left, Right, Off }
 
+/** Which links in messages and events show as links, and open from a tap. */
+enum class LinksShown {
+    /** Also ones for other apps and files (`spotify:`, `file:`, …). */
+    All,
+    Web,
+    None,
+}
+
 /** What a double tap (or double click) on a message does. */
 enum class DoubleTap {
     Nothing,
@@ -216,6 +224,7 @@ data class AppPrefs(
     val appLockDelaySeconds: Int = 60,
 
     // --- Links ---
+    val linksShown: LinksShown = LinksShown.Web,
     /** Web links open in a tab inside the app (Custom Tabs) instead of the browser app. */
     val linksInApp: Boolean = true,
     /** WhatsApp: messages with a link are sent with a preview of it. */
@@ -419,6 +428,7 @@ class AppPrefsStore(
             incognitoKeyboard = bool("incognito_keyboard", defaults.incognitoKeyboard),
             appLock = bool("app_lock", defaults.appLock),
             appLockDelaySeconds = stored.getInt("app_lock_delay", defaults.appLockDelaySeconds),
+            linksShown = stored.getString("links_shown")?.let { name -> LinksShown.entries.firstOrNull { it.name == name } } ?: defaults.linksShown,
             linksInApp = bool("links_in_app", defaults.linksInApp),
             sendLinkPreviews = bool("send_link_previews", defaults.sendLinkPreviews),
             whatsAppLinksInBrowser = bool("whatsapp_links_in_browser", defaults.whatsAppLinksInBrowser),
@@ -519,6 +529,7 @@ class AppPrefsStore(
         putBoolean("incognito_keyboard", p.incognitoKeyboard)
         putBoolean("app_lock", p.appLock)
         putInt("app_lock_delay", p.appLockDelaySeconds)
+        putString("links_shown", p.linksShown.name)
         putBoolean("links_in_app", p.linksInApp)
         putBoolean("send_link_previews", p.sendLinkPreviews)
         putBoolean("whatsapp_links_in_browser", p.whatsAppLinksInBrowser)

@@ -68,6 +68,7 @@ estuary_base::__uniffi_remote_TypingActivity!();
 estuary_base::__uniffi_remote_PrivacyKey!();
 estuary_base::__uniffi_remote_PrivacyChoice!();
 estuary_base::__uniffi_remote_PrivacySetting!();
+estuary_base::__uniffi_remote_PrivacyContact!();
 estuary_base::__uniffi_remote_UserInfo!();
 estuary_base::__uniffi_remote_WhatsAppInvite!();
 estuary_base::__uniffi_remote_StatusUpdate!();

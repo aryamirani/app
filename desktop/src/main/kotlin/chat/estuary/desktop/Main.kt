@@ -6,6 +6,7 @@ import coil3.ImageLoader
 import coil3.PlatformContext
 import coil3.SingletonImageLoader
 import coil3.memory.MemoryCache
+import coil3.request.addLastModifiedToFileCacheKey
 import androidx.compose.runtime.LaunchedEffect
 import androidx.compose.runtime.getValue
 import androidx.compose.runtime.key
@@ -92,6 +93,8 @@ fun main(args: Array<String>) {
     SingletonImageLoader.setSafe { context ->
         ImageLoader.Builder(context)
             .memoryCache { MemoryCache.Builder().maxSizeBytes(IMAGE_MEMORY_BYTES).build() }
+            // As on Android: a changed picture can have the same file.
+            .addLastModifiedToFileCacheKey(true)
             .build()
     }
     // Before anything opens the data.

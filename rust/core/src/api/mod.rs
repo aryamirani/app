@@ -1024,6 +1024,34 @@ impl EstuaryCore {
         .await
     }
 
+    /// WhatsApp: the user's contacts, and which of them "My contacts except…" leaves out of `key`.
+    pub async fn privacy_contacts(
+        &self,
+        account_id: String,
+        key: types::PrivacyKey,
+    ) -> Result<Vec<types::PrivacyContact>, CoreError> {
+        let shared = self.shared.clone();
+        runtime::run(async move { shared.accounts.get(&account_id)?.privacy_contacts(key).await }).await
+    }
+
+    /// WhatsApp: sets `key` to the user's contacts except `user_ids`.
+    pub async fn set_privacy_exceptions(
+        &self,
+        account_id: String,
+        key: types::PrivacyKey,
+        user_ids: Vec<String>,
+    ) -> Result<(), CoreError> {
+        let shared = self.shared.clone();
+        runtime::run(async move {
+            shared
+                .accounts
+                .get(&account_id)?
+                .set_privacy_exceptions(key, user_ids)
+                .await
+        })
+        .await
+    }
+
     /// Searches the messages of one chat, newest first (like [`Self::search_messages`]).
     pub async fn search_chat(
         &self,

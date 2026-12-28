@@ -142,7 +142,7 @@
     <string name="privacy_previews_encrypted">Link previews in encrypted rooms</string>
     <string name="privacy_previews_encrypted_hint">Previews are made by your homeserver, which then sees the link (all Matrix accounts)</string>
     <string name="privacy_blocked_none">Nobody</string>
-    <string name="privacy_except_hint">The "except" list itself is edited on your phone.</string>
+    <string name="privacy_except_search">Search contacts</string>
     <string name="location_live">Or share it live (updates while you move)</string>
     <string name="location_live_until">Live location · until %1$s</string>
     <string name="location_live_ended">Live location ended</string>
@@ -222,6 +222,7 @@
     </plurals>
     <!-- Search -->
     <string name="search_placeholder">Search chats and messages</string>
+    <string name="settings_search">Search settings</string>
     <string name="search_clear">Clear</string>
     <string name="search_hint_title">Search everything</string>
     <string name="search_hint_body">Find chats by name or phone number, and messages by their words, across all your accounts.</string>
@@ -407,7 +408,6 @@
     <string name="appearance_any_color">Or any color</string>
     <string name="settings_homeserver">Homeserver</string>
     <string name="settings_device">Device ID</string>
-    <string name="settings_linked_device">Linked device number</string>
     <string name="settings_connection">Connection</string>
     <string name="settings_sign_out_title_matrix">Sign out of %1$s?</string>
     <string name="settings_unlink_title_whatsapp">Unlink Estuary from %1$s?</string>
@@ -589,7 +589,7 @@
     <string name="ci_only_admins_link">Only admins share the link</string>
     <string name="ci_only_admins_link_hint">Members can't share the group's invite link</string>
     <string name="ci_history_new">Recent messages for new members</string>
-    <string name="ci_history_new_hint">People added see the group's recent messages</string>
+    <string name="ci_history_new_hint">Members can send them to people they add. Admins always can.</string>
     <string name="ci_restrict_forwarded">Limit forwarded messages</string>
     <string name="ci_restrict_forwarded_hint">Messages forwarded many times can't be sent here</string>
     <string name="ci_admin_reports">Reports to admins</string>

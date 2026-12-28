@@ -16,6 +16,9 @@ import chat.estuary.resources.settings_start_at_login
 import chat.estuary.resources.settings_start_at_login_summary
 import chat.estuary.resources.settings_start_at_login_windows
 import chat.estuary.prefs.TaskbarBadge
+import chat.estuary.resources.prefs_app_lock
+import chat.estuary.resources.prefs_app_lock_delay
+import chat.estuary.resources.prefs_passcode
 import chat.estuary.resources.prefs_taskbar_badge
 import chat.estuary.resources.prefs_taskbar_badge_chats
 import chat.estuary.resources.prefs_taskbar_badge_dot
@@ -24,6 +27,7 @@ import chat.estuary.resources.prefs_taskbar_badge_off
 import chat.estuary.ui.settings.ChoiceRow
 import chat.estuary.ui.settings.PasscodeLockRows
 import chat.estuary.ui.settings.PlatformSettings
+import chat.estuary.ui.settings.PreferenceSection
 import chat.estuary.ui.settings.SectionTitle
 import chat.estuary.ui.settings.SettingsCard
 import chat.estuary.ui.settings.SwitchRow
@@ -35,6 +39,19 @@ import org.jetbrains.compose.resources.stringResource
  * Estuary's own. Nothing to ask for at start-up: the app keeps running in the tray.
  */
 internal class DesktopPlatformSettings(private val app: DesktopApp) : PlatformSettings {
+
+    override fun searchable(section: PreferenceSection?, prefs: AppPrefs) = buildList {
+        if (section == null && StartAtLogin.available) {
+            add(Res.string.settings_start_at_login)
+            if (FileManagerMenu.system.available) add(Res.string.settings_file_manager_menu)
+        }
+        if (section == PreferenceSection.Notifications && java.awt.Taskbar.isTaskbarSupported()) add(Res.string.prefs_taskbar_badge)
+        if (section == PreferenceSection.Privacy) {
+            add(Res.string.prefs_passcode)
+            add(Res.string.prefs_app_lock)
+            if (prefs.appLock && app.appLock.passcodeSet.value) add(Res.string.prefs_app_lock_delay)
+        }
+    }
 
     /**
      * Starting with the computer (the installed app only). From the MSIX, Windows holds the switch

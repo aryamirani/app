@@ -407,7 +407,6 @@
     <string name="appearance_any_color">Or any color</string>
     <string name="settings_homeserver">Homeserver</string>
     <string name="settings_device">Device ID</string>
-    <string name="settings_linked_device">Linked device number</string>
     <string name="settings_connection">Connection</string>
     <string name="settings_sign_out_title_matrix">Sign out of %1$s?</string>
     <string name="settings_unlink_title_whatsapp">Unlink Estuary from %1$s?</string>

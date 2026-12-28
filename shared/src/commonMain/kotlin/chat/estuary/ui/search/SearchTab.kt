@@ -609,8 +609,8 @@ private fun kindLabel(kind: MessageKind): String? = when (kind) {
     MessageKind.TEXT, MessageKind.LINK -> null
 }?.let { stringResource(it) }
 
-/** Changes a chat through the core (a swipe on a search result); a failure shows as a toast. */
-private fun changeChat(app: AppServices, change: suspend EstuaryCore.() -> Unit) {
+/** Changes a chat through the core (a swipe outside the Chats list); a failure shows as a toast. */
+internal fun changeChat(app: AppServices, change: suspend EstuaryCore.() -> Unit) {
     app.appScope.launch {
         try {
             app.core.get().change()

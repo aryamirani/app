@@ -22,8 +22,10 @@ import androidx.compose.material3.Icon
 import androidx.compose.material3.MaterialTheme
 import androidx.compose.material3.Text
 import androidx.compose.runtime.Composable
+import androidx.compose.runtime.getValue
 import androidx.compose.runtime.remember
 import androidx.compose.runtime.rememberCoroutineScope
+import androidx.compose.runtime.rememberUpdatedState
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.draw.clip
@@ -82,6 +84,8 @@ fun SwipeActionsRow(
         content()
         return
     }
+    // The gesture outlives recompositions: without this it kept acting on the chat as it first was.
+    val act by rememberUpdatedState(onSwipe)
     val offset = remember { Animatable(0f) }
     val scope = rememberCoroutineScope()
     val haptics = LocalHapticFeedback.current
@@ -115,7 +119,7 @@ fun SwipeActionsRow(
                                 else -> SwipeAction.None
                             }
                             scope.launch { offset.animateTo(0f) }
-                            if (done != SwipeAction.None) onSwipe(done)
+                            if (done != SwipeAction.None) act(done)
                         },
                         onDragCancel = { scope.launch { offset.animateTo(0f) } },
                     ) { change, drag ->

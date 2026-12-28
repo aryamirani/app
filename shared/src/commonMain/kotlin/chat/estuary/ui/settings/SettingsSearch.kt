@@ -105,7 +105,7 @@ private fun rows(section: PreferenceSection, prefs: AppPrefs) = when (section) {
         Res.string.prefs_whatsapp_ring_with_app.takeIf { prefs.whatsAppCallsInEstuary },
     )
     PreferenceSection.Links -> listOf(
-        Res.string.prefs_links_in_app, Res.string.prefs_link_previews, Res.string.prefs_whatsapp_links_browser,
+        Res.string.prefs_links_shown, Res.string.prefs_links_in_app, Res.string.prefs_link_previews, Res.string.prefs_whatsapp_links_browser,
     )
     PreferenceSection.WhatsApp -> listOf(
         Res.string.prefs_whatsapp_status, Res.string.prefs_whatsapp_channels, Res.string.prefs_whatsapp_sync_deletes,

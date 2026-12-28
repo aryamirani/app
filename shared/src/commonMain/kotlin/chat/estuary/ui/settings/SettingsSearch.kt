@@ -69,7 +69,7 @@ private fun appearanceRows(mouse: Boolean) = listOfNotNull(
     Res.string.appearance_theme, Res.string.appearance_pure_black, Res.string.appearance_color,
     Res.string.appearance_interface_size, Res.string.appearance_text, Res.string.appearance_text_size,
     Res.string.appearance_density, Res.string.appearance_preview_lines, Res.string.appearance_avatar_shape,
-    Res.string.appearance_badges, Res.string.appearance_bubble_color, Res.string.appearance_bubble_corners,
+    Res.string.appearance_badges, Res.string.appearance_info_badge, Res.string.appearance_bubble_color, Res.string.appearance_bubble_corners,
     Res.string.appearance_times, Res.string.prefs_section_wallpaper, Res.string.appearance_tab_labels,
     Res.string.appearance_auto_hide_rail.takeIf { mouse },
 )

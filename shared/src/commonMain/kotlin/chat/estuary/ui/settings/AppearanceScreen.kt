@@ -219,6 +219,12 @@ fun AppearanceScreen(onBack: () -> Unit, modifier: Modifier = Modifier) {
                     checked = appearance.networkBadges,
                     onChange = { on -> store.update { it.copy(networkBadges = on) } },
                 )
+                Toggle(
+                    title = stringResource(Res.string.appearance_info_badge),
+                    summary = stringResource(Res.string.appearance_info_badge_summary),
+                    checked = appearance.networkBadgeInInfo,
+                    onChange = { on -> store.update { it.copy(networkBadgeInInfo = on) } },
+                )
             }
 
             Section(stringResource(Res.string.appearance_messages)) {

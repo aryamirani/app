@@ -382,6 +382,8 @@
     <string name="appearance_shape_square">Square</string>
     <string name="appearance_badges">Network badges</string>
     <string name="appearance_badges_summary">The Matrix or WhatsApp logo on each avatar</string>
+    <string name="appearance_info_badge">Network badge in chat info</string>
+    <string name="appearance_info_badge_summary">Also on the big picture in chat and contact info, while network badges are on</string>
     <string name="appearance_messages">Messages</string>
     <string name="appearance_bubble_color">Your bubbles</string>
     <string name="appearance_bubble_corners">Bubble corners</string>

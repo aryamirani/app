@@ -361,7 +361,7 @@ impl MessageStore {
 
     /// The people in the user's address book (as their phone synced it): `(identity id, LID,
     /// phone-number JID)`.
-    async fn address_book(
+    pub(crate) async fn address_book(
         &self,
     ) -> Result<Vec<(String, Option<String>, Option<String>)>, CoreError> {
         self.database()

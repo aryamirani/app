@@ -1,17 +1,22 @@
 //! WhatsApp privacy settings and blocked contacts, read receipts and typing, chats marked
 //! unread, starred messages, deleting for oneself, and a chat's gallery.
 
+use std::collections::HashMap;
+
 use whatsapp_rust::{
-    Jid,
-    wacore::iq::privacy::{PrivacyCategory, PrivacyValue},
-    wacore_binary::JidExt,
+    Jid, NodeBuilder, Server,
+    wacore::iq::privacy::{
+        DisallowedListAction, DisallowedListUpdate, DisallowedListUserEntry, PrivacyCategory,
+        PrivacyValue,
+    },
+    wacore_binary::{JidExt, NodeRef},
 };
 
 use super::{WhatsAppNetwork, convert};
 use estuary_base::{
     api::types::{
         AccountPrefs, BlockedPerson, GalleryItem, GalleryKind, GalleryPage, PrivacyChoice,
-        PrivacyKey, PrivacySetting,
+        PrivacyContact, PrivacyKey, PrivacySetting,
     },
     error::CoreError,
 };
@@ -76,6 +81,27 @@ fn wire_value(value: PrivacyChoice) -> Result<PrivacyValue, CoreError> {
     })
 }
 
+/// Someone left out: their LID (or phone number), and phone number if WhatsApp gave both.
+type Exception = (Jid, Option<Jid>);
+
+/// The version and people of a "My contacts except…" list. WhatsApp sends no list, and wants the
+/// version `none`, while nobody was ever left out.
+fn parse_exceptions(response: &NodeRef<'_>) -> Option<(String, Vec<Exception>)> {
+    let privacy = response.get_optional_child("privacy")?;
+    let Some(list) = privacy.get_optional_child("list") else {
+        return Some(("none".to_owned(), Vec::new()));
+    };
+    let version = list.attrs().optional_string("dhash").map(|v| v.to_string());
+    let people = list
+        .get_children_by_tag("user")
+        .filter_map(|user| {
+            let mut attrs = user.attrs();
+            Some((attrs.optional_jid("jid")?, attrs.optional_jid("pn_jid")))
+        })
+        .collect();
+    Some((version.unwrap_or_else(|| "none".to_owned()), people))
+}
+
 const KEYS: [PrivacyKey; 7] = [
     PrivacyKey::LastSeen,
     PrivacyKey::Online,
@@ -122,6 +148,142 @@ impl WhatsAppNetwork {
         if key == PrivacyKey::ReadReceipts {
             let on = if value == PrivacyChoice::On { "1" } else { "0" };
             self.store.set_meta(META_RECEIPTS, on.to_owned()).await?;
+        }
+        Ok(())
+    }
+
+    /// The people `key` leaves out ("My contacts except…"), and the list's version.
+    async fn privacy_exceptions(
+        &self,
+        key: PrivacyKey,
+    ) -> Result<(String, HashMap<String, Exception>), CoreError> {
+        if !options(key).contains(&PrivacyChoice::ContactsExcept) {
+            return Err(CoreError::invalid_argument("not a choice for that setting"));
+        }
+        let list = NodeBuilder::new("list")
+            .attr("name", category(key).as_str())
+            .attr("value", PrivacyValue::ContactBlacklist.as_str())
+            .build();
+        let query = NodeBuilder::new("iq")
+            .attr("xmlns", "privacy")
+            .attr("type", "get")
+            .attr("to", Jid::new("", Server::Pn))
+            .children([NodeBuilder::new("privacy")
+                .attr("addressing_mode", "lid")
+                .children([list])
+                .build()])
+            .build();
+        let response = self
+            .client()?
+            .send_iq_node(query, None)
+            .await
+            .map_err(failed("cannot read who is left out"))?;
+        let (version, people) = parse_exceptions(response.get())
+            .ok_or_else(|| CoreError::network("WhatsApp didn't say who is left out"))?;
+        let mut exceptions = HashMap::new();
+        for (jid, phone) in people {
+            let id = self.identity(&jid, phone.as_ref()).await?;
+            exceptions.insert(id, (jid, phone));
+        }
+        Ok((version, exceptions))
+    }
+
+    /// The user's contacts, and which of them `key` leaves out.
+    pub(crate) async fn privacy_contacts_impl(
+        &self,
+        key: PrivacyKey,
+    ) -> Result<Vec<PrivacyContact>, CoreError> {
+        let (_, exceptions) = self.privacy_exceptions(key).await?;
+        let own = self.own_id().await?;
+        let mut ids: Vec<String> = self
+            .store
+            .address_book()
+            .await?
+            .into_iter()
+            .map(|(id, ..)| id)
+            .filter(|id| *id != own)
+            .collect();
+        // Left out, but not (or no longer) in the address book.
+        ids.extend(exceptions.keys().cloned());
+        ids.sort();
+        ids.dedup();
+        let mut contacts = Vec::with_capacity(ids.len());
+        for id in ids {
+            contacts.push(PrivacyContact {
+                name: self.store.contact_name(&id).await?,
+                excluded: exceptions.contains_key(&id),
+                user_id: id,
+            });
+        }
+        contacts.sort_by_key(|contact| contact.name.as_ref().unwrap_or(&contact.user_id).to_lowercase());
+        Ok(contacts)
+    }
+
+    /// Sets `key` to "My contacts except" `user_ids` (from [`Self::privacy_contacts_impl`]).
+    pub(crate) async fn set_privacy_exceptions_impl(
+        &self,
+        key: PrivacyKey,
+        user_ids: Vec<String>,
+    ) -> Result<(), CoreError> {
+        let client = self.client()?;
+        let (dhash, mut exceptions) = self.privacy_exceptions(key).await?;
+        let mut added: Vec<String> = Vec::new();
+        for id in user_ids {
+            if exceptions.remove(&id).is_none() {
+                added.push(id);
+            }
+        }
+        let mut users: Vec<DisallowedListUserEntry> = exceptions
+            .into_values()
+            .map(|(jid, pn_jid)| DisallowedListUserEntry {
+                action: DisallowedListAction::Remove,
+                jid,
+                pn_jid,
+            })
+            .collect();
+        // WhatsApp lists people by LID: looking up the others teaches the library theirs.
+        let mut people = Vec::with_capacity(added.len());
+        let mut unknown = Vec::new();
+        for id in added {
+            let jid: Jid = id
+                .parse()
+                .map_err(|e| CoreError::invalid_argument(format!("not a WhatsApp id: {e}")))?;
+            if jid.is_pn() && self.other_form(&jid).await.is_none() {
+                unknown.push(jid.clone());
+            }
+            people.push(jid);
+        }
+        for chunk in unknown.chunks(100) {
+            client
+                .contacts()
+                .is_on_whatsapp(chunk)
+                .await
+                .map_err(failed("cannot look up your contacts"))?;
+        }
+        for jid in people {
+            let other = self.other_form(&jid).await;
+            let (lid, pn_jid) = if jid.is_lid() {
+                (Some(jid.clone()), other)
+            } else {
+                (other, Some(jid.clone()))
+            };
+            let lid = lid.ok_or_else(|| {
+                CoreError::not_found(format!("{} isn't on WhatsApp", convert::phone_label(&jid)))
+            })?;
+            users.push(DisallowedListUserEntry {
+                action: DisallowedListAction::Add,
+                jid: lid,
+                pn_jid,
+            });
+        }
+        let update = DisallowedListUpdate { dhash, users };
+        let set = client
+            .set_privacy_disallowed_list(category(key), update)
+            .await
+            .map_err(failed("cannot change the setting"))?;
+        // A refusal can come as a normal answer, without the list's new version.
+        if set.dhash.is_none() {
+            return Err(CoreError::network("WhatsApp didn't accept the change, try again"));
         }
         Ok(())
     }
@@ -471,4 +633,28 @@ pub(crate) fn message_ref<'a>(
 ) -> Result<whatsapp_rust::MessageRef<'a>, CoreError> {
     whatsapp_rust::MessageRef::new(chat, super::message_id(id)?, sender, from_me)
         .map_err(|e| CoreError::invalid_argument(format!("cannot address that message: {e}")))
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    #[test]
+    fn reads_who_is_left_out() {
+        let answer = |privacy: NodeBuilder| NodeBuilder::new("iq").children([privacy.build()]).build();
+        let user = NodeBuilder::new("user")
+            .attr("jid", "100000000000001@lid")
+            .attr("pn_jid", "15550000001@s.whatsapp.net");
+        let list = NodeBuilder::new("list").attr("dhash", "7").children([user.build()]);
+        let listed = answer(NodeBuilder::new("privacy").children([list.build()]));
+        let (version, people) = parse_exceptions(&listed.as_node_ref()).unwrap();
+        assert_eq!(version, "7");
+        assert_eq!(people, [(Jid::lid("100000000000001"), Some(Jid::pn("15550000001")))]);
+
+        // Nobody was ever left out.
+        let never = answer(NodeBuilder::new("privacy"));
+        assert_eq!(parse_exceptions(&never.as_node_ref()), Some(("none".to_owned(), Vec::new())));
+        // Not an answer: never taken for an empty list.
+        assert_eq!(parse_exceptions(&NodeBuilder::new("iq").build().as_node_ref()), None);
+    }
 }

@@ -982,7 +982,7 @@ pub enum PrivacyKey {
 pub enum PrivacyChoice {
     Everyone,
     Contacts,
-    /// My contacts except a list (kept as it is; edited on the phone).
+    /// My contacts except some (`EstuaryCore::set_privacy_exceptions`).
     ContactsExcept,
     Nobody,
     /// Online: the same people as Last seen.
@@ -1003,6 +1003,15 @@ pub struct PrivacySetting {
     pub value: PrivacyChoice,
     /// The values it can take.
     pub options: Vec<PrivacyChoice>,
+}
+
+/// A contact "My contacts except…" can leave out of a setting.
+#[derive(Debug, Clone, PartialEq, estuary_ffi::Record)]
+pub struct PrivacyContact {
+    pub user_id: String,
+    pub name: Option<String>,
+    /// Left out now.
+    pub excluded: bool,
 }
 
 /// What a chat's member profile shows.

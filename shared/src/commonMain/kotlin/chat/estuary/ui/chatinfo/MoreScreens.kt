@@ -15,6 +15,7 @@ import androidx.compose.foundation.layout.Spacer
 import androidx.compose.foundation.layout.aspectRatio
 import androidx.compose.foundation.layout.fillMaxSize
 import androidx.compose.foundation.layout.fillMaxWidth
+import androidx.compose.foundation.layout.heightIn
 import androidx.compose.foundation.layout.padding
 import androidx.compose.foundation.layout.size
 import androidx.compose.foundation.layout.width
@@ -25,15 +26,19 @@ import androidx.compose.foundation.lazy.grid.LazyVerticalGrid
 import androidx.compose.foundation.lazy.grid.items
 import androidx.compose.foundation.lazy.items
 import androidx.compose.foundation.selection.selectable
+import androidx.compose.foundation.selection.toggleable
+import androidx.compose.foundation.shape.RoundedCornerShape
 import androidx.compose.material.icons.Icons
 import androidx.compose.material.icons.automirrored.filled.ArrowBack
 import androidx.compose.material.icons.filled.PlayArrow
 import androidx.compose.material.icons.filled.Star
+import androidx.compose.material3.Checkbox
 import androidx.compose.material3.CircularProgressIndicator
 import androidx.compose.material3.ExperimentalMaterial3Api
 import androidx.compose.material3.Icon
 import androidx.compose.material3.IconButton
 import androidx.compose.material3.MaterialTheme
+import androidx.compose.material3.OutlinedTextField
 import androidx.compose.material3.PrimaryTabRow
 import androidx.compose.material3.RadioButton
 import androidx.compose.material3.Scaffold
@@ -54,6 +59,7 @@ import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.graphics.Color
 import androidx.compose.ui.layout.ContentScale
+import androidx.compose.ui.semantics.Role
 import androidx.compose.ui.text.style.TextOverflow
 import androidx.compose.ui.unit.dp
 import chat.estuary.core.AccountPrefs
@@ -66,11 +72,13 @@ import chat.estuary.core.MediaKind
 import chat.estuary.core.MessageBody
 import chat.estuary.core.NetworkKind
 import chat.estuary.core.PrivacyChoice
+import chat.estuary.core.PrivacyContact
 import chat.estuary.core.PrivacyKey
 import chat.estuary.core.PrivacySetting
 import chat.estuary.core.StarredMessage
 import chat.estuary.core.ThreadSummary
 import chat.estuary.core.userMessage
+import chat.estuary.ui.common.InitialsAvatar
 import chat.estuary.ui.common.formatChatTimestamp
 import chat.estuary.ui.common.messageBodyText
 import chat.estuary.ui.media.LoadBadge
@@ -358,6 +366,8 @@ fun PrivacyScreen(accountId: String, network: NetworkKind, onBack: () -> Unit) {
     var settings by remember { mutableStateOf<List<PrivacySetting>>(emptyList()) }
     var blocked by remember { mutableStateOf<List<BlockedPerson>?>(null) }
     var choosing by remember { mutableStateOf<PrivacySetting?>(null) }
+    // WhatsApp: the setting whose "My contacts except…" list is being picked.
+    var excepting by remember { mutableStateOf<PrivacyKey?>(null) }
     var previews by remember { mutableStateOf(PreviewPrefs.inEncrypted(app)) }
     // WhatsApp: the timer new chats start with (seconds; 0 = off), and its dialog.
     var defaultTimer by remember { mutableStateOf<UInt?>(null) }
@@ -490,7 +500,11 @@ fun PrivacyScreen(accountId: String, network: NetworkKind, onBack: () -> Unit) {
                                 .fillMaxWidth()
                                 .selectable(selected = option == setting.value) {
                                     choosing = null
-                                    run { app.core.get().setPrivacy(accountId, setting.key, option) }
+                                    if (option == PrivacyChoice.CONTACTS_EXCEPT) {
+                                        excepting = setting.key
+                                    } else {
+                                        run { app.core.get().setPrivacy(accountId, setting.key, option) }
+                                    }
                                 }
                                 .padding(vertical = 4.dp),
                         ) {
@@ -499,19 +513,86 @@ fun PrivacyScreen(accountId: String, network: NetworkKind, onBack: () -> Unit) {
                             Text(privacyChoiceLabel(option))
                         }
                     }
-                    if (setting.options.contains(PrivacyChoice.CONTACTS_EXCEPT)) {
-                        Text(
-                            stringResource(Res.string.privacy_except_hint),
-                            style = MaterialTheme.typography.labelSmall,
-                            color = MaterialTheme.colorScheme.onSurfaceVariant,
-                            modifier = Modifier.padding(top = 8.dp),
-                        )
-                    }
                 }
             },
             confirmButton = { TextButton(onClick = { choosing = null }) { Text(stringResource(Res.string.action_cancel)) } },
         )
     }
+    excepting?.let { key ->
+        ExceptDialog(accountId, key, onDismiss = { excepting = null }) { userIds ->
+            excepting = null
+            run { app.core.get().setPrivacyExceptions(accountId, key, userIds) }
+        }
+    }
+}
+
+/** Picking who "My contacts except…" leaves out of [setting]. */
+@Composable
+private fun ExceptDialog(accountId: String, setting: PrivacyKey, onDismiss: () -> Unit, onSave: (List<String>) -> Unit) {
+    val app = LocalApp.current
+    var contacts by remember { mutableStateOf<List<PrivacyContact>?>(null) }
+    var error by remember { mutableStateOf<String?>(null) }
+    val picked = remember { mutableStateListOf<String>() }
+    var query by remember { mutableStateOf("") }
+    LaunchedEffect(setting) {
+        try {
+            val found = app.core.get().privacyContacts(accountId, setting)
+            picked.addAll(found.filter { it.excluded }.map { it.userId })
+            contacts = found
+        } catch (e: CoreException) {
+            error = e.userMessage()
+        }
+    }
+    SheetDialog(
+        onDismissRequest = onDismiss,
+        title = { Text(stringResource(Res.string.privacy_contacts_except)) },
+        text = {
+            val all = contacts
+            when {
+                error != null -> Text(error!!)
+                all == null -> Box(Modifier.fillMaxWidth().padding(16.dp), contentAlignment = Alignment.Center) { CircularProgressIndicator() }
+                else -> Column {
+                    OutlinedTextField(
+                        value = query,
+                        onValueChange = { query = it },
+                        placeholder = { Text(stringResource(Res.string.privacy_except_search)) },
+                        singleLine = true,
+                        shape = RoundedCornerShape(24.dp),
+                        modifier = Modifier.fillMaxWidth().padding(bottom = 8.dp),
+                    )
+                    val shown = all.filter { (it.name ?: "").contains(query.trim(), ignoreCase = true) || it.userId.contains(query.trim()) }
+                    if (shown.isEmpty()) Text(stringResource(Res.string.search_no_results), modifier = Modifier.padding(16.dp))
+                    LazyColumn(Modifier.heightIn(max = 420.dp)) {
+                        items(shown, key = { it.userId }) { contact ->
+                            val name = contact.name ?: contact.userId.substringBefore('@')
+                            val chosen = contact.userId in picked
+                            Row(
+                                verticalAlignment = Alignment.CenterVertically,
+                                modifier = Modifier
+                                    .fillMaxWidth()
+                                    .toggleable(value = chosen, role = Role.Checkbox) { on ->
+                                        if (on) picked.add(contact.userId) else picked.remove(contact.userId)
+                                    }
+                                    .padding(vertical = 6.dp),
+                            ) {
+                                InitialsAvatar(name, contact.userId, size = 40.dp, avatarUrl = contact.userId, accountId = accountId)
+                                Text(name, maxLines = 1, overflow = TextOverflow.Ellipsis, modifier = Modifier.weight(1f).padding(horizontal = 12.dp))
+                                Checkbox(checked = chosen, onCheckedChange = null)
+                            }
+                        }
+                    }
+                }
+            }
+        },
+        confirmButton = {
+            TextButton(
+                onClick = { onSave(picked.toList()) },
+                // Leaving out nobody is "My contacts".
+                enabled = contacts != null && (picked.isNotEmpty() || contacts!!.any { it.excluded }),
+            ) { Text(stringResource(Res.string.action_save)) }
+        },
+        dismissButton = { TextButton(onClick = onDismiss) { Text(stringResource(Res.string.action_cancel)) } },
+    )
 }
 
 @Composable

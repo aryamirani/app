@@ -468,9 +468,7 @@ private fun AccountRow(
                         Detail(stringResource(Res.string.settings_homeserver), details.homeserverUrl)
                         Detail(stringResource(Res.string.settings_device), details.deviceId)
                     }
-                    is AccountDetails.WhatsApp -> if (details.deviceId != 0u) {
-                        Detail(stringResource(Res.string.settings_linked_device), details.deviceId.toString())
-                    }
+                    is AccountDetails.WhatsApp -> Unit
                 }
                 Detail(stringResource(Res.string.settings_connection), connectionLabel(account.connection))
                 FlowRow(

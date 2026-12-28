@@ -589,7 +589,7 @@
     <string name="ci_only_admins_link">Only admins share the link</string>
     <string name="ci_only_admins_link_hint">Members can't share the group's invite link</string>
     <string name="ci_history_new">Recent messages for new members</string>
-    <string name="ci_history_new_hint">People added see the group's recent messages</string>
+    <string name="ci_history_new_hint">Members can send them to people they add. Admins always can.</string>
     <string name="ci_restrict_forwarded">Limit forwarded messages</string>
     <string name="ci_restrict_forwarded_hint">Messages forwarded many times can't be sent here</string>
     <string name="ci_admin_reports">Reports to admins</string>

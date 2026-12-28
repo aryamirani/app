@@ -558,7 +558,7 @@ pub struct ChatDetails {
     /// WhatsApp groups: messages forwarded many times can't be sent here.
     #[uniffi(default = None)]
     pub restrict_forwarded: Option<bool>,
-    /// WhatsApp groups: people added see recent messages.
+    /// WhatsApp groups: members, not only admins, may send recent messages to people added.
     #[uniffi(default = None)]
     pub history_for_new_members: Option<bool>,
     /// WhatsApp groups: only admins may share the invite link.
@@ -656,7 +656,7 @@ pub enum ChatChange {
     RestrictForwarded {
         on: bool,
     },
-    /// WhatsApp groups: people added see recent messages.
+    /// WhatsApp groups: members, not only admins, may send recent messages to people added.
     HistoryForNewMembers {
         on: bool,
     },

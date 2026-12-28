@@ -175,7 +175,7 @@ fun SettingsScreen(
     val index by produceState(emptyList<FoundSetting>(), accounts, searching) {
         // Only once it's searched, and off the main thread: it goes through every text of the app.
         if (searching) value = withContext(Dispatchers.Default) {
-            settingsIndex(accounts, app.platformSettings, app.phonebook != null, app.backup != null, app.mcp != null)
+            settingsIndex(accounts, app.prefs.current, app.platformSettings, app.phonebook != null, app.backup != null, app.mcp != null, app.platform.mouseAndKeyboard)
         }
     }
     // Back from a page that didn't have the row: nothing to look for any more.

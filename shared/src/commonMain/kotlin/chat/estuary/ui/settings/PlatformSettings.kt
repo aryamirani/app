@@ -11,8 +11,8 @@ import org.jetbrains.compose.resources.StringResource
  * Each draws nothing where the platform has no such setting.
  */
 interface PlatformSettings {
-    /** The rows drawn here that Settings' search finds, on [section]'s page or (`null`) on Settings itself. */
-    fun searchable(section: PreferenceSection?): List<StringResource> = emptyList()
+    /** The rows shown here now, for Settings' search: on [section]'s page or (`null`) on Settings itself. */
+    fun searchable(section: PreferenceSection?, prefs: AppPrefs): List<StringResource> = emptyList()
 
     /** Over the main screen once: asks for what the platform needs to deliver messages. */
     @Composable

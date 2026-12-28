@@ -9,7 +9,13 @@ import chat.estuary.core.Account
 import chat.estuary.core.AccountDetails
 import chat.estuary.core.ConnectionState
 import chat.estuary.core.NetworkKind
+import chat.estuary.prefs.AppPrefs
+import chat.estuary.prefs.ReplySwipe
+import chat.estuary.prefs.SwipeAction
+import chat.estuary.prefs.WhatsAppCallOption
+import chat.estuary.resources.*
 import chat.estuary.ui.settings.NoPlatformSettings
+import chat.estuary.ui.settings.PlatformSettings
 import chat.estuary.ui.settings.PreferenceSection
 import chat.estuary.ui.settings.SettingsPage
 import chat.estuary.ui.settings.findSettings
@@ -24,7 +30,17 @@ class SettingsSearchTest {
         Account("m", NetworkKind.MATRIX, "@me:example.org", null, ConnectionState.Connected, AccountDetails.Matrix("D", "https://example.org")),
         Account("w", NetworkKind.WHATS_APP, "+15550000001", null, ConnectionState.Connected, AccountDetails.WhatsApp(1u)),
     )
-    private val index = runBlocking { settingsIndex(accounts, NoPlatformSettings, contacts = true, backup = true, mcp = true) }
+
+    /** Where every setting shows. */
+    private val lockable = object : PlatformSettings {
+        override fun searchable(section: PreferenceSection?, prefs: AppPrefs) =
+            if (section == PreferenceSection.Privacy) listOf(Res.string.prefs_app_lock, Res.string.prefs_app_lock_delay) else emptyList()
+    }
+    private val allOn = AppPrefs(showUnsupportedMatrix = true, whatsAppCallOptions = WhatsAppCallOption.entries.toSet())
+    private val index = index(accounts, allOn, lockable, mouse = true)
+
+    private fun index(accounts: List<Account>, prefs: AppPrefs, platform: PlatformSettings = NoPlatformSettings, mouse: Boolean = false) =
+        runBlocking { settingsIndex(accounts, prefs, platform, contacts = true, backup = true, mcp = true, mouse = mouse) }
 
     @Test
     fun findsWhatsAppsOwnPrivacySettings() {
@@ -48,6 +64,29 @@ class SettingsSearchTest {
         assertTrue(findSettings(index, "no such setting").isEmpty())
     }
 
+    @Test
+    fun leavesOutWhatIsNotShownNow() {
+        val off = allOn.copy(
+            showUnsupportedMatrix = false, whatsAppCallOptions = setOf(WhatsAppCallOption.WhatsApp),
+            replySwipe = ReplySwipe.Off, swipeLeft = SwipeAction.None, swipeRight = SwipeAction.None,
+        )
+        val all = index.map { it.title }.toSet()
+        val hidden = runBlocking {
+            listOf(
+                Res.string.prefs_hide_widget_data, Res.string.prefs_hidden_types, Res.string.prefs_whatsapp_ring_with_app,
+                Res.string.prefs_swipe_distance, Res.string.appearance_auto_hide_rail, Res.string.prefs_app_lock,
+            ).map { getString(it) }.toSet()
+        }
+        assertEquals(emptySet<String>(), hidden - all)
+        assertEquals(emptySet<String>(), hidden.intersect(index(accounts, off).map { it.title }.toSet()))
+    }
+
+    @Test
+    fun aSignedOutAccountHasOnlyItsSecurityPage() {
+        val signedOut = index(accounts.map { it.copy(connection = ConnectionState.SignedOut("")) }, allOn)
+        assertEquals(listOf(SettingsPage.AccountSecurity), signedOut.filter { it.place.account != null }.map { it.place.page })
+    }
+
     /** The search lists the settings by hand: this reads the screens' code for one left out. */
     @OptIn(ExperimentalResourceApi::class)
     @Test
@@ -57,8 +96,8 @@ class SettingsSearchTest {
             File(ui, "chatinfo/MoreScreens.kt") + File(ui, "matrix/NotificationSettingsScreen.kt")
         val row = Regex("""(?:Row|Toggle)\(\s*(?:title = )?stringResource\((?:if \([^)]*\) )?Res\.string\.(\w+)""")
         val onScreens = files.flatMap { file -> row.findAll(file.readText()).map { it.groupValues[1] } }.toSet()
-        // A list's "all" switch, a storage figure, and one only shown with a mouse.
-        val left = onScreens - setOf("mcp_accounts_all", "storage_sending", "appearance_auto_hide_rail")
+        // A list's "all" switch and a storage figure.
+        val left = onScreens - setOf("mcp_accounts_all", "storage_sending")
         assertTrue(left.size > 30)
         val titles = index.map { it.title }.toSet()
         val missing = runBlocking { left.filter { getString(Res.allStringResources.getValue(it)) !in titles } }

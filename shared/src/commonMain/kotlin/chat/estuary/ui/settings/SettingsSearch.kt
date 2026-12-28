@@ -30,7 +30,12 @@ import androidx.compose.ui.unit.dp
 import androidx.lifecycle.compose.collectAsStateWithLifecycle
 import chat.estuary.app.LocalApp
 import chat.estuary.core.Account
+import chat.estuary.core.ConnectionState
 import chat.estuary.core.NetworkKind
+import chat.estuary.prefs.AppPrefs
+import chat.estuary.prefs.ReplySwipe
+import chat.estuary.prefs.SwipeAction
+import chat.estuary.prefs.whatsAppCallsInEstuary
 import chat.estuary.resources.*
 import org.jetbrains.compose.resources.ExperimentalResourceApi
 import org.jetbrains.compose.resources.StringResource
@@ -60,26 +65,31 @@ fun findSettings(settings: List<FoundSetting>, query: String): List<FoundSetting
         }
 }
 
-private val appearanceRows = listOf(
+private fun appearanceRows(mouse: Boolean) = listOfNotNull(
     Res.string.appearance_theme, Res.string.appearance_pure_black, Res.string.appearance_color,
     Res.string.appearance_interface_size, Res.string.appearance_text, Res.string.appearance_text_size,
     Res.string.appearance_density, Res.string.appearance_preview_lines, Res.string.appearance_avatar_shape,
     Res.string.appearance_badges, Res.string.appearance_bubble_color, Res.string.appearance_bubble_corners,
     Res.string.appearance_times, Res.string.prefs_section_wallpaper, Res.string.appearance_tab_labels,
+    Res.string.appearance_auto_hide_rail.takeIf { mouse },
 )
 
-private fun rows(section: PreferenceSection) = when (section) {
-    PreferenceSection.Messages -> listOf(
+/** The rows of [section] that are on its page with these [prefs]: some only show while another setting is on. */
+private fun rows(section: PreferenceSection, prefs: AppPrefs) = when (section) {
+    PreferenceSection.Messages -> listOfNotNull(
         Res.string.prefs_enter_sends, Res.string.prefs_room_events, Res.string.prefs_large_emoji, Res.string.prefs_mark_forwarded,
         Res.string.prefs_jump_to_unread, Res.string.prefs_map_previews, Res.string.prefs_unsupported_whatsapp, Res.string.prefs_unsupported_matrix,
-        Res.string.prefs_hide_widget_data,
+        Res.string.prefs_hide_widget_data.takeIf { prefs.showUnsupportedMatrix }, Res.string.prefs_hidden_types.takeIf { prefs.showUnsupportedMatrix },
     )
     PreferenceSection.ChatList -> listOf(
         Res.string.prefs_start_tab, Res.string.prefs_pin_favourites, Res.string.prefs_show_chat_space, Res.string.prefs_group_space_chats,
     )
-    PreferenceSection.Gestures -> listOf(
+    PreferenceSection.Gestures -> listOfNotNull(
         Res.string.prefs_swipe_reply, Res.string.prefs_double_tap, Res.string.swipe_right_title, Res.string.swipe_left_title,
         Res.string.prefs_swipe_vibration,
+        Res.string.prefs_swipe_distance.takeIf {
+            prefs.replySwipe != ReplySwipe.Off || prefs.swipeLeft != SwipeAction.None || prefs.swipeRight != SwipeAction.None
+        },
     )
     PreferenceSection.Emoji -> listOf(Res.string.preferences_skin_tone, Res.string.quick_reactions_title, Res.string.quick_reactions_by_use)
     PreferenceSection.Media -> listOf(
@@ -89,8 +99,11 @@ private fun rows(section: PreferenceSection) = when (section) {
     PreferenceSection.Notifications -> listOf(
         Res.string.prefs_hide_text, Res.string.prefs_mentions_only, Res.string.prefs_reaction_notifications,
     )
-    PreferenceSection.Privacy -> listOf(Res.string.prefs_block_screenshots, Res.string.prefs_incognito_keyboard, Res.string.prefs_app_lock, Res.string.prefs_app_lock_delay)
-    PreferenceSection.Calls -> listOf(Res.string.prefs_matrix_calls, Res.string.prefs_whatsapp_call_button, Res.string.prefs_whatsapp_ring_with_app)
+    PreferenceSection.Privacy -> listOf(Res.string.prefs_block_screenshots, Res.string.prefs_incognito_keyboard)
+    PreferenceSection.Calls -> listOfNotNull(
+        Res.string.prefs_matrix_calls, Res.string.prefs_whatsapp_call_button,
+        Res.string.prefs_whatsapp_ring_with_app.takeIf { prefs.whatsAppCallsInEstuary },
+    )
     PreferenceSection.Links -> listOf(
         Res.string.prefs_links_in_app, Res.string.prefs_link_previews, Res.string.prefs_whatsapp_links_browser,
     )
@@ -126,10 +139,7 @@ private fun accountPages(network: NetworkKind) = when (network) {
         Triple(
             SettingsPage.AccountSecurity,
             Res.string.settings_security,
-            listOf(
-                Res.string.matrix_sessions_title, Res.string.security_recovery_key, Res.string.security_change_key,
-                Res.string.security_reset_identity,
-            ),
+            emptyList(),
         ),
         Triple(
             SettingsPage.AccountNotifications,
@@ -142,15 +152,28 @@ private fun accountPages(network: NetworkKind) = when (network) {
     )
 }
 
-/** Every setting there is to find for these [accounts], in the order of the screens. */
+/** What the security page may have, found as the page itself: which of them it shows depends on how this device is verified. */
+private val securityWords = listOf(
+    Res.string.matrix_sessions_title, Res.string.security_recovery_key, Res.string.security_change_key, Res.string.security_reset_identity,
+)
+
+/** Every setting there is to find now for these [accounts] with these [prefs], in the order of the screens. */
 @OptIn(ExperimentalResourceApi::class)
-suspend fun settingsIndex(accounts: List<Account>, platform: PlatformSettings, contacts: Boolean, backup: Boolean, mcp: Boolean): List<FoundSetting> {
+suspend fun settingsIndex(
+    accounts: List<Account>,
+    prefs: AppPrefs,
+    platform: PlatformSettings,
+    contacts: Boolean,
+    backup: Boolean,
+    mcp: Boolean,
+    mouse: Boolean,
+): List<FoundSetting> {
     // A setting's texts share its name: prefs_enter_sends, prefs_enter_sends_summary, prefs_enter_sends_always, …
     suspend fun words(title: StringResource) =
         Res.allStringResources.filterKeys { it.startsWith("${title.key}_") }.values.map { getString(it) }.joinToString(" ")
 
-    suspend fun MutableList<FoundSetting>.page(path: String, place: SettingPlace, titles: List<StringResource>) =
-        titles.forEach { add(FoundSetting(getString(it), path, words(it), place)) }
+    suspend fun MutableList<FoundSetting>.page(path: String, place: SettingPlace, titles: List<StringResource>, also: List<StringResource> = emptyList()) =
+        titles.forEach { add(FoundSetting(getString(it), path, (listOf(words(it)) + also.map { word -> getString(word) }).joinToString(" "), place)) }
 
     return buildList {
         page(getString(Res.string.settings_accounts), SettingPlace(SettingsPage.Main), listOf(Res.string.settings_add_account))
@@ -158,21 +181,23 @@ suspend fun settingsIndex(accounts: List<Account>, platform: PlatformSettings, c
             val name = account.displayName ?: account.userId
             val network = getString(if (account.network == NetworkKind.MATRIX) Res.string.network_matrix else Res.string.network_whatsapp)
             for ((page, title, rows) in accountPages(account.network)) {
+                // Signed out, an account has only its security page.
+                if (account.connection is ConnectionState.SignedOut && page != SettingsPage.AccountSecurity) continue
                 val place = SettingPlace(page, account = account)
-                page("$network · $name", place, listOf(title))
+                page("$network · $name", place, listOf(title), if (page == SettingsPage.AccountSecurity) securityWords else emptyList())
                 page("$network · $name › ${getString(title)}", place, rows)
             }
         }
         val appearance = getString(Res.string.settings_appearance)
         page(getString(Res.string.preferences_title), SettingPlace(SettingsPage.Appearance), listOf(Res.string.settings_appearance_open))
-        page(appearance, SettingPlace(SettingsPage.Appearance), appearanceRows)
+        page(appearance, SettingPlace(SettingsPage.Appearance), appearanceRows(mouse))
         val sections = PreferenceSection.entries.filter { section ->
             section != PreferenceSection.WhatsApp || accounts.any { it.network == NetworkKind.WHATS_APP }
         }
         for (section in sections) {
             val place = SettingPlace(section = section)
             page(getString(Res.string.preferences_title), place, listOf(section.title))
-            page(getString(section.title), place, rows(section) + platform.searchable(section))
+            page(getString(section.title), place, rows(section, prefs) + platform.searchable(section, prefs))
             if (section == PreferenceSection.Privacy && contacts) page(getString(section.title), place, listOf(Res.string.settings_phone_contacts))
         }
         val data = getString(Res.string.settings_section_data)
@@ -185,7 +210,7 @@ suspend fun settingsIndex(accounts: List<Account>, platform: PlatformSettings, c
                 listOf(Res.string.mcp_title, Res.string.mcp_enable, Res.string.mcp_permissions, Res.string.mcp_confirm_sends, Res.string.mcp_accounts, Res.string.mcp_port),
             )
         }
-        page(getString(Res.string.settings_title), SettingPlace(SettingsPage.Main), platform.searchable(null))
+        page(getString(Res.string.settings_title), SettingPlace(SettingsPage.Main), platform.searchable(null, prefs))
         page(getString(Res.string.settings_about), SettingPlace(SettingsPage.About), listOf(Res.string.about_title, Res.string.report_title, Res.string.licenses_title))
     }
 }

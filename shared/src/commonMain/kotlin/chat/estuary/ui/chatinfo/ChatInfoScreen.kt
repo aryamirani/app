@@ -576,7 +576,6 @@ private fun Header(
                 details.name,
                 details.chat.id,
                 size = 104.dp,
-                network = details.chat.network,
                 avatarUrl = details.avatarUrl,
                 accountId = details.chat.accountId,
                 onClick = onChangeAvatar,

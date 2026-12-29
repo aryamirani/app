@@ -142,6 +142,7 @@ pub(super) async fn message_info(
         name.unwrap_or_else(|| user.to_string())
     });
     Ok(MessageInfo {
+        opened_by: None,
         sent_ms: convert::millis(event.timestamp()),
         edited_ms,
         read_by,

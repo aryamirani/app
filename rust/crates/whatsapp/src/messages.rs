@@ -403,6 +403,10 @@ const MIGRATIONS: &[&str] = &[
     -- Who shared it with the user (a group's history): only they vouch for its sender and text.
     ALTER TABLE messages ADD COLUMN shared_by TEXT;
 ",
+    r"
+    -- Played receipts are distinct from read receipts for view-once messages.
+    ALTER TABLE receipts ADD COLUMN played_ms INTEGER;
+",
 ];
 
 /// The link preview a text message came with.
@@ -913,6 +917,8 @@ pub(crate) struct MessageReceipts {
     pub(crate) status: Status,
     /// Who read it (`reader`), newest first.
     pub(crate) read: Vec<ReceiptRow>,
+    /// Who opened a sent view-once message, newest first.
+    pub(crate) opened: Option<Vec<ReceiptRow>>,
     /// Who it reached (`reader`), newest first.
     pub(crate) delivered: Vec<ReceiptRow>,
 }
@@ -2620,6 +2626,7 @@ impl MessageStore {
         ids: Vec<String>,
         reader: String,
         timestamp_ms: i64,
+        played: bool,
     ) -> Result<(), CoreError> {
         let chat_owned = chat.to_owned();
         let changed = self
@@ -2629,11 +2636,20 @@ impl MessageStore {
                 let mut changed = 0;
                 {
                     let mut insert = tx.prepare_cached(
-                        "INSERT OR IGNORE INTO receipts (chat, id, reader, timestamp_ms)
-                         VALUES (?1, ?2, ?3, ?4)",
+                        "INSERT INTO receipts (chat, id, reader, timestamp_ms, played_ms)
+                         VALUES (?1, ?2, ?3, ?4, ?5)
+                         ON CONFLICT (chat, id, reader) DO UPDATE SET
+                           timestamp_ms = MIN(receipts.timestamp_ms, excluded.timestamp_ms),
+                           played_ms = COALESCE(MIN(receipts.played_ms, excluded.played_ms),
+                                                receipts.played_ms, excluded.played_ms)
+                         WHERE excluded.timestamp_ms < receipts.timestamp_ms
+                            OR (excluded.played_ms IS NOT NULL AND
+                                 (receipts.played_ms IS NULL OR excluded.played_ms < receipts.played_ms))",
                     )?;
                     for id in &ids {
-                        changed += insert.execute(params![chat_owned, id, reader, timestamp_ms])?;
+                        changed += insert.execute(params![
+                            chat_owned, id, reader, timestamp_ms, played.then_some(timestamp_ms)
+                        ])?;
                     }
                 }
                 changed += raise_status(&tx, &chat_owned, &ids, Status::Read)?;
@@ -2724,12 +2740,13 @@ impl MessageStore {
         let (chat, id) = (chat.to_owned(), id.to_owned());
         self.db
             .call(move |conn| {
-                let Some((timestamp_ms, from_me, sender, edited_ms, status, shared_by)) = conn
+                let Some((timestamp_ms, from_me, sender, edited_ms, status, shared_by, view_once)) = conn
                     .query_row(
                         "SELECT m.timestamp_ms, m.from_me, m.sender,
                                 (SELECT MAX(e.timestamp_ms) FROM edits e
                                  WHERE e.chat = m.chat AND e.id = m.id),
-                                m.status, m.shared_by
+                                m.status, m.shared_by,
+                                m.from_me AND COALESCE(json_extract(m.body, '$.type') = 'view_once', 0)
                          FROM messages m WHERE m.chat = ?1 AND m.id = ?2
                          ORDER BY m.from_me DESC LIMIT 1",
                         params![chat, id],
@@ -2741,6 +2758,7 @@ impl MessageStore {
                                 r.get(3)?,
                                 Status::from_i64(r.get(4)?),
                                 r.get(5)?,
+                                r.get::<_, bool>(6)?,
                             ))
                         },
                     )
@@ -2748,16 +2766,15 @@ impl MessageStore {
                 else {
                     return Ok(None);
                 };
-                // Both tables name the person in their third column.
-                let people = |table: &str, person: &str| -> rusqlite::Result<Vec<ReceiptRow>> {
+                let people = |table: &str, person: &str, time: &str| -> rusqlite::Result<Vec<ReceiptRow>> {
                     let mut stmt = conn.prepare_cached(&format!(
                         "SELECT t.id, t.{person}, COALESCE(k.phonebook_name, k.full_name, k.push_name),
                                 (SELECT i.wire FROM identities i
                                  WHERE i.id = t.{person} AND i.wire LIKE '%@s.whatsapp.net' LIMIT 1),
-                                t.timestamp_ms
+                                t.{time}
                          FROM {table} t LEFT JOIN contacts k ON k.jid = t.{person}
-                         WHERE t.chat = ?1 AND t.id = ?2
-                         ORDER BY t.timestamp_ms DESC"
+                         WHERE t.chat = ?1 AND t.id = ?2 AND t.{time} IS NOT NULL
+                         ORDER BY t.{time} DESC"
                     ))?;
                     stmt.query_map(params![chat, id], |row| {
                         Ok(ReceiptRow {
@@ -2777,8 +2794,9 @@ impl MessageStore {
                     edited_ms,
                     shared_by,
                     status,
-                    read: people("receipts", "reader")?,
-                    delivered: people("deliveries", "recipient")?,
+                    read: people("receipts", "reader", "timestamp_ms")?,
+                    opened: view_once.then(|| people("receipts", "reader", "played_ms")).transpose()?,
+                    delivered: people("deliveries", "recipient", "timestamp_ms")?,
                 }))
             })
             .await
@@ -4409,12 +4427,22 @@ fn merge_identity(tx: &Transaction<'_>, old: &str, new: &str) -> rusqlite::Resul
     )?;
     tx.execute("DELETE FROM messages WHERE chat = ?1", [old])?;
     tx.execute(
-        "UPDATE OR IGNORE receipts SET chat = ?2 WHERE chat = ?1",
+        "INSERT INTO receipts (chat, id, reader, timestamp_ms, played_ms)
+         SELECT ?2, id, reader, timestamp_ms, played_ms FROM receipts WHERE chat = ?1
+         ON CONFLICT (chat, id, reader) DO UPDATE SET
+           timestamp_ms = MIN(receipts.timestamp_ms, excluded.timestamp_ms),
+           played_ms = COALESCE(MIN(receipts.played_ms, excluded.played_ms),
+                                receipts.played_ms, excluded.played_ms)",
         params![old, new],
     )?;
     tx.execute("DELETE FROM receipts WHERE chat = ?1", [old])?;
     tx.execute(
-        "UPDATE OR IGNORE receipts SET reader = ?2 WHERE reader = ?1",
+        "INSERT INTO receipts (chat, id, reader, timestamp_ms, played_ms)
+         SELECT chat, id, ?2, timestamp_ms, played_ms FROM receipts WHERE reader = ?1
+         ON CONFLICT (chat, id, reader) DO UPDATE SET
+           timestamp_ms = MIN(receipts.timestamp_ms, excluded.timestamp_ms),
+           played_ms = COALESCE(MIN(receipts.played_ms, excluded.played_ms),
+                                receipts.played_ms, excluded.played_ms)",
         params![old, new],
     )?;
     tx.execute("DELETE FROM receipts WHERE reader = ?1", [old])?;
@@ -5258,7 +5286,7 @@ mod tests {
                 .await
                 .unwrap();
             store
-                .add_read_receipts(&id, vec![format!("{name}-reply")], id.clone(), 22)
+                .add_read_receipts(&id, vec![format!("{name}-reply")], id.clone(), 22, false)
                 .await
                 .unwrap();
             let device = format!("{}:3@lid", lid.trim_end_matches("@lid"));
@@ -5471,7 +5499,11 @@ mod tests {
         let path =
             std::env::temp_dir().join(format!("estuary-wa-upgrade-{}.db", std::process::id()));
         let _ = std::fs::remove_file(&path);
-        let old = Database::open(path.clone(), &MIGRATIONS[..MIGRATIONS.len() - 1])
+        let kinds_migration = MIGRATIONS
+            .iter()
+            .position(|sql| sql.contains("ALTER TABLE messages ADD COLUMN kind "))
+            .unwrap();
+        let old = Database::open(path.clone(), &MIGRATIONS[..kinds_migration])
             .await
             .unwrap();
         old.call(|conn| {
@@ -5854,7 +5886,7 @@ mod tests {
             .await
             .unwrap();
         store
-            .add_read_receipts(group, ids(), alice.clone(), 1_500)
+            .add_read_receipts(group, ids(), alice.clone(), 1_500, false)
             .await
             .unwrap();
         store
@@ -5873,6 +5905,7 @@ mod tests {
 
         let info = store.message_receipts(group, "m1").await.unwrap().unwrap();
         assert!(info.from_me);
+        assert_eq!(info.opened, None);
         assert_eq!(info.timestamp_ms, 1_000);
         assert!(info.edited_ms.is_some());
         let read: Vec<_> = info.read.iter().map(|r| r.reader.as_str()).collect();
@@ -5993,6 +6026,39 @@ mod tests {
         assert_eq!(store.media_blob(PN, "v").await.unwrap(), None);
         let (body, ..) = store.message_body(PN, "v").await.unwrap().unwrap();
         assert!(matches!(body, StoredBody::ViewOnce { opened: true, .. }));
+    }
+
+    #[tokio::test]
+    async fn view_once_tracks_read_and_opened_times() {
+        let store = store("view-once-receipts").await;
+        let group = "123@g.us";
+        let reader = store.resolve(vec![PN.into()]).await.unwrap();
+        let mut sent = message(group, "once", 1_000, true);
+        sent.body = crate::view_once::withheld(true);
+        store.insert(sent, false).await.unwrap();
+
+        let ids = || vec!["once".to_owned()];
+        store
+            .add_read_receipts(group, ids(), reader.clone(), 3_000, true)
+            .await
+            .unwrap();
+        store
+            .add_read_receipts(group, ids(), reader.clone(), 2_000, false)
+            .await
+            .unwrap();
+        store
+            .add_read_receipts(group, ids(), reader.clone(), 4_000, true)
+            .await
+            .unwrap();
+
+        let info = crate::message_info::message_info(&store, group, "once")
+            .await
+            .unwrap();
+        assert_eq!(info.read_by[0].user_id, reader);
+        assert_eq!(info.read_by[0].timestamp_ms, Some(2_000));
+        let opened = info.opened_by.unwrap();
+        assert_eq!(opened[0].user_id, reader);
+        assert_eq!(opened[0].timestamp_ms, Some(3_000));
     }
 
     #[tokio::test]
@@ -6229,7 +6295,10 @@ mod tests {
         let ids = || vec!["mine".to_owned()];
         for _ in 0..2 {
             store.add_deliveries(PN, ids(), PN.into(), 2).await.unwrap();
-            store.add_read_receipts(PN, ids(), PN.into(), 3).await.unwrap();
+            store
+                .add_read_receipts(PN, ids(), PN.into(), 3, false)
+                .await
+                .unwrap();
         }
         assert_eq!(store.own_status(PN, "mine").await.unwrap(), Some(Status::Read));
         assert_eq!(&*changes.try_recv().unwrap(), PN, "delivered");

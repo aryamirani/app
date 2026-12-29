@@ -43,6 +43,7 @@ import chat.estuary.ui.common.formatDateDivider
 import chat.estuary.ui.common.formatTime
 import chat.estuary.ui.email.nameAndAddress
 import org.jetbrains.compose.resources.stringResource
+import org.jetbrains.compose.resources.StringResource
 
 /**
  * "Message info" for [event]: when it was sent and edited, who read it and (where the network
@@ -133,6 +134,13 @@ fun MessageInfoSheet(
                         item(key = "mail") { MailLines(event, mail) }
                         return@ListColumn
                     }
+                    shown.openedBy?.let { opened ->
+                        item(key = "opened-header") {
+                            HorizontalDivider(Modifier.padding(top = 8.dp))
+                            SectionTitle(stringResource(Res.string.message_info_opened_by))
+                        }
+                        people("opened", opened, accountId, onPerson, Res.string.message_info_no_open_receipt)
+                    }
                     item(key = "read-header") {
                         HorizontalDivider(Modifier.padding(top = 8.dp))
                         SectionTitle(stringResource(Res.string.message_info_read_by))
@@ -193,11 +201,12 @@ private fun LazyListScope.people(
     receipts: List<ReadReceipt>,
     accountId: String,
     onPerson: ((ReadReceipt) -> Unit)?,
+    emptyLabel: StringResource = Res.string.message_info_nobody,
 ) {
     if (receipts.isEmpty()) {
         item(key = "$section-none") {
             Text(
-                stringResource(Res.string.message_info_nobody),
+                stringResource(emptyLabel),
                 style = MaterialTheme.typography.bodyMedium,
                 color = MaterialTheme.colorScheme.onSurfaceVariant,
                 modifier = Modifier.padding(horizontal = 24.dp, vertical = 8.dp),

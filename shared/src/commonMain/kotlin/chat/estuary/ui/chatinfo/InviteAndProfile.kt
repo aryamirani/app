@@ -274,9 +274,10 @@ fun ProfileScreen(accountId: String, network: NetworkKind, onBack: () -> Unit, m
     var name by remember { mutableStateOf(profile?.name.orEmpty()) }
     var about by remember { mutableStateOf(profile?.about.orEmpty()) }
     var busy by remember { mutableStateOf(false) }
-    val reload: suspend () -> Unit = {
+    // On its own page it's nearly current (it may have changed on the phone), and after a change it is.
+    val reload: suspend (Long) -> Unit = { maxAgeMs ->
         try {
-            val p = app.ownProfile(accountId)
+            val p = app.ownProfile(accountId, maxAgeMs)
             // What the user typed meanwhile stays.
             if (name == profile?.name.orEmpty()) name = p.name.orEmpty()
             if (about == profile?.about.orEmpty()) about = p.about.orEmpty()
@@ -285,7 +286,7 @@ fun ProfileScreen(accountId: String, network: NetworkKind, onBack: () -> Unit, m
             snackbar.showSnackbar(e.userMessage())
         }
     }
-    LaunchedEffect(accountId) { reload() }
+    LaunchedEffect(accountId) { reload(60_000) }
     fun save(name: String?, avatar: String?, about: String?) {
         busy = true
         scope.launch {
@@ -294,7 +295,7 @@ fun ProfileScreen(accountId: String, network: NetworkKind, onBack: () -> Unit, m
                 // A WhatsApp picture keeps its address when it changes: drop the cached one.
                 if (avatar != null) profile?.avatarUrl?.let { forgetAvatar(app, accountId, it) }
                 snackbar.showSnackbar(getString(Res.string.profile_saved))
-                reload()
+                reload(0)
                 if (avatar != null) profile?.avatarUrl?.let { forgetAvatar(app, accountId, it) }
             } catch (e: CoreException) {
                 snackbar.showSnackbar(e.userMessage())

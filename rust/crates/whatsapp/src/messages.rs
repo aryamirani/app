@@ -3889,6 +3889,8 @@ impl MessageStore {
 
 /// Meta key of the account's default timer for new chats (seconds), as last known.
 pub(crate) const META_DEFAULT_TIMER: &str = "default_timer";
+/// The numbers WhatsApp was asked about lately (see `lookups`).
+pub(crate) const META_LOOKED_UP: &str = "looked_up_numbers";
 
 impl MessageStore {
     /// Counts an unread message in `chat` that mentions the user (cleared when the chat is read).

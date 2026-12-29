@@ -26,6 +26,7 @@ mod group_events;
 mod history;
 mod http;
 mod links;
+mod lookups;
 mod lists;
 mod markup;
 mod media_extra;

@@ -48,6 +48,7 @@ class SyncService : Service() {
 
     private var releaseJob: Job? = null
     private var started = false
+    private val lastStart = MutableStateFlow(0)
     private var networkCallback: ConnectivityManager.NetworkCallback? = null
 
     override fun onBind(intent: Intent?): IBinder? = null
@@ -87,6 +88,7 @@ class SyncService : Service() {
                 }
             }
         }
+        lastStart.value = startId
         if (!started) {
             started = true
             run()
@@ -98,15 +100,17 @@ class SyncService : Service() {
         app.messageNotifier.start(scope)
         // Status in the ongoing notification; stop once there is nothing to keep connected.
         scope.launch {
-            combine(app.core.state, held) { state, held -> state to held }.collect { (state, held) ->
+            combine(app.core.state, held, needed, lastStart) { state, held, needed, start ->
+                val done = !held && (!needed || (state as? CoreState.Running)?.accounts?.isEmpty() == true)
+                state to start.takeIf { done }
+            }.collect { (state, stop) ->
+                if (stop != null) {
+                    // Not if it was started again since: that start has to get here first.
+                    stopSelf(stop)
+                    return@collect
+                }
                 when (state) {
-                    is CoreState.Running -> {
-                        if (state.accounts.isEmpty() && !held) {
-                            stopSelf()
-                            return@collect
-                        }
-                        update(status(state))
-                    }
+                    is CoreState.Running -> update(status(state))
                     is CoreState.Failed -> update(Status.Problem)
                     CoreState.Starting -> update(Status.Connecting)
                 }
@@ -204,6 +208,9 @@ class SyncService : Service() {
         /** WhatsApp linking keeps the service up before the account exists (and [stop] off). */
         private val held = MutableStateFlow(false)
 
+        /** Off after [stop]. The service stops itself: stopping it before it has started crashes the app. */
+        private val needed = MutableStateFlow(true)
+
         private const val TAG = "SyncService"
         private const val NOTIFICATION_ID = 0x5e1
         private const val ACTION_START = "chat.estuary.action.START_SYNC"
@@ -212,12 +219,14 @@ class SyncService : Service() {
         private const val EXTRA_DELAY_MS = "chat.estuary.extra.DELAY_MS"
 
         /** Starts the service (if not running). Allowed from the foreground, at boot, and with the battery exemption. */
-        fun start(context: Context) = send(context, ACTION_START)
+        fun start(context: Context) {
+            needed.value = true
+            send(context, ACTION_START)
+        }
 
         /** Stops it: push brings the messages now (Matrix only, push working). */
-        fun stop(context: Context) {
-            if (held.value) return
-            val _ = runCatching { context.stopService(Intent(context, SyncService::class.java)) }
+        fun stop() {
+            needed.value = false
         }
 
         /** Keeps the service up even without accounts, until [release] (WhatsApp linking). */

@@ -7,10 +7,20 @@ use std::sync::Arc;
 use tracing::warn;
 
 use whatsapp_rust::{
-    Jid,
-    wacore::iq::groups::{
-        GroupDescription, GroupSubject, MemberAddMode, MembershipApprovalMode, ParticipantType,
+    Jid, TextStatusExpiry,
+    usync::{UsyncContext, UsyncMode, UsyncProtocol, UsyncQuery, UsyncUser},
+    wacore::{
+        iq::{
+            groups::{
+                GroupDescription, GroupSubject, MemberAddMode, MembershipApprovalMode,
+                ParticipantType,
+            },
+            spec::IqSpec,
+            usync::UsyncQuerySpec,
+        },
+        request::InfoQuery,
     },
+    wacore_binary::NodeRef,
     wacore_binary::JidExt,
 };
 
@@ -46,6 +56,39 @@ fn jid_of(id: &str) -> Result<Jid, CoreError> {
 
 fn failed<E: std::fmt::Display>(action: &'static str) -> impl Fn(E) -> CoreError {
     move |e| CoreError::network(format!("{action}: {e}"))
+}
+
+/// Asks for one user's About. Reads the answer itself: the library's reader drops all of it over
+/// a duration that isn't a positive number, and an About that never expires is set with `-1`.
+struct AboutQuery(UsyncQuerySpec);
+
+impl IqSpec for AboutQuery {
+    type Response = Option<String>;
+    type Error = std::convert::Infallible;
+
+    fn build_iq(&self) -> InfoQuery<'static> {
+        self.0.build_iq()
+    }
+
+    fn parse_response(&self, response: &NodeRef<'_>) -> Result<Self::Response, Self::Error> {
+        Ok(response
+            .get_optional_child_by_tag(&["usync", "list", "user"])
+            .and_then(about_of))
+    }
+}
+
+/// The About of `user` in an answer: the kind today's WhatsApp sets, else the older one.
+fn about_of(user: &NodeRef<'_>) -> Option<String> {
+    let new = user.get_optional_child("text_status").and_then(|status| {
+        let mut attrs = status.attrs();
+        match attrs.optional_string("text") {
+            Some(text) => Some(text.trim().to_owned()),
+            // Removed: the older kind may still have it.
+            None => attrs.optional_string("last_update_time").map(|_| String::new()),
+        }
+    });
+    let old = || Some(user.get_optional_child("status")?.content_as_string()?.trim().to_owned());
+    new.or_else(old).filter(|about| !about.is_empty())
 }
 
 impl WhatsAppNetwork {
@@ -798,16 +841,16 @@ impl WhatsAppNetwork {
         let account = self.account.borrow().clone();
         // The user's username and its key, if they set one (in the phone app: linked devices
         // can't set them).
-        let own_username = match self.client_opt() {
-            Some(client) => match client.mex().get_username().await {
+        let own_username = async {
+            match self.client_opt()?.mex().get_username().await {
                 Ok(found) => found,
                 Err(e) => {
                     warn!("cannot read your WhatsApp username: {e}");
                     None
                 }
-            },
-            None => None,
+            }
         };
+        let (own_username, about) = tokio::join!(own_username, self.own_about());
         let (username, username_key) = match own_username {
             Some(own) => (own.username.filter(|u| !u.is_empty()), own.key.filter(|k| !k.is_empty())),
             None => (None, None),
@@ -818,10 +861,36 @@ impl WhatsAppNetwork {
                 .client_opt()
                 .and_then(|c| c.pn())
                 .map(|pn| pn.to_non_ad().to_string()),
-            about: None,
+            about,
             username,
             username_key,
         })
+    }
+
+    /// The user's own About; `None` if there is none or it can't be read.
+    async fn own_about(&self) -> Option<String> {
+        let client = self.client_opt()?;
+        let own = client.pn()?.to_non_ad();
+        let query = UsyncQuery::new(
+            UsyncMode::Query,
+            UsyncContext::Interactive,
+            vec![UsyncProtocol::TextStatus, UsyncProtocol::Status],
+            vec![UsyncUser::from_jid(own)],
+        )
+        .and_then(|query| UsyncQuerySpec::new(query, format!("about-{}", chrono::Utc::now().timestamp_millis())));
+        let query = match query {
+            Ok(query) => AboutQuery(query),
+            Err(e) => {
+                warn!("cannot ask for your WhatsApp About: {e}");
+                return None;
+            }
+        };
+        client
+            .execute(query)
+            .await
+            .inspect_err(|e| warn!("cannot read your WhatsApp About: {e}"))
+            .ok()
+            .flatten()
     }
 
     pub(crate) async fn set_own_profile_impl(
@@ -843,10 +912,14 @@ impl WhatsAppNetwork {
             }
         }
         if let Some(about) = about {
-            profile
-                .set_status_text(about.trim())
-                .await
-                .map_err(failed("cannot change your About"))?;
+            // Not `set_status_text`: WhatsApp's server takes it, but the phone app ignores it.
+            let about = about.trim();
+            let changed = if about.is_empty() {
+                profile.clear_text_status().await
+            } else {
+                profile.set_text_status(about, None, TextStatusExpiry::Never).await
+            };
+            changed.map_err(failed("cannot change your About"))?;
         }
         match avatar.as_deref() {
             Some("") => {
@@ -870,5 +943,34 @@ impl WhatsAppNetwork {
         }
         self.refresh_account().await;
         Ok(())
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use whatsapp_rust::wacore_binary::{Node, builder::NodeBuilder};
+
+    use super::*;
+
+    fn about(children: impl IntoIterator<Item = Node>) -> Option<String> {
+        about_of(&NodeBuilder::new("user").children(children).build().as_node_ref())
+    }
+
+    #[test]
+    fn reads_both_kinds_of_about() {
+        let old = || NodeBuilder::new("status").string_content("Hey there").build();
+        let new = NodeBuilder::new("text_status")
+            .attr("text", " Busy ")
+            .attr("ephemeral_duration_sec", "-1")
+            .attr("last_update_time", "5")
+            .build();
+        assert_eq!(about([new, old()]).as_deref(), Some("Busy"));
+        // Removed, so the older kind doesn't show instead.
+        let removed = NodeBuilder::new("text_status").attr("last_update_time", "5").build();
+        assert_eq!(about([removed, old()]), None);
+        // Never set in today's app.
+        let never = NodeBuilder::new("text_status").build();
+        assert_eq!(about([never, old()]).as_deref(), Some("Hey there"));
+        assert_eq!(about([]), None);
     }
 }

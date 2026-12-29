@@ -76,6 +76,8 @@ import org.jetbrains.compose.resources.vectorResource
 @Composable
 fun HomeScreen(
     selectedChat: ChatRef?,
+    /** Back goes to the start tab; not while it closes a screen open beside the list. */
+    backToStartTab: Boolean,
     onOpenChat: (ChatSummary) -> Unit,
     onOpenSpace: (ChatRef, String) -> Unit,
     onOpenSettings: () -> Unit,
@@ -197,7 +199,7 @@ fun HomeScreen(
         inbox.messages.collect { snackbar.showSnackbar(it) }
     }
     // Back from another tab returns to the start tab; from there it leaves the app.
-    AppBackHandler(enabled = tab != home) { selectTab(home) }
+    AppBackHandler(enabled = backToStartTab && tab != home) { selectTab(home) }
 
     // The desktop: a rail down the left instead of the floating bar (with Settings on it).
     val rail = app.platform.mouseAndKeyboard

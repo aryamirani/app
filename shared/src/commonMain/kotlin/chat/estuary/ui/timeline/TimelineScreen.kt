@@ -474,6 +474,11 @@ private fun TimelineContent(
         kotlinx.coroutines.delay(300)
         viewModel.search(searchText)
     }
+    val closeSearch: () -> Unit = {
+        searchOpen = false
+        searchState.clearText()
+        viewModel.clearSearch()
+    }
     var profile by remember { mutableStateOf<Triple<String, String?, String?>?>(null) }
     // The formatting bar under the composer (toggled from the attach sheet).
     var formatting by rememberSaveable { mutableStateOf(false) }
@@ -632,6 +637,8 @@ private fun TimelineContent(
         }
     }
 
+    // Esc closes the chat's search or lets go of the selected messages before it closes the chat.
+    AppBackHandler(enabled = app.platform.mouseAndKeyboard && searchOpen, onBack = closeSearch)
     AppBackHandler(enabled = app.platform.mouseAndKeyboard && state.selected.isNotEmpty(), onBack = viewModel::clearSelection)
     WidgetsLayout(widgets, widgetOpener, modifier) {
     Scaffold(
@@ -673,11 +680,7 @@ private fun TimelineContent(
             } else if (searchOpen) {
                 TopAppBar(
                     navigationIcon = {
-                        IconButton(onClick = {
-                            searchOpen = false
-                            searchState.clearText()
-                            viewModel.clearSearch()
-                        }) { Icon(Icons.AutoMirrored.Filled.ArrowBack, stringResource(Res.string.action_back)) }
+                        IconButton(onClick = closeSearch) { Icon(Icons.AutoMirrored.Filled.ArrowBack, stringResource(Res.string.action_back)) }
                     },
                     title = {
                         val focus = remember { FocusRequester() }
@@ -1062,9 +1065,7 @@ private fun TimelineContent(
                 state.searchHits,
                 state.searching,
                 onOpen = { hit ->
-                    searchOpen = false
-                    searchState.clearText()
-                    viewModel.clearSearch()
+                    closeSearch()
                     app.pendingFocus.value = chat to hit.eventId
                 },
                 modifier = Modifier.padding(padding),

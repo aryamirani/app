@@ -32,6 +32,7 @@ import androidx.compose.material3.MaterialTheme
 import androidx.compose.material3.Text
 import androidx.compose.material3.VerticalDivider
 import androidx.compose.material3.adaptive.ExperimentalMaterial3AdaptiveApi
+import androidx.compose.material3.adaptive.navigation.BackNavigationBehavior
 import androidx.compose.material3.adaptive.navigation3.ListDetailSceneStrategy
 import androidx.compose.material3.adaptive.navigation3.rememberListDetailSceneStrategy
 import androidx.compose.runtime.Composable
@@ -426,6 +427,7 @@ fun MainNavigation(modifier: Modifier = Modifier) {
         )
     }
     val listDetail = rememberListDetailSceneStrategy<Route>(
+        backNavigationBehavior = backBehavior(app.platform.mouseAndKeyboard),
         paneExpansionDragHandle = if (app.platform.mouseAndKeyboard) {
             { state ->
                 val interactionSource = remember { MutableInteractionSource() }
@@ -477,6 +479,7 @@ fun MainNavigation(modifier: Modifier = Modifier) {
             ) {
                 HomeScreen(
                     selectedChat = selectedChat,
+                    backToStartTab = !app.platform.mouseAndKeyboard || nav.backStack.lastOrNull() == Route.Home,
                     onOpenChat = nav::openChat,
                     onOpenSpace = { space, name -> nav.push(Route.Space(space, name)) },
                     onOpenSettings = { nav.push(Route.Settings) },
@@ -842,6 +845,15 @@ private fun NoChatSelected() {
         )
     }
 }
+
+/**
+ * What back does with the list and another screen side by side. With a keyboard (Esc) it closes
+ * the screen beside the list, as it does where one shows at a time. By default it only undoes what
+ * changes the panes, and closing a chat leaves the same two: Esc did nothing there.
+ */
+@OptIn(ExperimentalMaterial3AdaptiveApi::class)
+internal fun backBehavior(mouseAndKeyboard: Boolean): BackNavigationBehavior =
+    if (mouseAndKeyboard) BackNavigationBehavior.PopLatest else BackNavigationBehavior.PopUntilScaffoldValueChange
 
 /** Routes that show a list of chats (chats opened from them go next to them). */
 private val Route.isChatList: Boolean

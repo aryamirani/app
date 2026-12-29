@@ -171,28 +171,13 @@ fun runSwipeAction(
     chat: ChatSummary,
     action: SwipeAction,
     onSetFavourite: (ChatSummary, Boolean) -> Unit,
-    onSetLowPriority: (ChatSummary, Boolean) -> Unit,
 ) {
     when (action) {
         SwipeAction.None -> Unit
-        SwipeAction.Archive -> onSetLowPriority(chat, !chat.isLowPriority)
+        SwipeAction.Archive -> app.setFlag(chat.chat, ChatFlag.LowPriority, !chat.isLowPriority)
         SwipeAction.Pin -> onSetFavourite(chat, !chat.isFavourite)
-        SwipeAction.ReadUnread -> app.appScope.launch {
-            val _ = runCatching {
-                val core = app.core.get()
-                if (chat.isMarkedUnread || chat.unreadCount > 0u) {
-                    core.markChatRead(chat.chat)
-                } else {
-                    core.setMarkedUnread(chat.chat, true)
-                }
-            }
-        }
-        SwipeAction.Mute -> app.appScope.launch {
-            val _ = runCatching {
-                val core = app.core.get()
-                core.setMuted(chat.chat, !core.isMuted(chat.chat))
-            }
-        }
+        SwipeAction.ReadUnread -> app.switchUnread(chat)
+        SwipeAction.Mute -> app.setFlag(chat.chat, ChatFlag.Muted, !chat.isMuted)
         SwipeAction.Call -> app.calls.start(chat.chat, chat.name, chat.isDirect, video = false)
     }
 }

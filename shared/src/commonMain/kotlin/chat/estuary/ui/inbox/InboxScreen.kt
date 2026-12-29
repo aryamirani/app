@@ -29,6 +29,7 @@ import androidx.lifecycle.compose.collectAsStateWithLifecycle
 import androidx.compose.runtime.saveable.rememberSaveable
 import chat.estuary.ui.common.chatNameStyle
 import kotlinx.coroutines.launch
+import kotlin.time.TimeSource
 import androidx.compose.material.icons.filled.Notifications
 import androidx.compose.foundation.ExperimentalFoundationApi
 import androidx.compose.foundation.clickable
@@ -123,6 +124,7 @@ import androidx.compose.material3.TooltipAnchorPosition
 import androidx.compose.material3.TooltipBox
 import androidx.compose.material3.TooltipDefaults
 import androidx.compose.material3.rememberTooltipState
+import chat.estuary.ui.common.SavingSwitch
 import chat.estuary.ui.common.SheetDialog
 import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.flow.first
@@ -154,7 +156,6 @@ fun ChatsTab(
     modifier: Modifier = Modifier,
     onLoadMore: () -> Unit = {},
     onSetFavourite: (ChatSummary, Boolean) -> Unit = { _, _ -> },
-    onSetLowPriority: (ChatSummary, Boolean) -> Unit = { _, _ -> },
     snackbarHostState: SnackbarHostState = remember { SnackbarHostState() },
     onClearAccount: () -> Unit = {},
     /** A chat's info, from tapping its avatar. */
@@ -272,7 +273,6 @@ fun ChatsTab(
             chat = current,
             onDismiss = { optionsFor = null },
             onSetFavourite = { onSetFavourite(current, it) },
-            onSetLowPriority = { onSetLowPriority(current, it) },
             space = allChatSpaces.spaceOf(current),
         )
     }
@@ -374,7 +374,7 @@ fun ChatsTab(
                         }
                     }
                     val swipe = { chat: ChatSummary, action: SwipeAction ->
-                        runSwipeAction(app, chat, action, onSetFavourite, onSetLowPriority)
+                        runSwipeAction(app, chat, action, onSetFavourite)
                     }
                     // Grouped spaces only in the full list: a filter looks for single chats.
                     val grouping = state.filters.isEmpty()
@@ -749,10 +749,10 @@ fun ChatOptionsSheet(
     chat: ChatSummary,
     onDismiss: () -> Unit,
     onSetFavourite: (Boolean) -> Unit,
-    onSetLowPriority: (Boolean) -> Unit,
     /** The space or community the chat is in, which can be grouped. */
     space: SpaceSummary? = null,
 ) {
+    val app = LocalApp.current
     AppPopup(onDismissRequest = onDismiss, scrollable = true) {
         Column(Modifier.padding(bottom = 24.dp)) {
             Row(
@@ -776,6 +776,12 @@ fun ChatOptionsSheet(
                 )
             }
             val network = chat.chat.network
+            val saving = flagChanges[chat.chat].saving
+            val savesFavourite = saving.any { it.flag == ChatFlag.Favourite }
+            val savesLow = saving.any { it.flag == ChatFlag.LowPriority }
+            val setLow = { low: Boolean ->
+                val _ = app.setFlag(chat.chat, ChatFlag.LowPriority, low)
+            }
             ListItem(
                 supportingContent = {
                     Text(
@@ -789,9 +795,9 @@ fun ChatOptionsSheet(
                     )
                 },
                 leadingContent = { Icon(Icons.Default.Star, contentDescription = null) },
-                trailingContent = { Switch(checked = chat.isFavourite, onCheckedChange = onSetFavourite) },
+                trailingContent = { SavingSwitch(checked = chat.isFavourite, onCheckedChange = onSetFavourite, saving = savesFavourite) },
                 colors = ListItemDefaults.colors(containerColor = Color.Transparent),
-                modifier = Modifier.clickable { onSetFavourite(!chat.isFavourite) },
+                modifier = Modifier.clickable(enabled = !savesFavourite) { onSetFavourite(!chat.isFavourite) },
             ) { Text(stringResource(Res.string.chat_option_favourite)) }
             ListItem(
                 supportingContent = {
@@ -807,9 +813,9 @@ fun ChatOptionsSheet(
                     )
                 },
                 leadingContent = { Icon(Icons.Default.KeyboardArrowDown, contentDescription = null) },
-                trailingContent = { Switch(checked = chat.isLowPriority, onCheckedChange = onSetLowPriority) },
+                trailingContent = { SavingSwitch(checked = chat.isLowPriority, onCheckedChange = setLow, saving = savesLow) },
                 colors = ListItemDefaults.colors(containerColor = Color.Transparent),
-                modifier = Modifier.clickable { onSetLowPriority(!chat.isLowPriority) },
+                modifier = Modifier.clickable(enabled = !savesLow) { setLow(!chat.isLowPriority) },
             ) { Text(stringResource(Res.string.chat_option_low_priority)) }
             AddToListOption(chat)
             MarkUnreadOption(chat, onDismiss)
@@ -834,47 +840,31 @@ private fun MarkUnreadOption(chat: ChatSummary, onDismiss: () -> Unit) {
         colors = ListItemDefaults.colors(containerColor = Color.Transparent),
         modifier = Modifier.clickable {
             onDismiss()
-            app.appScope.launch {
-                val _ = runCatching {
-                    val core = app.core.get()
-                    if (unread) {
-                        // Shows as read at once; the receipts follow (both networks).
-                        core.markChatRead(chat.chat)
-                    } else {
-                        core.setMarkedUnread(chat.chat, true)
-                    }
-                }
-            }
+            app.switchUnread(chat)
         },
     ) { Text(stringResource(if (unread) Res.string.chat_option_mark_read else Res.string.chat_option_mark_unread)) }
 }
 
-/** Mute switch: asks the core for the current state, then changes it on the server / phone. */
+/** Mute switch: as the core says it is now, or as the list has it if it can't. */
 @Composable
 private fun MuteOption(chat: ChatSummary) {
-    val platform = LocalApp.current.platform
     val app = LocalApp.current
-    val scope = androidx.compose.runtime.rememberCoroutineScope()
-    var muted by androidx.compose.runtime.remember(chat.chat) { androidx.compose.runtime.mutableStateOf<Boolean?>(null) }
-    androidx.compose.runtime.LaunchedEffect(chat.chat) {
-        muted = try {
+    var read by remember(chat.chat) { mutableStateOf<Boolean?>(null) }
+    var asked by remember(chat.chat) { mutableStateOf(TimeSource.Monotonic.markNow()) }
+    LaunchedEffect(chat.chat, chat.isMuted) {
+        val now = TimeSource.Monotonic.markNow()
+        read = try {
             app.core.get().isMuted(chat.chat)
         } catch (_: CoreException) {
-            false
+            chat.isMuted
         }
+        asked = now
     }
-    val current = muted
-    val toggle = {
-        if (current != null) {
-            scope.launch {
-                try {
-                    app.core.get().setMuted(chat.chat, !current)
-                    muted = !current
-                } catch (e: CoreException) {
-                    platform.toast(e.message.orEmpty())
-                }
-            }
-        }
+    val changes = flagChanges[chat.chat]
+    val muted = changes.since(asked).lastOrNull { it.flag == ChatFlag.Muted }?.on ?: read
+    val saving = muted == null || changes.saving.any { it.flag == ChatFlag.Muted }
+    val set = { on: Boolean ->
+        val _ = app.setFlag(chat.chat, ChatFlag.Muted, on)
     }
     ListItem(
         supportingContent = {
@@ -889,9 +879,9 @@ private fun MuteOption(chat: ChatSummary) {
             )
         },
         leadingContent = { Icon(Icons.Default.Notifications, contentDescription = null) },
-        trailingContent = { Switch(checked = current == true, enabled = current != null, onCheckedChange = { toggle() }) },
+        trailingContent = { SavingSwitch(checked = muted ?: chat.isMuted, onCheckedChange = set, saving = saving) },
         colors = ListItemDefaults.colors(containerColor = Color.Transparent),
-        modifier = Modifier.clickable { toggle() },
+        modifier = Modifier.clickable(enabled = !saving) { set(muted != true) },
     ) { Text(stringResource(Res.string.chat_option_mute)) }
 }
 

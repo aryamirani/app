@@ -4,7 +4,11 @@ import androidx.compose.runtime.getValue
 import androidx.compose.runtime.setValue
 import chat.estuary.app.LocalApp
 import chat.estuary.resources.*
+import chat.estuary.ui.common.CATCHING_UP
 import chat.estuary.ui.common.InitialsAvatar
+import chat.estuary.ui.common.SavingRing
+import chat.estuary.ui.common.ServerChanges
+import chat.estuary.ui.common.save
 import chat.estuary.ui.common.SheetDialog
 import androidx.compose.foundation.background
 import androidx.compose.foundation.clickable
@@ -68,6 +72,7 @@ import chat.estuary.core.AccountPrefs
 import chat.estuary.core.BlockedPerson
 import chat.estuary.core.ChatRef
 import chat.estuary.core.CoreException
+import chat.estuary.core.EstuaryCore
 import chat.estuary.core.GalleryItem
 import chat.estuary.core.GalleryKind
 import chat.estuary.core.MediaKind
@@ -90,6 +95,8 @@ import chat.estuary.ui.media.rememberTile
 import chat.estuary.ui.settings.SeekFoundSetting
 import chat.estuary.ui.timeline.PreviewPrefs
 import kotlinx.coroutines.launch
+import kotlin.time.Duration
+import kotlin.time.TimeSource
 import org.jetbrains.compose.resources.pluralStringResource
 import org.jetbrains.compose.resources.stringResource
 
@@ -355,69 +362,138 @@ fun ThreadsScreen(chat: ChatRef, onBack: () -> Unit, onOpenThread: (String) -> U
 
 // --- Privacy -----------------------------------------------------------------------------
 
+private sealed interface PrivacyChange {
+    data class ReadReceipts(val on: Boolean) : PrivacyChange
+
+    data class Typing(val on: Boolean) : PrivacyChange
+
+    data class Who(val key: PrivacyKey, val choice: PrivacyChoice) : PrivacyChange
+
+    /** "My contacts except" these. */
+    data class Except(val key: PrivacyKey, val userIds: List<String>) : PrivacyChange
+
+    data class DefaultTimer(val seconds: UInt) : PrivacyChange
+
+    fun isAbout(key: PrivacyKey): Boolean = (this is Who && this.key == key) || (this is Except && this.key == key)
+}
+
+private val privacyChanges = ServerChanges<String, PrivacyChange>()
+
 /**
  * One account's privacy: read receipts and typing; WhatsApp's who-sees-what settings; link
- * previews in encrypted Matrix rooms; and the people blocked.
+ * previews in encrypted Matrix rooms; and the people blocked. Always read when it opens, and
+ * what couldn't be read isn't shown: nobody should think they're hidden when they aren't.
  */
 @Composable
 fun PrivacyScreen(accountId: String, network: NetworkKind, onBack: () -> Unit) {
     val app = LocalApp.current
     val scope = rememberCoroutineScope()
-    val snackbar = remember { SnackbarHostState() }
-    var prefs by remember { mutableStateOf<AccountPrefs?>(null) }
-    var settings by remember { mutableStateOf<List<PrivacySetting>>(emptyList()) }
-    var blocked by remember { mutableStateOf<List<BlockedPerson>?>(null) }
+    val whatsApp = network == NetworkKind.WHATS_APP
+    // What was read, and when it was asked for; `null` while it isn't known.
+    var readPrefs by remember { mutableStateOf<AccountPrefs?>(null) }
+    var readSettings by remember { mutableStateOf<List<PrivacySetting>?>(null) }
+    var readTimer by remember { mutableStateOf<UInt?>(null) }
+    var readBlocked by remember { mutableStateOf<List<BlockedPerson>?>(null) }
+    var asked by remember { mutableStateOf(TimeSource.Monotonic.markNow()) }
+    var loading by remember { mutableStateOf(true) }
+    var error by remember { mutableStateOf<String?>(null) }
     var choosing by remember { mutableStateOf<PrivacySetting?>(null) }
     // WhatsApp: the setting whose "My contacts except…" list is being picked.
     var excepting by remember { mutableStateOf<PrivacyKey?>(null) }
     var previews by remember { mutableStateOf(PreviewPrefs.inEncrypted(app)) }
-    // WhatsApp: the timer new chats start with (seconds; 0 = off), and its dialog.
-    var defaultTimer by remember { mutableStateOf<UInt?>(null) }
+    // WhatsApp: the timer new chats start with (seconds; 0 = off).
     var choosingTimer by remember { mutableStateOf(false) }
     var reload by remember { mutableIntStateOf(0) }
     LaunchedEffect(reload) {
+        loading = true
         val core = app.core.get()
-        try {
-            prefs = core.accountPrefs(accountId)
-            if (network == NetworkKind.WHATS_APP) {
-                settings = core.privacySettings(accountId)
-                defaultTimer = runCatching { core.whatsappDefaultTimer(accountId) }.getOrNull()
-            }
-            blocked = core.blockedPeople(accountId)
+        val now = TimeSource.Monotonic.markNow()
+        var failure: String? = null
+        suspend fun <T> read(what: suspend EstuaryCore.() -> T): T? = try {
+            core.what()
         } catch (e: CoreException) {
-            snackbar.showSnackbar(e.userMessage())
-            if (blocked == null) blocked = emptyList()
+            failure = failure ?: e.userMessage()
+            null
         }
-    }
-    fun run(action: suspend () -> Unit) {
-        scope.launch {
-            try {
-                action()
-            } catch (e: CoreException) {
-                snackbar.showSnackbar(e.userMessage())
+        if (whatsApp) {
+            // First: read receipts are one of them, and may have been changed on the phone.
+            readSettings = read { privacySettings(accountId) }
+            readTimer = try {
+                core.whatsappDefaultTimer(accountId)
+            } catch (_: CoreException) {
+                null
             }
-            reload++
         }
+        readPrefs = if (whatsApp && readSettings == null) null else read { accountPrefs(accountId) }
+        readBlocked = read { blockedPeople(accountId) }
+        asked = now
+        error = failure
+        loading = false
+    }
+    val changes = privacyChanges[accountId]
+    // (WhatsApp's are asked of the server itself, so they have every change before.)
+    val made = changes.since(asked, if (whatsApp) Duration.ZERO else CATCHING_UP)
+    val settings = readSettings?.map { setting ->
+        // (What leaving people out makes of it was read right after.)
+        val change = made.lastOrNull { it.isAbout(setting.key) } as? PrivacyChange.Who
+        if (change == null) setting else setting.copy(value = change.choice)
+    }
+    val defaultTimer = made.filterIsInstance<PrivacyChange.DefaultTimer>().lastOrNull()?.seconds ?: readTimer
+    val blocks = blockChanges[accountId]
+    val unblocked = blocks.since(asked).groupBy { it.userId }.mapNotNull { (id, all) -> id.takeIf { !all.last().on } }
+    val blocked = readBlocked?.filter { it.userId !in unblocked }
+
+    /** Saves [change]; if that didn't work, everything is read again. */
+    fun change(change: PrivacyChange, settle: suspend EstuaryCore.() -> Unit = {}, send: suspend EstuaryCore.() -> Unit) {
+        val saved = app.save(privacyChanges, accountId, change, settle, send)
+        scope.launch { if (!saved.await()) reload++ }
     }
     val list = rememberLazyListState()
-    SeekFoundSetting(list, loaded = blocked != null)
-    SimpleScaffold(stringResource(Res.string.privacy_title), onBack, snackbar) { padding ->
+    SeekFoundSetting(list, loaded = !loading)
+    SimpleScaffold(stringResource(Res.string.privacy_title), onBack) { padding ->
         LazyColumn(state = list, contentPadding = padding) {
+            error?.let { reason ->
+                item {
+                    Card(null) {
+                        Row(verticalAlignment = Alignment.CenterVertically, modifier = Modifier.padding(start = 16.dp, end = 8.dp, top = 8.dp, bottom = 8.dp)) {
+                            Text(stringResource(Res.string.privacy_unchecked, reason), modifier = Modifier.weight(1f))
+                            if (loading) {
+                                SavingRing(Modifier.padding(horizontal = 16.dp))
+                            } else {
+                                TextButton(onClick = { reload++ }) { Text(stringResource(Res.string.media_retry)) }
+                            }
+                        }
+                    }
+                }
+            }
             item {
                 Card(stringResource(Res.string.privacy_section_activity)) {
-                    val current = prefs
-                    SwitchRow(
-                        stringResource(Res.string.privacy_read_receipts),
-                        stringResource(if (network == NetworkKind.MATRIX) Res.string.privacy_read_receipts_matrix else Res.string.privacy_read_receipts_wa),
-                        current?.sendReadReceipts ?: true,
-                        current != null,
-                    ) { on -> current?.let { run { app.core.get().setAccountPrefs(accountId, it.copy(sendReadReceipts = on)) } } }
-                    SwitchRow(
-                        stringResource(Res.string.privacy_typing),
-                        stringResource(Res.string.privacy_typing_hint),
-                        current?.sendTyping ?: true,
-                        current != null,
-                    ) { on -> current?.let { run { app.core.get().setAccountPrefs(accountId, it.copy(sendTyping = on)) } } }
+                    val receipts = made.filterIsInstance<PrivacyChange.ReadReceipts>().lastOrNull()?.on ?: readPrefs?.sendReadReceipts
+                    val typing = made.filterIsInstance<PrivacyChange.Typing>().lastOrNull()?.on ?: readPrefs?.sendTyping
+                    if ((receipts == null || typing == null) && loading) LoadingRow()
+                    if (receipts != null) {
+                        SwitchRow(
+                            stringResource(Res.string.privacy_read_receipts),
+                            stringResource(if (network == NetworkKind.MATRIX) Res.string.privacy_read_receipts_matrix else Res.string.privacy_read_receipts_wa),
+                            receipts,
+                            enabled = true,
+                            saving = changes.saving.any { it is PrivacyChange.ReadReceipts },
+                        ) { on ->
+                            // (Both are saved together: the other one as it is by then.)
+                            change(PrivacyChange.ReadReceipts(on)) { setAccountPrefs(accountId, accountPrefs(accountId).copy(sendReadReceipts = on)) }
+                        }
+                    }
+                    if (typing != null) {
+                        SwitchRow(
+                            stringResource(Res.string.privacy_typing),
+                            stringResource(Res.string.privacy_typing_hint),
+                            typing,
+                            enabled = true,
+                            saving = changes.saving.any { it is PrivacyChange.Typing },
+                        ) { on ->
+                            change(PrivacyChange.Typing(on)) { setAccountPrefs(accountId, accountPrefs(accountId).copy(sendTyping = on)) }
+                        }
+                    }
                     if (network == NetworkKind.MATRIX) {
                         SwitchRow(
                             stringResource(Res.string.privacy_previews_encrypted),
@@ -431,37 +507,41 @@ fun PrivacyScreen(accountId: String, network: NetworkKind, onBack: () -> Unit) {
                     }
                 }
             }
-            val visible = settings.filter { it.key != PrivacyKey.READ_RECEIPTS }
+            val visible = settings.orEmpty().filter { it.key != PrivacyKey.READ_RECEIPTS }
             if (visible.isNotEmpty()) {
                 item {
                     Card(stringResource(Res.string.privacy_section_who)) {
                         visible.forEach { setting ->
-                            InfoRow(title = privacyKeyLabel(setting.key), subtitle = privacyChoiceLabel(setting.value)) { choosing = setting }
+                            InfoRow(
+                                title = privacyKeyLabel(setting.key),
+                                subtitle = privacyChoiceLabel(setting.value),
+                                saving = changes.saving.any { it.isAbout(setting.key) },
+                            ) { choosing = setting }
                         }
                     }
                 }
             }
-            if (network == NetworkKind.WHATS_APP && defaultTimer != null) {
+            if (whatsApp && defaultTimer != null) {
                 item {
                     Card(stringResource(Res.string.ci_disappearing)) {
                         InfoRow(
                             title = stringResource(Res.string.privacy_default_timer),
-                            subtitle = timerLabel(defaultTimer ?: 0u),
+                            subtitle = timerLabel(defaultTimer),
+                            saving = changes.saving.any { it is PrivacyChange.DefaultTimer },
                         ) { choosingTimer = true }
                     }
                 }
             }
-            item {
+            if (blocked != null || loading) item {
                 Card(stringResource(Res.string.privacy_section_blocked)) {
-                    val list = blocked
                     when {
-                        list == null -> Box(Modifier.fillMaxWidth().padding(16.dp), contentAlignment = Alignment.Center) { CircularProgressIndicator() }
-                        list.isEmpty() -> Text(
+                        blocked == null -> LoadingRow()
+                        blocked.isEmpty() -> Text(
                             stringResource(Res.string.privacy_blocked_none),
                             color = MaterialTheme.colorScheme.onSurfaceVariant,
                             modifier = Modifier.padding(16.dp),
                         )
-                        else -> list.forEach { person ->
+                        else -> blocked.forEach { person ->
                             Row(verticalAlignment = Alignment.CenterVertically, modifier = Modifier.padding(start = 16.dp, end = 8.dp, top = 4.dp, bottom = 4.dp)) {
                                 Column(Modifier.weight(1f)) {
                                     Text(person.name ?: person.userId, style = MaterialTheme.typography.bodyLarge, maxLines = 1)
@@ -469,8 +549,13 @@ fun PrivacyScreen(accountId: String, network: NetworkKind, onBack: () -> Unit) {
                                         Text(person.userId, style = MaterialTheme.typography.labelSmall, color = MaterialTheme.colorScheme.onSurfaceVariant, maxLines = 1)
                                     }
                                 }
-                                TextButton(onClick = { run { app.core.get().block(accountId, person.userId, false) } }) {
-                                    Text(stringResource(Res.string.ci_unblock))
+                                if (blocks.saving.any { it.userId == person.userId }) {
+                                    SavingRing(Modifier.padding(horizontal = 24.dp, vertical = 14.dp))
+                                } else {
+                                    TextButton(onClick = {
+                                        val saved = app.setBlocked(accountId, person.userId, false)
+                                        scope.launch { if (!saved.await()) reload++ }
+                                    }) { Text(stringResource(Res.string.ci_unblock)) }
                                 }
                             }
                         }
@@ -488,7 +573,7 @@ fun PrivacyScreen(accountId: String, network: NetworkKind, onBack: () -> Unit) {
             onDismiss = { choosingTimer = false },
         ) { i ->
             choosingTimer = false
-            run { app.core.get().setWhatsappDefaultTimer(accountId, values[i]) }
+            change(PrivacyChange.DefaultTimer(values[i])) { setWhatsappDefaultTimer(accountId, values[i]) }
         }
     }
     choosing?.let { setting ->
@@ -507,7 +592,7 @@ fun PrivacyScreen(accountId: String, network: NetworkKind, onBack: () -> Unit) {
                                     if (option == PrivacyChoice.CONTACTS_EXCEPT) {
                                         excepting = setting.key
                                     } else {
-                                        run { app.core.get().setPrivacy(accountId, setting.key, option) }
+                                        change(PrivacyChange.Who(setting.key, option)) { setPrivacy(accountId, setting.key, option) }
                                     }
                                 }
                                 .padding(vertical = 4.dp),
@@ -525,9 +610,16 @@ fun PrivacyScreen(accountId: String, network: NetworkKind, onBack: () -> Unit) {
     excepting?.let { key ->
         ExceptDialog(accountId, key, onDismiss = { excepting = null }) { userIds ->
             excepting = null
-            run { app.core.get().setPrivacyExceptions(accountId, key, userIds) }
+            change(PrivacyChange.Except(key, userIds), settle = { readSettings = privacySettings(accountId) }) {
+                setPrivacyExceptions(accountId, key, userIds)
+            }
         }
     }
+}
+
+@Composable
+private fun LoadingRow() {
+    Box(Modifier.fillMaxWidth().padding(16.dp), contentAlignment = Alignment.Center) { CircularProgressIndicator() }
 }
 
 /** Picking who "My contacts except…" leaves out of [setting]. */

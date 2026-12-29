@@ -269,11 +269,11 @@ fun AccountBadge(account: Account, modifier: Modifier = Modifier) {
 fun AccountAvatar(account: Account, size: Dp, modifier: Modifier = Modifier) {
     // Previews have no app: initials.
     val app = if (androidx.compose.ui.platform.LocalInspectionMode.current) null else LocalApp.current
-    val avatarUrl by produceState<String?>(null, app, account.id, account.displayName) {
+    val avatarUrl by produceState(lastOwnProfile(account.id)?.avatarUrl, app, account.id, account.displayName) {
         value = try {
-            app?.core?.get()?.ownProfile(account.id)?.avatarUrl
+            app?.ownProfile(account.id)?.avatarUrl
         } catch (_: CoreException) {
-            null
+            value
         }
     }
     InitialsAvatar(

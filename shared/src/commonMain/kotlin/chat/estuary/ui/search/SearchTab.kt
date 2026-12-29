@@ -88,7 +88,9 @@ import chat.estuary.ui.common.LoadMoreEffect
 import chat.estuary.ui.common.coreViewModel
 import chat.estuary.ui.common.formatChatTimestamp
 import chat.estuary.ui.inbox.ChatOptionsSheet
+import chat.estuary.ui.inbox.ChatFlag
 import chat.estuary.ui.inbox.ChatRow
+import chat.estuary.ui.inbox.setFlag
 import chat.estuary.ui.inbox.SwipeActionsRow
 import chat.estuary.ui.inbox.availableFor
 import chat.estuary.ui.inbox.runSwipeAction
@@ -399,17 +401,15 @@ private fun SearchResults(
 ) {
     var optionsFor by remember { mutableStateOf<ChatSummary?>(null) }
     val pinApp = LocalApp.current
-    val pin = rememberPinWithLimit { c, on -> changeChat(pinApp) { setFavourite(c.chat, on) } }
+    val pin = rememberPinWithLimit { c, on -> pinApp.setFlag(c.chat, ChatFlag.Favourite, on) }
     // A chat's long-press options, as in the Chats list (the row stays current as its
     // tags change).
     optionsFor?.let { held ->
-        val app = LocalApp.current
         val current = chats.firstOrNull { it.chat == held.chat } ?: held
         ChatOptionsSheet(
             chat = current,
             onDismiss = { optionsFor = null },
             onSetFavourite = { on -> pin(current, on) },
-            onSetLowPriority = { on -> changeChat(app) { setLowPriority(current.chat, on) } },
             space = spaceOf(current),
         )
     }
@@ -465,7 +465,6 @@ private fun SearchResults(
                             chat,
                             action,
                             onSetFavourite = pin,
-                            onSetLowPriority = { c, on -> changeChat(app) { setLowPriority(c.chat, on) } },
                         )
                     },
                 ) {
@@ -608,14 +607,3 @@ private fun kindLabel(kind: MessageKind): String? = when (kind) {
     MessageKind.EVENT -> Res.string.search_kind_event
     MessageKind.TEXT, MessageKind.LINK -> null
 }?.let { stringResource(it) }
-
-/** Changes a chat through the core (a swipe outside the Chats list); a failure shows as a toast. */
-internal fun changeChat(app: AppServices, change: suspend EstuaryCore.() -> Unit) {
-    app.appScope.launch {
-        try {
-            app.core.get().change()
-        } catch (e: CoreException) {
-            withContext(Dispatchers.Main) { app.platform.toast(e.userMessage(), long = true) }
-        }
-    }
-}

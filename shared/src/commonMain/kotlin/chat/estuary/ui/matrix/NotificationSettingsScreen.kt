@@ -26,15 +26,13 @@ import androidx.compose.material3.ListItemDefaults
 import androidx.compose.material3.MaterialTheme
 import androidx.compose.material3.OutlinedTextField
 import androidx.compose.material3.Scaffold
-import androidx.compose.material3.SnackbarHost
-import androidx.compose.material3.SnackbarHostState
 import androidx.compose.material3.Text
 import androidx.compose.material3.TextButton
 import androidx.compose.material3.TopAppBar
 import androidx.compose.runtime.Composable
-import androidx.compose.runtime.LaunchedEffect
 import androidx.compose.runtime.mutableStateOf
 import androidx.compose.runtime.remember
+import androidx.compose.runtime.snapshotFlow
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.graphics.Color
@@ -45,7 +43,6 @@ import androidx.lifecycle.ViewModel
 import androidx.lifecycle.compose.collectAsStateWithLifecycle
 import androidx.lifecycle.viewModelScope
 import chat.estuary.core.CoreException
-import chat.estuary.core.CoreHolder
 import chat.estuary.core.DefaultNotificationMode
 import chat.estuary.core.MatrixNotificationSettings
 import chat.estuary.core.userMessage
@@ -54,30 +51,66 @@ import chat.estuary.ui.chatinfo.ChoiceDialog
 import chat.estuary.ui.chatinfo.InfoRow
 import chat.estuary.ui.chatinfo.SwitchRow
 import chat.estuary.ui.common.coreViewModel
-import kotlinx.coroutines.channels.Channel
-import kotlinx.coroutines.flow.Flow
+import chat.estuary.app.AppServices
+import chat.estuary.app.LocalApp
+import chat.estuary.core.EstuaryCore
+import chat.estuary.ui.common.SavingRing
+import chat.estuary.ui.common.ServerChanges
+import chat.estuary.ui.common.dimmedWhile
+import chat.estuary.ui.common.save
 import kotlinx.coroutines.flow.MutableStateFlow
+import kotlinx.coroutines.flow.SharingStarted
 import kotlinx.coroutines.flow.StateFlow
-import kotlinx.coroutines.flow.asStateFlow
-import kotlinx.coroutines.flow.receiveAsFlow
+import kotlinx.coroutines.flow.combine
+import kotlinx.coroutines.flow.stateIn
 import kotlinx.coroutines.flow.update
 import kotlinx.coroutines.launch
+import kotlin.time.Duration
+import kotlin.time.TimeSource
 import org.jetbrains.compose.resources.stringResource
 
 data class NotificationSettingsState(
     /** `null` while loading. */
     val settings: MatrixNotificationSettings? = null,
-    val busy: Boolean = false,
+    /** Changes being saved: [settings] is what the server still has. */
+    val saving: List<NotificationChange> = emptyList(),
     val error: String? = null,
 )
 
-/** The notification settings (push rules) of Matrix account [accountId]. */
-class NotificationSettingsViewModel(private val holder: CoreHolder, private val accountId: String) : ViewModel() {
-    private val _state = MutableStateFlow(NotificationSettingsState())
-    val state: StateFlow<NotificationSettingsState> = _state.asStateFlow()
+sealed interface NotificationChange {
+    data class Enabled(val on: Boolean) : NotificationChange
 
-    private val _messages = Channel<String>(Channel.BUFFERED)
-    val messages: Flow<String> = _messages.receiveAsFlow()
+    data class Default(val oneToOne: Boolean, val mode: DefaultNotificationMode) : NotificationChange
+
+    data class RoomMentions(val on: Boolean) : NotificationChange
+
+    data class AddKeyword(val keyword: String) : NotificationChange
+
+    data class RemoveKeyword(val keyword: String) : NotificationChange
+}
+
+private val notificationChanges = ServerChanges<String, NotificationChange>()
+
+private fun MatrixNotificationSettings.with(change: NotificationChange) = when (change) {
+    is NotificationChange.Enabled -> copy(enabled = change.on)
+    is NotificationChange.Default -> if (change.oneToOne) copy(oneToOne = change.mode) else copy(group = change.mode)
+    is NotificationChange.RoomMentions -> copy(roomMentions = change.on)
+    is NotificationChange.AddKeyword -> copy(keywords = (keywords + change.keyword).distinct())
+    is NotificationChange.RemoveKeyword -> copy(keywords = keywords - change.keyword)
+}
+
+/** The notification settings (push rules) of Matrix account [accountId]. */
+class NotificationSettingsViewModel(private val app: AppServices, private val accountId: String) : ViewModel() {
+    private val holder = app.core
+    private val _state = MutableStateFlow(NotificationSettingsState())
+
+    /** When what's in [_state] was asked for. */
+    private var asked = TimeSource.Monotonic.markNow()
+
+    val state: StateFlow<NotificationSettingsState> = combine(_state, snapshotFlow { notificationChanges[accountId] }) { read, changes ->
+        val made = changes.since(asked, catchingUp = Duration.ZERO)
+        read.copy(settings = read.settings?.let { made.fold(it) { settings, change -> settings.with(change) } }, saving = changes.saving)
+    }.stateIn(viewModelScope, SharingStarted.Eagerly, _state.value)
 
     init {
         reload()
@@ -86,7 +119,10 @@ class NotificationSettingsViewModel(private val holder: CoreHolder, private val 
     private fun reload() {
         viewModelScope.launch {
             try {
-                val settings = holder.get().matrixNotificationSettings(accountId)
+                val core = holder.get()
+                val now = TimeSource.Monotonic.markNow()
+                val settings = core.matrixNotificationSettings(accountId)
+                asked = now
                 _state.update { it.copy(settings = settings, error = null) }
             } catch (e: CoreException) {
                 _state.update { it.copy(error = e.userMessage()) }
@@ -94,41 +130,33 @@ class NotificationSettingsViewModel(private val holder: CoreHolder, private val 
         }
     }
 
-    /** Shows [optimistic] at once, runs [block], then reads the settings back. */
-    private fun change(optimistic: (MatrixNotificationSettings) -> MatrixNotificationSettings, block: suspend () -> Unit) {
-        if (_state.value.busy) return
-        _state.update { s -> s.copy(busy = true, settings = s.settings?.let(optimistic)) }
+    /** Saves [change] with [send], then reads the settings back. */
+    private fun change(change: NotificationChange, send: suspend EstuaryCore.() -> Unit) {
+        val saved = app.save(notificationChanges, accountId, change, send = send)
         viewModelScope.launch {
-            try {
-                block()
-            } catch (e: CoreException) {
-                _messages.send(e.userMessage())
-            } finally {
-                _state.update { it.copy(busy = false) }
-                reload()
-            }
+            saved.await()
+            reload()
         }
     }
 
-    fun setEnabled(enabled: Boolean) = change({ it.copy(enabled = enabled) }) {
-        holder.get().matrixSetNotificationsEnabled(accountId, enabled)
+    fun setEnabled(enabled: Boolean) = change(NotificationChange.Enabled(enabled)) {
+        matrixSetNotificationsEnabled(accountId, enabled)
     }
 
-    fun setDefault(oneToOne: Boolean, mode: DefaultNotificationMode) =
-        change({ if (oneToOne) it.copy(oneToOne = mode) else it.copy(group = mode) }) {
-            holder.get().matrixSetDefaultNotificationMode(accountId, oneToOne, mode)
-        }
-
-    fun setRoomMentions(enabled: Boolean) = change({ it.copy(roomMentions = enabled) }) {
-        holder.get().matrixSetRoomMentionNotifications(accountId, enabled)
+    fun setDefault(oneToOne: Boolean, mode: DefaultNotificationMode) = change(NotificationChange.Default(oneToOne, mode)) {
+        matrixSetDefaultNotificationMode(accountId, oneToOne, mode)
     }
 
-    fun addKeyword(keyword: String) = change({ it.copy(keywords = (it.keywords + keyword.trim()).distinct()) }) {
-        holder.get().matrixAddNotificationKeyword(accountId, keyword)
+    fun setRoomMentions(enabled: Boolean) = change(NotificationChange.RoomMentions(enabled)) {
+        matrixSetRoomMentionNotifications(accountId, enabled)
     }
 
-    fun removeKeyword(keyword: String) = change({ it.copy(keywords = it.keywords - keyword) }) {
-        holder.get().matrixRemoveNotificationKeyword(accountId, keyword)
+    fun addKeyword(keyword: String) = change(NotificationChange.AddKeyword(keyword.trim())) {
+        matrixAddNotificationKeyword(accountId, keyword)
+    }
+
+    fun removeKeyword(keyword: String) = change(NotificationChange.RemoveKeyword(keyword)) {
+        matrixRemoveNotificationKeyword(accountId, keyword)
     }
 }
 
@@ -139,10 +167,9 @@ class NotificationSettingsViewModel(private val holder: CoreHolder, private val 
 @OptIn(ExperimentalMaterial3Api::class)
 @Composable
 fun NotificationSettingsScreen(accountId: String, onBack: () -> Unit, modifier: Modifier = Modifier) {
-    val viewModel = coreViewModel(key = "notifications:$accountId") { NotificationSettingsViewModel(it, accountId) }
+    val app = LocalApp.current
+    val viewModel = coreViewModel(key = "notifications:$accountId") { NotificationSettingsViewModel(app, accountId) }
     val state by viewModel.state.collectAsStateWithLifecycle()
-    val snackbar = remember { SnackbarHostState() }
-    LaunchedEffect(viewModel) { viewModel.messages.collect { snackbar.showSnackbar(it) } }
     var choosing by remember { mutableStateOf<Boolean?>(null) }
     var adding by remember { mutableStateOf(false) }
     val settings = state.settings
@@ -157,7 +184,6 @@ fun NotificationSettingsScreen(accountId: String, onBack: () -> Unit, modifier: 
                 },
             )
         },
-        snackbarHost = { SnackbarHost(snackbar) },
     ) { padding ->
         if (settings == null) {
             Box(Modifier.fillMaxSize().padding(padding), contentAlignment = Alignment.Center) {
@@ -182,7 +208,8 @@ fun NotificationSettingsScreen(accountId: String, onBack: () -> Unit, modifier: 
                         stringResource(Res.string.matrix_notif_enabled),
                         stringResource(Res.string.matrix_notif_enabled_summary),
                         checked = on,
-                        enabled = !state.busy,
+                        enabled = true,
+                        saving = state.saving.any { it is NotificationChange.Enabled },
                         onChange = viewModel::setEnabled,
                     )
                 }
@@ -193,13 +220,15 @@ fun NotificationSettingsScreen(accountId: String, onBack: () -> Unit, modifier: 
                         Icons.Default.Person,
                         stringResource(Res.string.matrix_notif_one_to_one),
                         modeLabel(settings.oneToOne),
-                        enabled = on && !state.busy,
+                        enabled = on,
+                        saving = state.saving.any { it is NotificationChange.Default && it.oneToOne },
                     ) { choosing = true }
                     InfoRow(
                         painterIcon = Res.drawable.ic_tab_chats,
                         title = stringResource(Res.string.matrix_notif_groups),
                         subtitle = modeLabel(settings.group),
-                        enabled = on && !state.busy,
+                        enabled = on,
+                        saving = state.saving.any { it is NotificationChange.Default && !it.oneToOne },
                     ) { choosing = false }
                     Text(
                         stringResource(Res.string.matrix_notif_defaults_note),
@@ -215,7 +244,8 @@ fun NotificationSettingsScreen(accountId: String, onBack: () -> Unit, modifier: 
                         stringResource(Res.string.matrix_notif_room),
                         stringResource(Res.string.matrix_notif_room_summary),
                         checked = settings.roomMentions,
-                        enabled = on && !state.busy,
+                        enabled = on,
+                        saving = state.saving.any { it is NotificationChange.RoomMentions },
                         onChange = viewModel::setRoomMentions,
                     )
                 }
@@ -228,17 +258,23 @@ fun NotificationSettingsScreen(accountId: String, onBack: () -> Unit, modifier: 
                         color = MaterialTheme.colorScheme.onSurfaceVariant,
                         modifier = Modifier.padding(start = 16.dp, end = 16.dp, top = 12.dp),
                     )
-                    settings.keywords.forEach { keyword ->
+                    val added = state.saving.filterIsInstance<NotificationChange.AddKeyword>().map { it.keyword }
+                    (settings.keywords + added).distinct().forEach { keyword ->
+                        val saving = keyword in added || NotificationChange.RemoveKeyword(keyword) in state.saving
                         ListItem(
                             trailingContent = {
-                                IconButton(onClick = { viewModel.removeKeyword(keyword) }, enabled = !state.busy) {
-                                    Icon(Icons.Default.Close, stringResource(Res.string.matrix_notif_remove_keyword, keyword))
+                                if (saving) {
+                                    SavingRing(Modifier.padding(end = 14.dp))
+                                } else {
+                                    IconButton(onClick = { viewModel.removeKeyword(keyword) }) {
+                                        Icon(Icons.Default.Close, stringResource(Res.string.matrix_notif_remove_keyword, keyword))
+                                    }
                                 }
                             },
                             colors = ListItemDefaults.colors(containerColor = Color.Transparent),
-                        ) { Text(keyword) }
+                        ) { Text(keyword, modifier = Modifier.dimmedWhile(saving)) }
                     }
-                    InfoRow(Icons.Default.Add, stringResource(Res.string.matrix_notif_add_keyword), enabled = !state.busy) { adding = true }
+                    InfoRow(Icons.Default.Add, stringResource(Res.string.matrix_notif_add_keyword)) { adding = true }
                 }
             }
         }

@@ -64,7 +64,6 @@ import androidx.compose.material3.SnackbarDuration
 import androidx.compose.material3.SnackbarHost
 import androidx.compose.material3.SnackbarHostState
 import androidx.compose.material3.Surface
-import androidx.compose.material3.Switch
 import androidx.compose.material3.Text
 import androidx.compose.material3.TextButton
 import androidx.compose.material3.TopAppBar
@@ -89,7 +88,10 @@ import chat.estuary.core.NetworkKind
 import chat.estuary.core.features
 import chat.estuary.core.NotificationLevel
 import chat.estuary.ui.common.InitialsAvatar
+import chat.estuary.ui.common.SavingRing
+import chat.estuary.ui.common.SavingSwitch
 import chat.estuary.ui.common.coreViewModel
+import chat.estuary.ui.common.dimmedWhile
 import chat.estuary.ui.matrix.LeaveSpaceDialog
 import chat.estuary.ui.theme.LocalAppearance
 import chat.estuary.ui.matrix.PeerVerificationRow
@@ -126,7 +128,10 @@ interface ChatInfoNavigation {
 }
 
 @Composable
-fun chatInfoViewModel(chat: ChatRef) = coreViewModel(key = "chatinfo:${chat.accountId}:${chat.id}") { ChatInfoViewModel(it, chat) }
+fun chatInfoViewModel(chat: ChatRef): ChatInfoViewModel {
+    val app = LocalApp.current
+    return coreViewModel(key = "chatinfo:${chat.accountId}:${chat.id}") { ChatInfoViewModel(app, chat) }
+}
 
 /**
  * Chat info, one layout for both networks (WhatsApp's group info and Element X's room details):
@@ -185,7 +190,10 @@ fun ChatInfoScreen(chat: ChatRef, nav: ChatInfoNavigation, modifier: Modifier = 
                 },
                 actions = {
                     if (details != null && (details.can.rename || details.can.changeTopic)) {
-                        IconButton(onClick = { editing = true }) { Icon(Icons.Default.Edit, stringResource(Res.string.ci_edit)) }
+                        IconButton(
+                            onClick = { editing = true },
+                            enabled = !state.saves<ChatChange.Name>() && !state.saves<ChatChange.Topic>(),
+                        ) { Icon(Icons.Default.Edit, stringResource(Res.string.ci_edit)) }
                     }
                 },
             )
@@ -193,8 +201,12 @@ fun ChatInfoScreen(chat: ChatRef, nav: ChatInfoNavigation, modifier: Modifier = 
         snackbarHost = { SnackbarHost(snackbar) },
     ) { padding ->
         if (details == null) {
-            Box(Modifier.fillMaxSize().padding(padding), contentAlignment = Alignment.Center) {
-                if (state.error != null) Text(state.error!!, textAlign = TextAlign.Center) else CircularProgressIndicator()
+            // Who or what it is shows from the last time; its settings only once they're read.
+            Column(horizontalAlignment = Alignment.CenterHorizontally, modifier = Modifier.fillMaxSize().padding(padding)) {
+                viewModel.last?.let { Header(state, it, avatarName = it.name, onChangeAvatar = null) }
+                Box(Modifier.fillMaxWidth().weight(1f).padding(24.dp), contentAlignment = Alignment.Center) {
+                    if (state.error != null) Text(state.error!!, textAlign = TextAlign.Center) else CircularProgressIndicator()
+                }
             }
             return@Scaffold
         }
@@ -204,6 +216,7 @@ fun ChatInfoScreen(chat: ChatRef, nav: ChatInfoNavigation, modifier: Modifier = 
         LazyColumn(contentPadding = PaddingValues(bottom = 24.dp), modifier = Modifier.padding(padding)) {
             item {
                 Header(
+                    state,
                     details,
                     // Named after its subject; its picture is after who it's with, as in the chat list.
                     avatarName = state.members?.firstOrNull { email && !it.isOwn }?.name ?: details.name,
@@ -228,6 +241,7 @@ fun ChatInfoScreen(chat: ChatRef, nav: ChatInfoNavigation, modifier: Modifier = 
             item {
                 QuickActions(
                     details = details,
+                    savesMute = state.savesNotifications,
                     onMute = {
                         val muted = details.notifications == NotificationLevel.MUTE
                         viewModel.change(ChatChange.Notifications(if (muted) NotificationLevel.ALL else NotificationLevel.MUTE))
@@ -251,6 +265,7 @@ fun ChatInfoScreen(chat: ChatRef, nav: ChatInfoNavigation, modifier: Modifier = 
                             details.mutedUntilMs?.let { until ->
                                 stringResource(Res.string.ci_muted_until, localDayTimeText(until))
                             } ?: notificationLabel(details.notifications),
+                            saving = state.savesNotifications,
                         ) { choosing = Choice.Notifications }
                         // The chat as a floating bubble (Android conversation bubbles).
                         if (app.chatWindows.available) InfoRow(
@@ -367,7 +382,8 @@ fun ChatInfoScreen(chat: ChatRef, nav: ChatInfoNavigation, modifier: Modifier = 
                                     painterIcon = Res.drawable.ic_history,
                                     title = stringResource(Res.string.ci_disappearing),
                                     subtitle = disappearingLabel(details.disappearingSeconds ?: 0u),
-                                    enabled = details.can.changeGroupSettings && !state.busy,
+                                    enabled = details.can.changeGroupSettings,
+                                    saving = state.saves<ChatChange.Disappearing>(),
                                     onClick = { choosing = Choice.Disappearing },
                                 )
                             }
@@ -381,6 +397,7 @@ fun ChatInfoScreen(chat: ChatRef, nav: ChatInfoNavigation, modifier: Modifier = 
                                     Icons.Default.Lock,
                                     stringResource(Res.string.ci_encryption),
                                     stringResource(if (details.isEncrypted) Res.string.ci_encryption_on else Res.string.ci_encryption_off),
+                                    saving = state.saves<ChatChange.EnableEncryption>(),
                                 ) { if (!details.isEncrypted && details.can.enableEncryption) confirm = Confirm.Encrypt }
                             }
                         }
@@ -393,6 +410,7 @@ fun ChatInfoScreen(chat: ChatRef, nav: ChatInfoNavigation, modifier: Modifier = 
                             Icons.Default.Lock,
                             stringResource(Res.string.ci_encryption),
                             stringResource(if (details.isEncrypted) Res.string.ci_encryption_on else Res.string.ci_encryption_off),
+                            saving = state.saves<ChatChange.EnableEncryption>(),
                         ) { if (!details.isEncrypted && details.can.enableEncryption) confirm = Confirm.Encrypt }
                     }
                 }
@@ -405,7 +423,7 @@ fun ChatInfoScreen(chat: ChatRef, nav: ChatInfoNavigation, modifier: Modifier = 
                             painterIcon = Res.drawable.ic_history,
                             title = stringResource(Res.string.ci_disappearing),
                             subtitle = disappearingLabel(details.disappearingSeconds ?: 0u),
-                            enabled = !state.busy,
+                            saving = state.saves<ChatChange.Disappearing>(),
                             onClick = { choosing = Choice.Disappearing },
                         )
                     }
@@ -423,7 +441,12 @@ fun ChatInfoScreen(chat: ChatRef, nav: ChatInfoNavigation, modifier: Modifier = 
                     val peer = details.peerId
                     if (peer != null && chat.network.features.blocking) {
                         val blocked = details.peerBlocked == true
-                        InfoRow(Icons.Default.Warning, stringResource(if (blocked) Res.string.ci_unblock else Res.string.ci_block), danger = !blocked) {
+                        InfoRow(
+                            Icons.Default.Warning,
+                            stringResource(if (blocked) Res.string.ci_unblock else Res.string.ci_block),
+                            danger = !blocked,
+                            saving = state.savesBlock,
+                        ) {
                             if (blocked) viewModel.block(peer, false) else confirm = Confirm.Block
                         }
                     }
@@ -585,6 +608,7 @@ private fun peopleCount(details: ChatDetails): String {
 
 @Composable
 private fun Header(
+    state: ChatInfoState,
     details: ChatDetails,
     avatarName: String,
     onChangeAvatar: (() -> Unit)?,
@@ -592,8 +616,15 @@ private fun Header(
     onRemoveAvatar: (() -> Unit)? = null,
 ) {
     val desktop = LocalApp.current.platform.mouseAndKeyboard
+    val savesPicture = state.saves<ChatChange.Avatar>() || state.saves<ChatChange.RemoveAvatar>()
+    val savesName = state.saves<ChatChange.Name>()
+    val savesTopic = state.saves<ChatChange.Topic>()
     Column(horizontalAlignment = Alignment.CenterHorizontally, modifier = Modifier.fillMaxWidth().padding(16.dp)) {
-        Box(Modifier.clip(RoundedCornerShape(50)).let { if (!desktop && onChangeAvatar != null) it.clickable(onClick = onChangeAvatar) else it }) {
+        Box(
+            contentAlignment = Alignment.Center,
+            modifier = Modifier.clip(RoundedCornerShape(50))
+                .let { if (!desktop && onChangeAvatar != null) it.clickable(enabled = !savesPicture, onClick = onChangeAvatar) else it },
+        ) {
             InitialsAvatar(
                 avatarName,
                 details.chat.id,
@@ -601,23 +632,31 @@ private fun Header(
                 network = details.chat.network.takeIf { LocalAppearance.current.networkBadgeInInfo },
                 avatarUrl = details.avatarUrl,
                 accountId = details.chat.accountId,
-                onClick = onChangeAvatar,
+                onClick = onChangeAvatar.takeUnless { savesPicture },
+                modifier = Modifier.dimmedWhile(savesPicture),
             )
+            if (savesPicture) SavingRing(size = 40.dp)
         }
         if ((desktop && onChangeAvatar != null) || onRemoveAvatar != null) {
             Row(horizontalArrangement = Arrangement.Center) {
                 if (desktop && onChangeAvatar != null) {
-                    TextButton(onClick = onChangeAvatar) { Text(stringResource(Res.string.profile_change_photo)) }
+                    TextButton(onClick = onChangeAvatar, enabled = !savesPicture) { Text(stringResource(Res.string.profile_change_photo)) }
                 }
                 onRemoveAvatar?.let { remove ->
-                    TextButton(onClick = remove) {
+                    TextButton(onClick = remove, enabled = !savesPicture) {
                         Text(stringResource(if (details.isDirect) Res.string.ci_avatar_theirs else Res.string.profile_remove_photo))
                     }
                 }
             }
         }
         Spacer(Modifier.height(12.dp))
-        Text(details.name, style = MaterialTheme.typography.headlineSmall, textAlign = TextAlign.Center)
+        Text(
+            details.name,
+            style = MaterialTheme.typography.headlineSmall,
+            textAlign = TextAlign.Center,
+            modifier = Modifier.dimmedWhile(savesName),
+        )
+        if (savesName || savesTopic) SavingRing(Modifier.padding(vertical = 6.dp))
         val subtitle = when {
             details.isDirect -> details.peerId
             else -> peopleCount(details)
@@ -634,7 +673,7 @@ private fun Header(
         details.topic?.let { topic ->
             var expanded by remember { mutableStateOf(false) }
             // Its links open, and can be held; a tap elsewhere shows all of it.
-            Box(Modifier.padding(top = 8.dp).clickable { expanded = !expanded }) {
+            Box(Modifier.padding(top = 8.dp).dimmedWhile(savesTopic).clickable { expanded = !expanded }) {
                 MessageText(
                     topic,
                     html = null,
@@ -644,7 +683,7 @@ private fun Header(
             }
         }
         if (details.topic == null && onEditTopic != null) {
-            TextButton(onClick = onEditTopic, modifier = Modifier.padding(top = 4.dp)) {
+            TextButton(onClick = onEditTopic, enabled = !savesTopic, modifier = Modifier.padding(top = 4.dp)) {
                 Text(stringResource(if (details.chat.network == NetworkKind.WHATS_APP) Res.string.ci_add_description else Res.string.ci_add_topic))
             }
         }
@@ -652,10 +691,10 @@ private fun Header(
 }
 
 @Composable
-private fun QuickActions(details: ChatDetails, onMute: () -> Unit, onInvite: () -> Unit, onShare: () -> Unit) {
+private fun QuickActions(details: ChatDetails, savesMute: Boolean, onMute: () -> Unit, onInvite: () -> Unit, onShare: () -> Unit) {
     Row(horizontalArrangement = Arrangement.spacedBy(12.dp, Alignment.CenterHorizontally), modifier = Modifier.fillMaxWidth().padding(bottom = 8.dp)) {
         val muted = details.notifications == NotificationLevel.MUTE
-        if (!details.isSpace) QuickAction(Icons.Default.Notifications, stringResource(if (muted) Res.string.ci_unmute else Res.string.ci_mute), onMute)
+        if (!details.isSpace) QuickAction(Icons.Default.Notifications, stringResource(if (muted) Res.string.ci_unmute else Res.string.ci_mute), onMute, savesMute)
         if (!details.isDirect && details.can.invite) QuickAction(Icons.Default.Add, stringResource(Res.string.ci_add), onInvite)
         // Mail has no link to join by.
         if (!details.isDirect && details.chat.network != NetworkKind.EMAIL) QuickAction(Icons.Default.Share, stringResource(Res.string.ci_share), onShare)
@@ -663,11 +702,11 @@ private fun QuickActions(details: ChatDetails, onMute: () -> Unit, onInvite: () 
 }
 
 @Composable
-private fun QuickAction(icon: ImageVector, label: String, onClick: () -> Unit) {
-    Surface(shape = RoundedCornerShape(16.dp), color = MaterialTheme.colorScheme.surfaceContainerHigh, onClick = onClick) {
+private fun QuickAction(icon: ImageVector, label: String, onClick: () -> Unit, saving: Boolean = false) {
+    Surface(shape = RoundedCornerShape(16.dp), color = MaterialTheme.colorScheme.surfaceContainerHigh, enabled = !saving, onClick = onClick) {
         Column(horizontalAlignment = Alignment.CenterHorizontally, modifier = Modifier.padding(horizontal = 20.dp, vertical = 12.dp)) {
-            Icon(icon, null, tint = MaterialTheme.colorScheme.primary)
-            Text(label, style = MaterialTheme.typography.labelMedium, modifier = Modifier.padding(top = 4.dp))
+            if (saving) SavingRing(size = 24.dp) else Icon(icon, null, tint = MaterialTheme.colorScheme.primary)
+            Text(label, style = MaterialTheme.typography.labelMedium, modifier = Modifier.padding(top = 4.dp).dimmedWhile(saving))
         }
     }
 }
@@ -700,46 +739,47 @@ fun WhatsAppPermissionsScreen(chat: ChatRef, onBack: () -> Unit, modifier: Modif
             return@Scaffold
         }
         Column(Modifier.padding(padding).verticalScroll(androidx.compose.foundation.rememberScrollState())) {
-            WhatsAppSettings(details, enabled = details.can.changeGroupSettings && !state.busy, viewModel)
+            WhatsAppSettings(state, details, viewModel)
         }
     }
 }
 
 @Composable
-private fun WhatsAppSettings(details: ChatDetails, enabled: Boolean, viewModel: ChatInfoViewModel) {
+private fun WhatsAppSettings(state: ChatInfoState, details: ChatDetails, viewModel: ChatInfoViewModel) {
+    val enabled = details.can.changeGroupSettings
     Card(null) {
-        SwitchRow(stringResource(Res.string.ci_only_admins_edit), stringResource(Res.string.ci_only_admins_edit_hint), details.onlyAdminsEditInfo == true, enabled) {
+        SwitchRow(stringResource(Res.string.ci_only_admins_edit), stringResource(Res.string.ci_only_admins_edit_hint), details.onlyAdminsEditInfo == true, enabled, state.saves<ChatChange.OnlyAdminsEditInfo>()) {
             viewModel.change(ChatChange.OnlyAdminsEditInfo(it))
         }
         if (!details.isSpace) {
-            SwitchRow(stringResource(Res.string.ci_only_admins_send), stringResource(Res.string.ci_only_admins_send_hint), details.onlyAdminsSend == true, enabled) {
+            SwitchRow(stringResource(Res.string.ci_only_admins_send), stringResource(Res.string.ci_only_admins_send_hint), details.onlyAdminsSend == true, enabled, state.saves<ChatChange.OnlyAdminsSend>()) {
                 viewModel.change(ChatChange.OnlyAdminsSend(it))
             }
         }
-        SwitchRow(stringResource(Res.string.ci_only_admins_add), stringResource(Res.string.ci_only_admins_add_hint), details.onlyAdminsAdd == true, enabled) {
+        SwitchRow(stringResource(Res.string.ci_only_admins_add), stringResource(Res.string.ci_only_admins_add_hint), details.onlyAdminsAdd == true, enabled, state.saves<ChatChange.OnlyAdminsAdd>()) {
             viewModel.change(ChatChange.OnlyAdminsAdd(it))
         }
-        SwitchRow(stringResource(Res.string.ci_approval), stringResource(Res.string.ci_approval_hint), details.approvalRequired == true, enabled) {
+        SwitchRow(stringResource(Res.string.ci_approval), stringResource(Res.string.ci_approval_hint), details.approvalRequired == true, enabled, state.saves<ChatChange.ApprovalRequired>()) {
             viewModel.change(ChatChange.ApprovalRequired(it))
         }
         details.onlyAdminsShareLink?.let { on ->
-            SwitchRow(stringResource(Res.string.ci_only_admins_link), stringResource(Res.string.ci_only_admins_link_hint), on, enabled) {
+            SwitchRow(stringResource(Res.string.ci_only_admins_link), stringResource(Res.string.ci_only_admins_link_hint), on, enabled, state.saves<ChatChange.OnlyAdminsShareLink>()) {
                 viewModel.change(ChatChange.OnlyAdminsShareLink(it))
             }
         }
         if (!details.isSpace) {
             details.historyForNewMembers?.let { on ->
-                SwitchRow(stringResource(Res.string.ci_history_new), stringResource(Res.string.ci_history_new_hint), on, enabled) {
+                SwitchRow(stringResource(Res.string.ci_history_new), stringResource(Res.string.ci_history_new_hint), on, enabled, state.saves<ChatChange.HistoryForNewMembers>()) {
                     viewModel.change(ChatChange.HistoryForNewMembers(it))
                 }
             }
             details.restrictForwarded?.let { on ->
-                SwitchRow(stringResource(Res.string.ci_restrict_forwarded), stringResource(Res.string.ci_restrict_forwarded_hint), on, enabled) {
+                SwitchRow(stringResource(Res.string.ci_restrict_forwarded), stringResource(Res.string.ci_restrict_forwarded_hint), on, enabled, state.saves<ChatChange.RestrictForwarded>()) {
                     viewModel.change(ChatChange.RestrictForwarded(it))
                 }
             }
             details.adminReports?.let { on ->
-                SwitchRow(stringResource(Res.string.ci_admin_reports), stringResource(Res.string.ci_admin_reports_hint), on, enabled) {
+                SwitchRow(stringResource(Res.string.ci_admin_reports), stringResource(Res.string.ci_admin_reports_hint), on, enabled, state.saves<ChatChange.AdminReports>()) {
                     viewModel.change(ChatChange.AdminReports(it))
                 }
             }
@@ -801,32 +841,40 @@ fun InfoRow(
     danger: Boolean = false,
     enabled: Boolean = true,
     painterIcon: DrawableResource? = null,
+    /** A change to it is being saved: greyed out, a ring turning, and not to be tapped. */
+    saving: Boolean = false,
     onClick: (() -> Unit)? = null,
 ) {
     val color = if (danger) MaterialTheme.colorScheme.error else MaterialTheme.colorScheme.onSurface
     ListItem(
-        supportingContent = subtitle?.let { { Text(it) } },
+        supportingContent = subtitle?.let { { Text(it, modifier = Modifier.dimmedWhile(saving)) } },
+        trailingContent = if (saving) {
+            { SavingRing() }
+        } else {
+            null
+        },
         leadingContent = when {
             icon != null -> { { Icon(icon, null, tint = if (danger) color else MaterialTheme.colorScheme.onSurfaceVariant) } }
             painterIcon != null -> { { Icon(painterResource(painterIcon), null, tint = MaterialTheme.colorScheme.onSurfaceVariant) } }
             else -> null
         },
         colors = ListItemDefaults.colors(containerColor = Color.Transparent),
-        modifier = Modifier.foundSetting(title).then(if (onClick != null && enabled) Modifier.clickable(onClick = onClick) else Modifier),
+        modifier = Modifier.foundSetting(title).then(if (onClick != null && enabled && !saving) Modifier.clickable(onClick = onClick) else Modifier),
     ) {
-        Text(title, color = if (enabled) color else color.copy(alpha = 0.5f))
+        Text(title, color = if (enabled) color else color.copy(alpha = 0.5f), modifier = Modifier.dimmedWhile(saving))
     }
 }
 
+/** A setting that's on or off; [saving]: a change to it is on its way, and [checked] what it is until then. */
 @Composable
-fun SwitchRow(title: String, subtitle: String?, checked: Boolean, enabled: Boolean, onChange: (Boolean) -> Unit) {
+fun SwitchRow(title: String, subtitle: String?, checked: Boolean, enabled: Boolean, saving: Boolean = false, onChange: (Boolean) -> Unit) {
     ListItem(
-        supportingContent = subtitle?.let { { Text(it) } },
-        trailingContent = { Switch(checked = checked, onCheckedChange = onChange, enabled = enabled) },
+        supportingContent = subtitle?.let { { Text(it, modifier = Modifier.dimmedWhile(saving)) } },
+        trailingContent = { SavingSwitch(checked = checked, onCheckedChange = onChange, saving = saving, enabled = enabled) },
         colors = ListItemDefaults.colors(containerColor = Color.Transparent),
-        modifier = Modifier.foundSetting(title).clickable(enabled = enabled) { onChange(!checked) },
+        modifier = Modifier.foundSetting(title).clickable(enabled = enabled && !saving) { onChange(!checked) },
     ) {
-        Text(title)
+        Text(title, modifier = Modifier.dimmedWhile(saving))
     }
 }
 

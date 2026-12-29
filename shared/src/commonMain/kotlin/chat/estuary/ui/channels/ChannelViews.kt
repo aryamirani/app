@@ -66,7 +66,11 @@ import chat.estuary.resources.channel_unmute
 import chat.estuary.resources.channel_verified
 import chat.estuary.ui.common.AppPopup
 import chat.estuary.ui.common.InitialsAvatar
+import chat.estuary.ui.common.SavingRing
 import chat.estuary.ui.common.SheetDialog
+import chat.estuary.ui.inbox.ChatFlag
+import chat.estuary.ui.inbox.flagChanges
+import chat.estuary.ui.inbox.setFlag
 import kotlinx.coroutines.launch
 import org.jetbrains.compose.resources.stringResource
 
@@ -105,12 +109,9 @@ fun ChannelBar(chat: ChatRef, muted: Boolean) {
                 color = MaterialTheme.colorScheme.onSurfaceVariant,
                 modifier = Modifier.weight(1f),
             )
-            TextButton(onClick = {
-                app.appScope.launch {
-                    runCatching { app.core.get().setMuted(chat, !muted) }
-                        .onFailure { app.platform.toast(it.userMessage(), long = true) }
-                }
-            }) {
+            val saving = flagChanges[chat].saving.any { it.flag == ChatFlag.Muted }
+            TextButton(enabled = !saving, onClick = { app.setFlag(chat, ChatFlag.Muted, !muted) }) {
+                if (saving) SavingRing(Modifier.padding(end = 8.dp), size = 16.dp)
                 Text(stringResource(if (muted) Res.string.channel_unmute else Res.string.channel_mute))
             }
         }
@@ -280,13 +281,14 @@ fun ChannelInfoScreen(chat: ChatRef, onBack: () -> Unit, onLeft: () -> Unit, mod
                     }
                     Row(horizontalArrangement = Arrangement.spacedBy(8.dp, Alignment.CenterHorizontally), modifier = Modifier.fillMaxWidth()) {
                         muted?.let { isMuted ->
-                            OutlinedButton(onClick = {
-                                scope.launch {
-                                    runCatching { app.core.get().setMuted(chat, !isMuted) }
-                                        .onSuccess { muted = !isMuted }
-                                        .onFailure { app.platform.toast(it.userMessage(), long = true) }
-                                }
-                            }) { Text(stringResource(if (isMuted) Res.string.channel_unmute else Res.string.channel_mute)) }
+                            val saving = flagChanges[chat].saving.any { it.flag == ChatFlag.Muted }
+                            OutlinedButton(enabled = !saving, onClick = {
+                                val saved = app.setFlag(chat, ChatFlag.Muted, !isMuted)
+                                scope.launch { if (saved.await()) muted = !isMuted }
+                            }) {
+                                if (saving) SavingRing(Modifier.padding(end = 8.dp), size = 16.dp)
+                                Text(stringResource(if (isMuted) Res.string.channel_unmute else Res.string.channel_mute))
+                            }
                         }
                         shown.link?.let { link ->
                             OutlinedButton(onClick = { app.platform.shareText(link) }) {

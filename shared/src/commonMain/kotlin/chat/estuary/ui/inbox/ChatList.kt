@@ -54,10 +54,12 @@ import androidx.compose.ui.text.style.TextAlign
 import androidx.compose.ui.text.style.TextOverflow
 import androidx.compose.ui.unit.dp
 import chat.estuary.core.ChatPreview
+import chat.estuary.core.ChatRef
 import chat.estuary.core.ChatSummary
 import chat.estuary.core.EventContent
 import chat.estuary.core.SpaceSummary
 import chat.estuary.ui.common.InitialsAvatar
+import chat.estuary.ui.common.SavingRing
 import chat.estuary.ui.common.eventContentText
 import chat.estuary.ui.common.formatChatTimestamp
 import chat.estuary.ui.theme.ListDensity
@@ -154,6 +156,7 @@ fun ChatRow(
                 } else {
                     name(Modifier.weight(1f))
                 }
+                FlagRing(chat.chat)
                 if (chat.isFavourite) {
                     Icon(
                         Icons.Default.Star,
@@ -220,6 +223,12 @@ fun ChatRow(
             }
         }
     }
+}
+
+/** [chat] is being pinned, archived, muted or marked: until its network has that, its row is as it was. */
+@Composable
+private fun FlagRing(chat: ChatRef) {
+    if (flagChanges[chat].saving.isNotEmpty()) SavingRing(Modifier.padding(start = 6.dp), size = 14.dp)
 }
 
 /** Opens a focused chat row's context menu with Shift+F10 or the Menu key. */

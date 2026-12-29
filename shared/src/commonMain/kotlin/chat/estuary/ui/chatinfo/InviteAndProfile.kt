@@ -54,11 +54,17 @@ import chat.estuary.core.ChatRef
 import chat.estuary.core.CoreException
 import chat.estuary.core.HistoryVisibility
 import chat.estuary.core.NetworkKind
-import chat.estuary.core.OwnProfile
 import chat.estuary.core.PersonResult
 import chat.estuary.core.userMessage
 import chat.estuary.resources.*
 import chat.estuary.ui.common.InitialsAvatar
+import chat.estuary.ui.common.SavingRing
+import chat.estuary.ui.common.ServerChanges
+import chat.estuary.ui.common.dimmedWhile
+import chat.estuary.ui.common.lastOwnProfile
+import chat.estuary.ui.common.ownProfile
+import chat.estuary.ui.common.ownProfileChanged
+import chat.estuary.ui.common.save
 import chat.estuary.ui.media.forgetAvatar
 import kotlinx.coroutines.delay
 import kotlinx.coroutines.launch
@@ -261,44 +267,58 @@ fun PeoplePicker(
     }
 }
 
-/** The user's own name, picture and (WhatsApp) About on one account. */
+private data class ProfileChange(val name: String?, val avatar: String?, val about: String?)
+
+private val profileChanges = ServerChanges<String, ProfileChange>()
+
+/**
+ * The user's own name, picture and (WhatsApp) About on one account: as last read at first, to be
+ * changed once they're read again.
+ */
 @OptIn(ExperimentalMaterial3Api::class)
 @Composable
 fun ProfileScreen(accountId: String, network: NetworkKind, onBack: () -> Unit, modifier: Modifier = Modifier) {
     val app = LocalApp.current
     val scope = rememberCoroutineScope()
     val snackbar = remember { SnackbarHostState() }
-    var profile by remember { mutableStateOf<OwnProfile?>(null) }
-    var name by remember { mutableStateOf("") }
-    var about by remember { mutableStateOf("") }
-    var busy by remember { mutableStateOf(false) }
-    val reload: suspend () -> Unit = {
+    var profile by remember { mutableStateOf(lastOwnProfile(accountId)) }
+    var name by remember { mutableStateOf(profile?.name.orEmpty()) }
+    var about by remember { mutableStateOf(profile?.about.orEmpty()) }
+    // Read since the page opened: what's shown is what it is.
+    var current by remember { mutableStateOf(false) }
+    var failed by remember { mutableStateOf(false) }
+    val saving = profileChanges[accountId].saving
+    val busy = !current || saving.isNotEmpty()
+
+    suspend fun reload() {
         try {
-            val p = app.core.get().ownProfile(accountId)
+            // (WhatsApp limits how often it may be asked.)
+            val p = app.ownProfile(accountId, maxAgeMs = 60_000)
+            // What the user typed meanwhile stays.
+            if (name == profile?.name.orEmpty()) name = p.name.orEmpty()
+            if (about == profile?.about.orEmpty()) about = p.about.orEmpty()
             profile = p
-            name = p.name.orEmpty()
-            about = p.about.orEmpty()
+            current = true
         } catch (e: CoreException) {
-            snackbar.showSnackbar(e.userMessage())
+            failed = !current
+            scope.launch { snackbar.showSnackbar(e.userMessage()) }
         }
     }
     LaunchedEffect(accountId) { reload() }
     fun save(name: String?, avatar: String?, about: String?) {
-        busy = true
-        scope.launch {
-            try {
-                app.core.get().setOwnProfile(accountId, name, avatar, about)
+        val saved = app.save(
+            profileChanges,
+            accountId,
+            ProfileChange(name, avatar, about),
+            settle = {
+                ownProfileChanged(accountId)
                 // A WhatsApp picture keeps its address when it changes: drop the cached one.
                 if (avatar != null) profile?.avatarUrl?.let { forgetAvatar(app, accountId, it) }
-                snackbar.showSnackbar(getString(Res.string.profile_saved))
                 reload()
                 if (avatar != null) profile?.avatarUrl?.let { forgetAvatar(app, accountId, it) }
-            } catch (e: CoreException) {
-                snackbar.showSnackbar(e.userMessage())
-            } finally {
-                busy = false
-            }
-        }
+            },
+        ) { setOwnProfile(accountId, name, avatar, about) }
+        scope.launch { if (saved.await()) snackbar.showSnackbar(getString(Res.string.profile_saved)) }
     }
     val mediaTools = LocalApp.current.mediaTools
     val pick = rememberMediaPicker { uris ->
@@ -323,11 +343,14 @@ fun ProfileScreen(accountId: String, network: NetworkKind, onBack: () -> Unit, m
             modifier = Modifier.padding(padding).padding(16.dp).fillMaxWidth(),
         ) {
             val p = profile
-            Box(Modifier.clickable(enabled = !busy && !app.platform.mouseAndKeyboard) { pick() }) {
+            val savesPicture = saving.any { it.avatar != null }
+            Box(contentAlignment = Alignment.Center, modifier = Modifier.clickable(enabled = !busy && !app.platform.mouseAndKeyboard) { pick() }) {
                 InitialsAvatar(
                     p?.name ?: accountId, accountId, size = 112.dp, avatarUrl = p?.avatarUrl, accountId = accountId,
                     onClick = { if (!busy) pick() },
+                    modifier = Modifier.dimmedWhile(savesPicture),
                 )
+                if (savesPicture) SavingRing(size = 40.dp)
             }
             Row(horizontalArrangement = Arrangement.spacedBy(8.dp)) {
                 OutlinedButton(enabled = !busy, onClick = { pick() }) {
@@ -340,6 +363,7 @@ fun ProfileScreen(accountId: String, network: NetworkKind, onBack: () -> Unit, m
             OutlinedTextField(
                 value = name,
                 onValueChange = { name = it },
+                enabled = !busy,
                 label = { Text(stringResource(Res.string.profile_name)) },
                 singleLine = true,
                 modifier = Modifier.fillMaxWidth(),
@@ -347,6 +371,7 @@ fun ProfileScreen(accountId: String, network: NetworkKind, onBack: () -> Unit, m
             OutlinedTextField(
                 value = about,
                 onValueChange = { about = it },
+                enabled = !busy,
                 label = { Text(stringResource(if (network == NetworkKind.WHATS_APP) Res.string.profile_about else Res.string.profile_status)) },
                 supportingText = if (network == NetworkKind.MATRIX) {
                     { Text(stringResource(Res.string.profile_status_hint)) }
@@ -380,7 +405,9 @@ fun ProfileScreen(accountId: String, network: NetworkKind, onBack: () -> Unit, m
                     )
                 },
                 modifier = Modifier.fillMaxWidth().height(52.dp),
-            ) { Text(stringResource(Res.string.ci_save)) }
+            ) {
+                if (busy && !failed) SavingRing() else Text(stringResource(Res.string.ci_save))
+            }
         }
     }
 }

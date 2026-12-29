@@ -4,6 +4,8 @@ import androidx.compose.runtime.getValue
 import androidx.compose.runtime.setValue
 import chat.estuary.resources.*
 import chat.estuary.ui.common.MemberTag
+import chat.estuary.ui.common.SavingRing
+import chat.estuary.ui.common.dimmedWhile
 import chat.estuary.ui.common.SheetDialog
 import chat.estuary.ui.common.AppPopup
 import androidx.compose.foundation.clickable
@@ -137,7 +139,8 @@ fun MembersScreen(chat: ChatRef, onBack: () -> Unit, onInvite: () -> Unit, modif
                     )
                 }
                 items(list, key = { "${section.name}-${it.userId}" }) { member ->
-                    MemberRow(member, chat) { selected = member }
+                    val saving = state.saving.any { it is InfoChange.Member && it.userId == member.userId }
+                    MemberRow(member, chat, saving) { selected = member }
                 }
             }
         }
@@ -165,14 +168,14 @@ fun MembersScreen(chat: ChatRef, onBack: () -> Unit, onInvite: () -> Unit, modif
 }
 
 @Composable
-fun MemberRow(member: ChatMember, chat: ChatRef, onClick: () -> Unit) {
+fun MemberRow(member: ChatMember, chat: ChatRef, saving: Boolean = false, onClick: () -> Unit) {
     Row(
         verticalAlignment = Alignment.CenterVertically,
-        modifier = Modifier.fillMaxWidth().clickable(onClick = onClick).padding(horizontal = 16.dp, vertical = 8.dp),
+        modifier = Modifier.fillMaxWidth().clickable(enabled = !saving, onClick = onClick).padding(horizontal = 16.dp, vertical = 8.dp),
     ) {
         InitialsAvatar(member.name, member.userId, size = 44.dp, avatarUrl = member.avatarUrl, accountId = chat.accountId)
         Spacer(Modifier.width(12.dp))
-        Column(Modifier.weight(1f)) {
+        Column(Modifier.weight(1f).dimmedWhile(saving)) {
             Text(member.name, style = MaterialTheme.typography.bodyLarge, maxLines = 1)
             val id = shownId(member, chat.network)
             if (member.label != null || id != null) {
@@ -182,6 +185,7 @@ fun MemberRow(member: ChatMember, chat: ChatRef, onClick: () -> Unit) {
                 }
             }
         }
+        if (saving) SavingRing(Modifier.padding(end = 8.dp))
         roleLabel(member.role, chat.network)?.let {
             Surface(shape = RoundedCornerShape(8.dp), color = MaterialTheme.colorScheme.secondaryContainer) {
                 Text(it, style = MaterialTheme.typography.labelMedium, modifier = Modifier.padding(horizontal = 8.dp, vertical = 2.dp))

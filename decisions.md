@@ -825,6 +825,16 @@ own sessions.
   and reactions, Media, Notifications, Privacy, Calls, Links, and WhatsApp with such an account),
   each a page of its own (`PreferenceSection`), instead of one long Preferences page. The wallpaper
   is under Appearance.
+- **Settings kept on a server** (chat info, privacy, notifications, blocks, a chat's pin, archive
+  and mute) show what the server has, never what was asked for or what they were last time: someone
+  could think they're hidden, or a group closed, when it isn't. While a change is on its way, its
+  switch stays where it was, greyed out with a ring turning on it, and switches once the server has
+  it (`ServerChanges` and `SavingSwitch` in `ui/common`). A change goes on when its screen closes,
+  one chat's or account's changes go one after another, and one that fails is told: in a toast, or a
+  notification if the app isn't in front. Matrix rooms are read from the last sync, so for 30 seconds
+  what's read has the changes just made put on top. What isn't sensitive opens as last seen while
+  it's read again: the user's own profiles (`OwnProfiles.kt`), a chat's picture, name and
+  description, and who a member is (not their role, nor whether they're blocked).
 - **Spaces** show their rooms and sub-spaces from the server's hierarchy, joined or not, with
   Join; WhatsApp communities appear as spaces.
 - **New:** chat (people search in Matrix user directories and WhatsApp contacts), room or group,

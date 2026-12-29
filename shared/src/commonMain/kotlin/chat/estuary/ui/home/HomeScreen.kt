@@ -1,5 +1,7 @@
 package chat.estuary.ui.home
 
+import chat.estuary.core.CoreException
+import chat.estuary.ui.common.ownProfile
 import chat.estuary.ui.theme.LocalAppearance
 import androidx.compose.runtime.rememberUpdatedState
 import chat.estuary.ui.common.nearest
@@ -50,9 +52,12 @@ import chat.estuary.core.Account
 import chat.estuary.core.EstuaryCore
 import chat.estuary.core.ChatRef
 import chat.estuary.core.ChatSummary
+import chat.estuary.core.ConnectionState
 import chat.estuary.prefs.StartTab
 import chat.estuary.ui.common.coreViewModel
+import chat.estuary.ui.inbox.ChatFlag
 import chat.estuary.ui.inbox.ChatsTab
+import chat.estuary.ui.inbox.setFlag
 import chat.estuary.ui.inbox.InboxViewModel
 import chat.estuary.ui.create.ShareLinkSheet
 import chat.estuary.ui.search.SearchTab
@@ -90,6 +95,17 @@ fun HomeScreen(
     val app = LocalApp.current
     val inbox = coreViewModel { InboxViewModel(it, app.prefs.prefs.map { prefs -> prefs.pinFavourites }) }
     val inboxState by inbox.state.collectAsStateWithLifecycle()
+    // The user's own profiles, ready for Settings (again once an account connects).
+    LaunchedEffect(inboxState.accounts.filter { it.connection == ConnectionState.Connected }.map { it.id }) {
+        for (account in inboxState.accounts) {
+            if (account.connection != ConnectionState.Connected) continue
+            try {
+                app.ownProfile(account.id)
+            } catch (_: CoreException) {
+                // Read again where it's shown.
+            }
+        }
+    }
     val core by produceState<EstuaryCore?>(null) { value = app.core.get() }
     // The tab the app opens on (Settings › Chat list › Start); back leads to it.
     val prefs by app.prefs.prefs.collectAsStateWithLifecycle()
@@ -220,8 +236,7 @@ fun HomeScreen(
                 onSignInAgain = onSignInAgain,
                 bottomClearance = clearance,
                 onLoadMore = inbox::loadMore,
-                onSetFavourite = rememberPinWithLimit(inbox::setFavourite),
-                onSetLowPriority = inbox::setLowPriority,
+                onSetFavourite = rememberPinWithLimit { chat, on -> app.setFlag(chat.chat, ChatFlag.Favourite, on) },
                 snackbarHostState = snackbar,
                 onOpenChatInfo = onOpenChatInfo,
                 onOpenSpace = onOpenSpace,

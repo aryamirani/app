@@ -49,8 +49,16 @@ import chat.estuary.ui.chatinfo.roleLabel
 import chat.estuary.ui.common.InitialsAvatar
 import chat.estuary.ui.matrix.TrustBadge
 import chat.estuary.ui.matrix.needsAction
+import chat.estuary.ui.chatinfo.blockChanges
+import chat.estuary.ui.chatinfo.setBlocked
+import chat.estuary.ui.common.LruCache
+import chat.estuary.ui.common.SavingRing
 import kotlinx.coroutines.launch
+import kotlin.time.TimeSource
 import org.jetbrains.compose.resources.stringResource
+
+/** People as last read, by chat and id: who they are shows from it while they're read again. Main thread. */
+private val lastPeople = LruCache<Pair<ChatRef, String>, UserInfo>(64)
 
 /**
  * A chat member's profile: picture, name, ID or number, About / status and their role here, with
@@ -71,20 +79,28 @@ fun UserProfileSheet(
     val platform = LocalApp.current.platform
     val app = LocalApp.current
     val scope = rememberCoroutineScope()
+    // Read now: their role, and whether they're blocked, are never from the last time.
     var info by remember { mutableStateOf<UserInfo?>(null) }
+    var asked by remember { mutableStateOf(TimeSource.Monotonic.markNow()) }
+    var failed by remember { mutableStateOf(false) }
+    val last = remember { lastPeople[chat to userId] }
     var reload by remember { mutableIntStateOf(0) }
     var confirmBlock by remember { mutableStateOf(false) }
     // WhatsApp: naming them in the contacts, and the chat's security code.
     var savingContact by remember { mutableStateOf(false) }
     var securityCode by remember { mutableStateOf<String?>(null) }
     LaunchedEffect(userId, reload) {
+        val now = TimeSource.Monotonic.markNow()
         info = try {
-            app.core.get().userInfo(chat, userId)
+            app.core.get().userInfo(chat, userId).also { lastPeople.put(chat to userId, it) }
         } catch (_: CoreException) {
             null
         }
+        asked = now
+        failed = info == null
     }
-    val shownName = info?.name ?: name ?: userId
+    val known = info ?: last
+    val shownName = known?.name ?: name ?: userId
     val whatsApp = chat.network == NetworkKind.WHATS_APP
     var trust by remember { mutableStateOf<UserTrust?>(null) }
     LaunchedEffect(userId) {
@@ -105,19 +121,23 @@ fun UserProfileSheet(
         }
     }
     val toast = { text: String -> platform.toast(text) }
+    fun setBlocked(on: Boolean) {
+        val saved = app.setBlocked(chat.accountId, userId, on)
+        scope.launch { if (!saved.await()) reload++ }
+    }
     AppPopup(onDismissRequest = onDismiss) {
         Column(
             horizontalAlignment = Alignment.CenterHorizontally,
             verticalArrangement = Arrangement.spacedBy(6.dp),
             modifier = Modifier.fillMaxWidth().padding(start = 24.dp, end = 24.dp, bottom = 32.dp),
         ) {
-            InitialsAvatar(shownName, userId, size = 96.dp, avatarUrl = info?.avatarUrl ?: avatarUrl, accountId = chat.accountId)
+            InitialsAvatar(shownName, userId, size = 96.dp, avatarUrl = known?.avatarUrl ?: avatarUrl, accountId = chat.accountId)
             Text(shownName, style = MaterialTheme.typography.headlineSmall, textAlign = TextAlign.Center)
-            val address = if (whatsApp) info?.phone else userId
+            val address = if (whatsApp) known?.phone else userId
             address?.takeUnless { it == shownName }?.let {
                 Text(it, style = MaterialTheme.typography.bodyMedium, color = MaterialTheme.colorScheme.onSurfaceVariant)
             }
-            info?.username?.let {
+            known?.username?.let {
                 Text("@$it", style = MaterialTheme.typography.bodyMedium, color = MaterialTheme.colorScheme.primary)
             }
             trust?.takeIf { it != UserTrust.YOURSELF }?.let { TrustBadge(it) }
@@ -131,7 +151,7 @@ fun UserProfileSheet(
                     )
                 }
             }
-            info?.about?.let {
+            known?.about?.let {
                 MessageText(
                     it,
                     html = null,
@@ -140,7 +160,7 @@ fun UserProfileSheet(
                 )
             }
             // A WhatsApp business: what its profile says.
-            info?.business?.let { business ->
+            known?.business?.let { business ->
                 Surface(
                     shape = RoundedCornerShape(12.dp),
                     color = MaterialTheme.colorScheme.surfaceContainerHigh,
@@ -212,16 +232,14 @@ fun UserProfileSheet(
                         Text(stringResource(if (info?.isContact == true) Res.string.profile_rename_contact else Res.string.profile_save_contact))
                     }
                 }
-                val blocked = info?.isBlocked == true
-                if (chat.network.features.blocking) TextButton(onClick = {
-                    if (blocked) {
-                        scope.launch {
-                            val _ = runCatching { app.core.get().block(chat.accountId, userId, false) }
-                            reload++
-                        }
-                    } else {
-                        confirmBlock = true
-                    }
+                val blocks = blockChanges[chat.accountId]
+                val blocking = blocks.saving.any { it.userId == userId }
+                val blocked = blocks.since(asked).lastOrNull { it.userId == userId }?.on ?: info?.isBlocked
+                // Whether they're blocked is said once it's known.
+                if (chat.network.features.blocking && (blocking || (blocked == null && !failed))) {
+                    SavingRing(Modifier.align(Alignment.CenterVertically).padding(horizontal = 16.dp))
+                } else if (chat.network.features.blocking && blocked != null) TextButton(onClick = {
+                    if (blocked) setBlocked(false) else confirmBlock = true
                 }) {
                     Text(
                         stringResource(if (blocked) Res.string.ci_unblock else Res.string.ci_block),
@@ -342,14 +360,7 @@ fun UserProfileSheet(
             confirmButton = {
                 TextButton(onClick = {
                     confirmBlock = false
-                    scope.launch {
-                        try {
-                            app.core.get().block(chat.accountId, userId, true)
-                            reload++
-                        } catch (e: CoreException) {
-                            toast(e.userMessage())
-                        }
-                    }
+                    setBlocked(true)
                 }) { Text(stringResource(Res.string.ci_block), color = MaterialTheme.colorScheme.error) }
             },
             dismissButton = { TextButton(onClick = { confirmBlock = false }) { Text(stringResource(Res.string.action_cancel)) } },

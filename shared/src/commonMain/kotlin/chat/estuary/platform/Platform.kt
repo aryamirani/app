@@ -15,6 +15,7 @@ import org.jetbrains.compose.resources.getPluralString
 import org.jetbrains.compose.resources.getString
 import chat.estuary.ui.common.UiText
 import chat.estuary.ui.common.asUiText
+import chat.estuary.ui.common.plus
 import chat.estuary.ui.common.with
 import org.jetbrains.compose.resources.StringResource
 
@@ -68,6 +69,12 @@ interface Platform {
 
     /** A short message over the app: Android's toast, a toast-like bubble on the desktop. */
     fun toast(text: UiText, long: Boolean = false)
+
+    /**
+     * Something the user did that didn't work after all, maybe after they left the app: a toast,
+     * or a notification once the app isn't in front (Android).
+     */
+    fun tellFailed(title: UiText, reason: UiText) = toast(title + ": " + reason, long = true)
 
     /**
      * Puts [text] on the clipboard. [label]: what it is, for systems that show it. [sensitive]

@@ -81,7 +81,9 @@ import chat.estuary.ui.common.InitialsAvatar
 import chat.estuary.ui.home.AccountFilterChip
 import chat.estuary.ui.common.LoadMoreEffect
 import chat.estuary.ui.common.coreViewModel
+import chat.estuary.ui.inbox.ChatFlag
 import chat.estuary.ui.inbox.ChatRow
+import chat.estuary.ui.inbox.setFlag
 import chat.estuary.ui.inbox.EmptyState
 import chat.estuary.ui.inbox.SectionHeader
 import chat.estuary.ui.inbox.SpaceGroupingMenuItem
@@ -89,7 +91,6 @@ import chat.estuary.ui.inbox.SwipeActionsRow
 import chat.estuary.ui.inbox.availableFor
 import chat.estuary.ui.inbox.rememberPinWithLimit
 import chat.estuary.ui.inbox.runSwipeAction
-import chat.estuary.ui.search.changeChat
 import org.jetbrains.compose.resources.pluralStringResource
 import org.jetbrains.compose.resources.stringResource
 
@@ -466,7 +467,7 @@ fun SpaceScreen(
                 LoadMoreEffect(listState, enabled = state.hasMore, itemCount = chats.size, onLoadMore = viewModel::loadMore)
                 val app = LocalApp.current
                 val prefs by app.prefs.prefs.collectAsStateWithLifecycle()
-                val pin = rememberPinWithLimit { c, on -> changeChat(app) { setFavourite(c.chat, on) } }
+                val pin = rememberPinWithLimit { c, on -> app.setFlag(c.chat, ChatFlag.Favourite, on) }
                 LazyColumn(
                     state = listState,
                     contentPadding = PaddingValues(
@@ -503,7 +504,6 @@ fun SpaceScreen(
                                         chat,
                                         action,
                                         onSetFavourite = pin,
-                                        onSetLowPriority = { c, on -> changeChat(app) { setLowPriority(c.chat, on) } },
                                     )
                                 },
                             ) {

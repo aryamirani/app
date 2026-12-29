@@ -4,6 +4,8 @@
     <string name="action_back">Back</string>
     <string name="action_cancel">Cancel</string>
     <string name="action_continue">Continue</string>
+    <string name="setting_saving">Saving…</string>
+    <string name="change_failed">Couldn't save a change</string>
     <string name="network_matrix">Matrix</string>
     <string name="network_whatsapp">WhatsApp</string>
     <string name="date_today">Today</string>
@@ -141,6 +143,7 @@
     <string name="privacy_typing_hint">Let others see when you're typing</string>
     <string name="privacy_previews_encrypted">Link previews in encrypted rooms</string>
     <string name="privacy_previews_encrypted_hint">Previews are made by your homeserver, which then sees the link (all Matrix accounts)</string>
+    <string name="privacy_unchecked">Couldn't check your privacy settings, so not all of them show here. %1$s</string>
     <string name="privacy_blocked_none">Nobody</string>
     <string name="privacy_except_search">Search contacts</string>
     <string name="location_live">Or share it live (updates while you move)</string>

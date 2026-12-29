@@ -6,9 +6,9 @@ import androidx.compose.material3.MaterialTheme
 import androidx.compose.material3.Text
 import androidx.compose.material3.TextButton
 import androidx.compose.runtime.Composable
+import androidx.compose.runtime.LaunchedEffect
 import androidx.compose.runtime.getValue
 import androidx.compose.runtime.mutableStateOf
-import androidx.compose.runtime.produceState
 import androidx.compose.runtime.remember
 import androidx.compose.runtime.setValue
 import chat.estuary.app.LocalApp
@@ -30,9 +30,10 @@ import org.jetbrains.compose.resources.stringResource
 @Composable
 fun SenderPriorityRow(chat: ChatRef, onMoved: () -> Unit = {}) {
     val app = LocalApp.current
-    var changes by remember(chat) { mutableStateOf(0) }
-    val senders by produceState<EmailSenders?>(null, chat, changes) {
-        value = try {
+    var senders by remember(chat) { mutableStateOf<EmailSenders?>(null) }
+    var saving by remember(chat) { mutableStateOf(false) }
+    LaunchedEffect(chat) {
+        senders = try {
             app.core.get().emailSenders(chat)
         } catch (_: CoreException) {
             null
@@ -44,17 +45,22 @@ fun SenderPriorityRow(chat: ChatRef, onMoved: () -> Unit = {}) {
         painterIcon = Res.drawable.ic_forward,
         title = stringResource(if (low) Res.string.email_senders_low else Res.string.email_senders_kept),
         subtitle = stringResource(if (low) Res.string.email_senders_low_hint else Res.string.email_senders_kept_hint),
+        saving = saving,
     ) {
+        saving = true
         app.appScope.launch {
             try {
-                app.core.get().setEmailSendersLowPriority(chat.accountId, now.people.map { it.address }, low)
+                val core = app.core.get()
+                core.setEmailSendersLowPriority(chat.accountId, now.people.map { it.address }, low)
                 app.platform.toast(
                     if (low) Res.string.email_senders_low_done else Res.string.email_senders_kept_done,
                     now.people.joinToString(", ") { it.shownName },
                 )
-                changes++
+                senders = core.emailSenders(chat)
             } catch (e: CoreException) {
                 app.platform.toast(e.userMessage(), long = true)
+            } finally {
+                saving = false
             }
         }
         onMoved()

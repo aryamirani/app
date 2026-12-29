@@ -57,6 +57,8 @@ import chat.estuary.core.JoinRule
 import chat.estuary.core.PowerLevels
 import chat.estuary.core.ServerAcl
 import chat.estuary.core.spacesFlow
+import chat.estuary.ui.common.SavingRing
+import chat.estuary.ui.common.dimmedWhile
 import kotlinx.coroutines.flow.first
 import org.jetbrains.compose.resources.stringResource
 
@@ -168,8 +170,9 @@ fun PermissionsScreen(chat: ChatRef, onBack: () -> Unit, modifier: Modifier = Mo
                         permissions.forEach { p ->
                             val level = levels.effective(p)
                             // You can't change what you couldn't do, nor set more than your own level.
-                            val editable = details.can.changeRoles && level <= details.ownLevel && !state.busy
-                            LevelRow(stringResource(p.label), level, editable, details.ownLevel,
+                            val editable = details.can.changeRoles && level <= details.ownLevel
+                            val saving = state.saving.any { it is InfoChange.Setting && (it.change as? ChatChange.PowerRequirement)?.key == p.key }
+                            LevelRow(stringResource(p.label), level, editable, saving, details.ownLevel,
                                 onPick = { viewModel.change(ChatChange.PowerRequirement(p.key, it)) },
                                 onCustom = { custom = p })
                         }
@@ -206,11 +209,11 @@ fun PermissionsScreen(chat: ChatRef, onBack: () -> Unit, modifier: Modifier = Mo
 }
 
 @Composable
-private fun LevelRow(title: String, level: Long, editable: Boolean, ownLevel: Long, onPick: (Long) -> Unit, onCustom: () -> Unit) {
+private fun LevelRow(title: String, level: Long, editable: Boolean, saving: Boolean, ownLevel: Long, onPick: (Long) -> Unit, onCustom: () -> Unit) {
     var open by remember { mutableStateOf(false) }
     val colors = MaterialTheme.colorScheme
     Row(verticalAlignment = Alignment.CenterVertically, modifier = Modifier.fillMaxWidth().padding(horizontal = 16.dp, vertical = 8.dp)) {
-        Text(title, style = MaterialTheme.typography.bodyLarge, modifier = Modifier.weight(1f))
+        Text(title, style = MaterialTheme.typography.bodyLarge, modifier = Modifier.weight(1f).dimmedWhile(saving))
         Box {
             Surface(
                 shape = RoundedCornerShape(14.dp),
@@ -219,11 +222,16 @@ private fun LevelRow(title: String, level: Long, editable: Boolean, ownLevel: Lo
                     level >= 50 -> colors.secondaryContainer
                     else -> colors.surfaceContainerHighest
                 },
-                onClick = { if (editable) open = true },
+                onClick = { if (editable && !saving) open = true },
             ) {
                 Row(verticalAlignment = Alignment.CenterVertically, modifier = Modifier.padding(start = 12.dp, end = 4.dp, top = 6.dp, bottom = 6.dp)) {
-                    Text(levelLabel(level), style = MaterialTheme.typography.labelLarge)
-                    Icon(Icons.Default.ArrowDropDown, null, tint = if (editable) colors.onSurface else colors.outline)
+                    Text(levelLabel(level), style = MaterialTheme.typography.labelLarge, modifier = Modifier.dimmedWhile(saving))
+                    // (As big as the arrow it stands in for.)
+                    if (saving) {
+                        SavingRing(Modifier.padding(4.dp), size = 16.dp)
+                    } else {
+                        Icon(Icons.Default.ArrowDropDown, null, tint = if (editable) colors.onSurface else colors.outline)
+                    }
                 }
             }
             DropdownMenu(expanded = open, onDismissRequest = { open = false }) {
@@ -281,29 +289,34 @@ fun AccessScreen(chat: ChatRef, onBack: () -> Unit, modifier: Modifier = Modifie
             Box(Modifier.fillMaxSize().padding(padding), contentAlignment = Alignment.Center) { CircularProgressIndicator() }
             return@Scaffold
         }
-        val busy = state.busy
         LazyColumn(contentPadding = PaddingValues(bottom = 24.dp), modifier = Modifier.padding(padding)) {
             item {
                 Card(stringResource(Res.string.access_history)) {
+                    val enabled = details.can.changeHistory && !state.saves<ChatChange.HistoryVisibility>()
                     listOf(
                         HistoryVisibility.INVITED to Res.string.access_history_invited,
                         HistoryVisibility.JOINED to Res.string.access_history_joined,
                         HistoryVisibility.SHARED to Res.string.access_history_shared,
                         HistoryVisibility.WORLD_READABLE to Res.string.access_history_everyone,
                     ).forEach { (value, label) ->
-                        RadioRow(stringResource(label), details.historyVisibility == value, details.can.changeHistory && !busy) {
-                            viewModel.change(ChatChange.HistoryVisibility(value))
-                        }
+                        val change = ChatChange.HistoryVisibility(value)
+                        RadioRow(stringResource(label), details.historyVisibility == value, enabled, state.saves(change)) { viewModel.change(change) }
                     }
                 }
             }
             item {
                 Card(stringResource(Res.string.access_join)) {
                     val rule = details.joinRule
-                    val enabled = details.can.changeJoinRule && !busy
-                    RadioRow(stringResource(Res.string.access_join_public), rule is JoinRule.Public, enabled) { viewModel.change(ChatChange.JoinRule(JoinRule.Public)) }
-                    RadioRow(stringResource(Res.string.access_join_knock), rule is JoinRule.Knock, enabled) { viewModel.change(ChatChange.JoinRule(JoinRule.Knock)) }
-                    RadioRow(stringResource(Res.string.access_join_invite), rule is JoinRule.Invite || rule == null, enabled) { viewModel.change(ChatChange.JoinRule(JoinRule.Invite)) }
+                    val enabled = details.can.changeJoinRule && !state.saves<ChatChange.JoinRule>()
+
+                    @Composable
+                    fun RuleRow(title: String, selected: Boolean, pick: JoinRule) {
+                        val change = ChatChange.JoinRule(pick)
+                        RadioRow(title, selected, enabled, state.saves(change)) { viewModel.change(change) }
+                    }
+                    RuleRow(stringResource(Res.string.access_join_public), rule is JoinRule.Public, JoinRule.Public)
+                    RuleRow(stringResource(Res.string.access_join_knock), rule is JoinRule.Knock, JoinRule.Knock)
+                    RuleRow(stringResource(Res.string.access_join_invite), rule is JoinRule.Invite || rule == null, JoinRule.Invite)
                     val ruleSpaces = when (rule) {
                         is JoinRule.Restricted -> rule.spaces
                         is JoinRule.KnockRestricted -> rule.spaces
@@ -311,27 +324,28 @@ fun AccessScreen(chat: ChatRef, onBack: () -> Unit, modifier: Modifier = Modifie
                     }
                     val spaces = (parents + ruleSpaces.filter { id -> parents.none { it.first == id } }.map { it to it }).distinctBy { it.first }
                     spaces.forEach { (id, name) ->
-                        RadioRow(stringResource(Res.string.access_join_space, name), rule is JoinRule.Restricted && id in rule.spaces, enabled) {
-                            viewModel.change(ChatChange.JoinRule(JoinRule.Restricted(listOf(id))))
-                        }
-                        RadioRow(stringResource(Res.string.access_join_space_knock, name), rule is JoinRule.KnockRestricted && id in rule.spaces, enabled) {
-                            viewModel.change(ChatChange.JoinRule(JoinRule.KnockRestricted(listOf(id))))
-                        }
+                        RuleRow(stringResource(Res.string.access_join_space, name), rule is JoinRule.Restricted && id in rule.spaces, JoinRule.Restricted(listOf(id)))
+                        RuleRow(
+                            stringResource(Res.string.access_join_space_knock, name),
+                            rule is JoinRule.KnockRestricted && id in rule.spaces,
+                            JoinRule.KnockRestricted(listOf(id)),
+                        )
                     }
                 }
             }
             item {
                 Card(stringResource(Res.string.access_more)) {
-                    SwitchRow(stringResource(Res.string.access_guests), stringResource(Res.string.access_guests_hint), details.guestAccess == true, details.can.changeGuestAccess && !busy) {
+                    SwitchRow(stringResource(Res.string.access_guests), stringResource(Res.string.access_guests_hint), details.guestAccess == true, details.can.changeGuestAccess, state.saves<ChatChange.GuestAccess>()) {
                         viewModel.change(ChatChange.GuestAccess(it))
                     }
-                    SwitchRow(stringResource(Res.string.access_directory), stringResource(Res.string.access_directory_hint), details.inDirectory == true, details.can.changeAliases && details.inDirectory != null && !busy) {
+                    SwitchRow(stringResource(Res.string.access_directory), stringResource(Res.string.access_directory_hint), details.inDirectory == true, details.can.changeAliases && details.inDirectory != null, state.saves<ChatChange.Directory>()) {
                         viewModel.change(ChatChange.Directory(it))
                     }
                     InfoRow(
                         title = stringResource(Res.string.access_address),
                         subtitle = details.canonicalAlias ?: stringResource(Res.string.access_address_none),
                         enabled = details.can.changeAliases,
+                        saving = state.saves<ChatChange.CanonicalAlias>(),
                     ) { editAlias = true }
                     if (details.altAliases.isNotEmpty()) {
                         InfoRow(title = stringResource(Res.string.access_other_addresses), subtitle = details.altAliases.joinToString("\n"))
@@ -340,6 +354,7 @@ fun AccessScreen(chat: ChatRef, onBack: () -> Unit, modifier: Modifier = Modifie
                         title = stringResource(Res.string.access_acl),
                         subtitle = stringResource(Res.string.access_acl_hint),
                         enabled = details.can.changeServerAcl,
+                        saving = state.saves<ChatChange.ServerAcl>(),
                     ) { editAcl = true }
                 }
             }
@@ -353,6 +368,7 @@ fun AccessScreen(chat: ChatRef, onBack: () -> Unit, modifier: Modifier = Modifie
                         title = stringResource(Res.string.access_version),
                         subtitle = details.roomVersion ?: "?",
                         enabled = details.can.upgrade,
+                        saving = state.saves<ChatChange.Upgrade>(),
                     ) { upgrading = true }
                 }
             }
@@ -379,14 +395,15 @@ fun AccessScreen(chat: ChatRef, onBack: () -> Unit, modifier: Modifier = Modifie
     }
 }
 
+/** One of a setting's choices; [saving]: it was picked, and the one [selected] holds until that's saved. */
 @Composable
-private fun RadioRow(title: String, selected: Boolean, enabled: Boolean, onClick: () -> Unit) {
+private fun RadioRow(title: String, selected: Boolean, enabled: Boolean, saving: Boolean, onClick: () -> Unit) {
     Row(
         verticalAlignment = Alignment.CenterVertically,
         modifier = Modifier.fillMaxWidth().clickable(enabled = enabled && !selected, onClick = onClick).padding(horizontal = 12.dp, vertical = 4.dp),
     ) {
-        RadioButton(selected = selected, onClick = null, enabled = enabled)
-        Text(title, style = MaterialTheme.typography.bodyLarge, modifier = Modifier.padding(start = 12.dp))
+        if (saving) SavingRing() else RadioButton(selected = selected, onClick = null, enabled = enabled)
+        Text(title, style = MaterialTheme.typography.bodyLarge, modifier = Modifier.padding(start = 12.dp).dimmedWhile(saving))
     }
 }
 

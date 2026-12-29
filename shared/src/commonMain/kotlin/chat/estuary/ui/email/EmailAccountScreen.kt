@@ -65,8 +65,9 @@ fun EmailAccountScreen(accountId: String, onBack: () -> Unit, onSignIn: () -> Un
     LaunchedEffect(accountId, reload) {
         try {
             val read = app.core.get().emailAccountSettings(accountId)
+            // What the user typed meanwhile stays.
+            if (name == account?.senderName.orEmpty()) name = read.senderName.orEmpty()
             account = read
-            name = read.senderName.orEmpty()
         } catch (e: CoreException) {
             snackbar.showSnackbar(e.userMessage())
         }
@@ -76,12 +77,13 @@ fun EmailAccountScreen(accountId: String, onBack: () -> Unit, onSignIn: () -> Un
         scope.launch {
             val said = try {
                 action()
+                account = app.core.get().emailAccountSettings(accountId)
                 getString(Res.string.email_saved)
             } catch (e: CoreException) {
+                reload++
                 e.userMessage()
             }
             busy = false
-            reload++
             snackbar.showSnackbar(said)
         }
     }

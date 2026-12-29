@@ -21,6 +21,7 @@ import androidx.core.graphics.drawable.IconCompat
 import androidx.core.content.ContextCompat
 import androidx.core.content.LocusIdCompat
 import chat.estuary.EstuaryApplication
+import chat.estuary.MainActivity
 import chat.estuary.R
 import chat.estuary.core.MessageBody
 import chat.estuary.resources.Res
@@ -67,7 +68,12 @@ class ChatNotifier(private val context: Context) : ChatNotifications<IconCompat>
             description = context.getString(R.string.notification_channel_connection_description)
             setShowBadge(false)
         }
-        platform.createNotificationChannels(listOf(messages, connection))
+        val problems = NotificationChannel(
+            CHANNEL_PROBLEMS,
+            context.getString(R.string.notification_channel_problems),
+            NotificationManager.IMPORTANCE_DEFAULT,
+        )
+        platform.createNotificationChannels(listOf(messages, connection, problems))
     }
 
     /** Profile pictures for notifications and bubbles. */
@@ -296,6 +302,24 @@ class ChatNotifier(private val context: Context) : ChatNotifications<IconCompat>
         notify(target.key) { notification }
     }
 
+    /** Something that couldn't be done in the background (saving a setting); `false` when notifications are off. */
+    fun notifyProblem(title: String, text: String): Boolean {
+        if (!manager.areNotificationsEnabled()) return false
+        notify(PROBLEM_TAG) {
+            NotificationCompat.Builder(context, CHANNEL_PROBLEMS)
+                .setSmallIcon(R.drawable.ic_notification)
+                .setContentTitle(title)
+                .setContentText(text)
+                .setStyle(NotificationCompat.BigTextStyle().bigText(text))
+                .setAutoCancel(true)
+                .setContentIntent(
+                    PendingIntent.getActivity(context, 0, Intent(context, MainActivity::class.java), PendingIntent.FLAG_IMMUTABLE),
+                )
+                .build()
+        }
+        return true
+    }
+
     private inline fun notify(tag: String, notification: () -> Notification) {
         try {
             manager.notify(tag, NOTIFICATION_ID, notification())
@@ -354,6 +378,8 @@ class ChatNotifier(private val context: Context) : ChatNotifications<IconCompat>
         /** The foreground service's ongoing notification. */
         const val CHANNEL_CONNECTION = "connection"
         private const val CHANNEL_MESSAGES = "messages"
+        private const val CHANNEL_PROBLEMS = "problems"
+        private const val PROBLEM_TAG = "problem"
         private const val NOTIFICATION_ID = 1
         private const val SELF_KEY = "self"
         /** The person key of lines written by Estuary itself. */

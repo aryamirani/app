@@ -61,6 +61,9 @@ import chat.estuary.core.NetworkKind
 import chat.estuary.core.PackImage
 import chat.estuary.core.userMessage
 import chat.estuary.ui.common.AppPopup
+import chat.estuary.ui.common.SavingSwitch
+import chat.estuary.ui.common.ServerChanges
+import chat.estuary.ui.common.save
 import chat.estuary.ui.create.AccountPicker
 import chat.estuary.ui.timeline.PackImagePicture
 import chat.estuary.ui.timeline.addPackImageFromUri
@@ -130,6 +133,9 @@ fun RoomPackPopup(chat: ChatRef, onDismiss: () -> Unit) {
     }
 }
 
+/** "Use in every chat", by room. */
+private val packChanges = ServerChanges<ChatRef, Boolean>()
+
 /**
  * The pictures of a pack (the user's own, `roomId` `null`, or a room's), with adding, renaming
  * and removing where the user may; a room's has "use in every chat".
@@ -191,11 +197,17 @@ fun PackEditor(accountId: String, roomId: String?, modifier: Modifier = Modifier
                 }
                 if (roomId != null) {
                     Row(verticalAlignment = Alignment.CenterVertically, modifier = Modifier.fillMaxWidth()) {
+                        val room = ChatRef(accountId, NetworkKind.MATRIX, roomId)
                         Text(stringResource(Res.string.packs_use_everywhere), modifier = Modifier.weight(1f))
-                        Switch(
+                        SavingSwitch(
                             checked = current.usedEverywhere,
                             enabled = !busy && current.pack.images.isNotEmpty(),
-                            onCheckedChange = { on -> run { app.core.get().matrixImagePackUseEverywhere(accountId, roomId, on) } },
+                            saving = packChanges[room].saving.isNotEmpty(),
+                            onCheckedChange = { on ->
+                                app.save(packChanges, room, on, settle = { pack = matrixImagePack(accountId, roomId) }) {
+                                    matrixImagePackUseEverywhere(accountId, roomId, on)
+                                }
+                            },
                         )
                     }
                 }

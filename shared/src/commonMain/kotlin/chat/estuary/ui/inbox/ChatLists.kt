@@ -40,7 +40,11 @@ import chat.estuary.core.CoreException
 import chat.estuary.core.userMessage
 import chat.estuary.resources.*
 import chat.estuary.ui.common.AppPopup
+import chat.estuary.ui.common.SavingRing
+import chat.estuary.ui.common.ServerChanges
 import chat.estuary.ui.common.SheetDialog
+import chat.estuary.ui.common.dimmedWhile
+import chat.estuary.ui.common.save
 import kotlinx.coroutines.flow.MutableSharedFlow
 import kotlinx.coroutines.flow.SharedFlow
 import kotlinx.coroutines.flow.asSharedFlow
@@ -174,6 +178,10 @@ fun AddToListOption(chat: ChatSummary) {
     if (open) AddToListSheet(chat.chat, onDismiss = { open = false })
 }
 
+private data class ListChange(val listId: String, val inIt: Boolean)
+
+private val listChanges = ServerChanges<ChatRef, ListChange>()
+
 /** Tick the lists a chat is in; or make a new one with it. */
 @Composable
 private fun AddToListSheet(chat: ChatRef, onDismiss: () -> Unit) {
@@ -210,25 +218,28 @@ private fun AddToListSheet(chat: ChatRef, onDismiss: () -> Unit) {
                 )
                 else -> shown.forEach { list ->
                     val inIt = chat.id in list.chatIds
+                    val saving = listChanges[chat].saving.any { it.listId == list.id }
                     val toggle: () -> Unit = {
-                        scope.launch {
-                            try {
-                                app.core.get().setInChatList(chat, list.id, !inIt)
+                        app.save(
+                            listChanges,
+                            chat,
+                            ListChange(list.id, !inIt),
+                            settle = {
                                 // At once here; the Chats tab reads them again.
                                 lists = lists?.map {
                                     if (it.id != list.id) it else it.copy(chatIds = if (inIt) it.chatIds - chat.id else it.chatIds + chat.id)
                                 }
                                 ChatListChanges.changed()
-                            } catch (e: CoreException) {
-                                fail(e)
-                            }
-                        }
+                            },
+                        ) { setInChatList(chat, list.id, !inIt) }
                     }
                     ListItem(
-                        trailingContent = { Checkbox(checked = inIt, onCheckedChange = { toggle() }) },
+                        trailingContent = {
+                            if (saving) SavingRing(Modifier.padding(14.dp)) else Checkbox(checked = inIt, onCheckedChange = { toggle() })
+                        },
                         colors = ListItemDefaults.colors(containerColor = Color.Transparent),
-                        modifier = Modifier.clickable { toggle() },
-                    ) { Text(list.name) }
+                        modifier = Modifier.clickable(enabled = !saving) { toggle() },
+                    ) { Text(list.name, modifier = Modifier.dimmedWhile(saving)) }
                 }
             }
             ListItem(

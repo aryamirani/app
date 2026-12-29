@@ -236,26 +236,6 @@ class InboxViewModel(private val holder: CoreHolder, favouritesFirst: Flow<Boole
         limit.value = PAGE_SIZE
     }
 
-    /** Favourite (Matrix tag / WhatsApp pin) on or off. */
-    fun setFavourite(chat: ChatSummary, favourite: Boolean) = launchAction {
-        holder.get().setFavourite(chat.chat, favourite)
-    }
-
-    /** Low priority (Matrix tag / archive on WhatsApp and in a mailbox) on or off. */
-    fun setLowPriority(chat: ChatSummary, low: Boolean) = launchAction {
-        holder.get().setLowPriority(chat.chat, low)
-    }
-
-    private fun launchAction(action: suspend () -> Unit) {
-        viewModelScope.launch {
-            try {
-                action()
-            } catch (e: CoreException) {
-                _messages.send(e.userMessage())
-            }
-        }
-    }
-
     /** Loads the next page, once the current one has arrived. */
     fun loadMore() {
         val loaded = state.value.chats?.size ?: return

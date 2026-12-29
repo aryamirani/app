@@ -1,6 +1,9 @@
 package chat.estuary.ui.media
 
 import androidx.compose.foundation.focusable
+import androidx.compose.foundation.hoverable
+import androidx.compose.foundation.interaction.MutableInteractionSource
+import androidx.compose.foundation.interaction.collectIsHoveredAsState
 import androidx.compose.ui.focus.FocusRequester
 import androidx.compose.ui.focus.focusRequester
 import androidx.compose.ui.input.key.Key
@@ -61,6 +64,9 @@ import androidx.compose.ui.draw.drawBehind
 import androidx.compose.ui.graphics.Color
 import androidx.compose.ui.graphics.graphicsLayer
 import androidx.compose.ui.input.pointer.pointerInput
+import androidx.compose.ui.input.pointer.PointerEventPass
+import androidx.compose.ui.input.pointer.PointerEventType
+import androidx.compose.ui.input.pointer.PointerType
 import androidx.compose.ui.layout.ContentScale
 import androidx.compose.ui.layout.onSizeChanged
 import androidx.compose.ui.platform.LocalDensity
@@ -73,6 +79,7 @@ import chat.estuary.core.ChatRef
 import chat.estuary.core.TimelineEvent
 import chat.estuary.ui.common.formatDateDivider
 import chat.estuary.ui.common.formatTime
+import kotlinx.coroutines.delay
 import kotlinx.coroutines.launch
 import org.jetbrains.compose.resources.painterResource
 import org.jetbrains.compose.resources.stringResource
@@ -84,8 +91,8 @@ import org.jetbrains.compose.resources.stringResource
  * (stickers, messages still being sent) are shown on their own. With [actions] (a chat's timeline
  * behind it) the message on screen can be replied to, reacted to and forwarded from here.
  *
- * A tap on the picture or video hides the bars (and the system's) so it has the whole screen, and
- * brings them back; dragging the picture up or down closes it.
+ * On touch screens a tap toggles the bars. With a mouse, pointer activity brings them back and
+ * they hide after an idle period. Dragging the picture up or down closes it.
  */
 @Composable
 fun MediaViewer(
@@ -135,8 +142,19 @@ fun MediaPagerViewer(start: ViewerPage, chat: ChatRef?, onDismiss: () -> Unit, a
     }
     // Downloaded files of the composed pages, for share and save.
     val files = remember(media) { mutableStateMapOf<String, String>() }
-    // The bars (the viewer's and the system's): a tap on the picture or video hides or shows them.
+    val mouseAndKeyboard = app.platform.mouseAndKeyboard
     var chrome by remember { mutableStateOf(true) }
+    var activity by remember { mutableIntStateOf(0) }
+    val topBar = remember { MutableInteractionSource() }
+    val bottomBar = remember { MutableInteractionSource() }
+    val hoveringTop by topBar.collectIsHoveredAsState()
+    val hoveringBottom by bottomBar.collectIsHoveredAsState()
+    LaunchedEffect(mouseAndKeyboard, activity, hoveringTop, hoveringBottom) {
+        if (mouseAndKeyboard && !hoveringTop && !hoveringBottom) {
+            delay(CHROME_IDLE_MS)
+            chrome = false
+        }
+    }
     // How far a picture is dragged away to close (0 to 1): the black and the bars fade with it.
     // Read only when drawing, so dragging doesn't recompose the viewer.
     val dismissing = remember { mutableFloatStateOf(0f) }
@@ -153,11 +171,28 @@ fun MediaPagerViewer(start: ViewerPage, chat: ChatRef?, onDismiss: () -> Unit, a
         Box(
             Modifier
                 .fillMaxSize()
+                .then(if (mouseAndKeyboard) Modifier.pointerInput(Unit) {
+                    awaitPointerEventScope {
+                        while (true) {
+                            val event = awaitPointerEvent(PointerEventPass.Initial)
+                            if ((event.type == PointerEventType.Enter || event.type == PointerEventType.Move ||
+                                    event.type == PointerEventType.Press) && event.changes.any { it.type == PointerType.Mouse }
+                            ) {
+                                chrome = true
+                                activity++
+                            }
+                        }
+                    }
+                } else Modifier)
                 .drawBehind { drawRect(Color.Black, alpha = 1f - dismissing.floatValue) }
                 .focusRequester(keys)
                 .focusable()
                 .onKeyEvent { event ->
                     if (event.type != KeyEventType.KeyDown) return@onKeyEvent false
+                    if (mouseAndKeyboard) {
+                        chrome = true
+                        activity++
+                    }
                     when (event.key) {
                         // The newest is page 0, on the right: older ones are to the left.
                         Key.DirectionLeft, Key.DirectionRight -> {
@@ -193,9 +228,8 @@ fun MediaPagerViewer(start: ViewerPage, chat: ChatRef?, onDismiss: () -> Unit, a
                         active = page.key == activeKey,
                         keyZoom = keyZoom,
                         files = files,
-                        onTap = { chrome = !chrome },
-                        // A video's controls and the viewer's bars come and go together.
-                        onControls = { shown -> if (page.key == activeKey) chrome = shown },
+                        onTap = { if (!mouseAndKeyboard) chrome = !chrome },
+                        onControls = { shown -> if (!mouseAndKeyboard && page.key == activeKey) chrome = shown },
                         onDismiss = onDismiss,
                         onDismissProgress = { dismissing.floatValue = it },
                         bottomInset = if (withBar) with(density) { bottomBarHeight.toDp() } else 0.dp,
@@ -208,7 +242,7 @@ fun MediaPagerViewer(start: ViewerPage, chat: ChatRef?, onDismiss: () -> Unit, a
                 visible = chrome,
                 enter = fadeIn(),
                 exit = fadeOut(),
-                modifier = Modifier.align(Alignment.TopCenter).then(fade),
+                modifier = Modifier.align(Alignment.TopCenter).then(fade).hoverable(topBar, enabled = mouseAndKeyboard),
             ) {
                 ViewerTopBar(current, files[current.key], onDismiss)
             }
@@ -218,7 +252,7 @@ fun MediaPagerViewer(start: ViewerPage, chat: ChatRef?, onDismiss: () -> Unit, a
                     visible = chrome,
                     enter = fadeIn(),
                     exit = fadeOut(),
-                    modifier = Modifier.align(Alignment.BottomCenter).then(fade),
+                    modifier = Modifier.align(Alignment.BottomCenter).then(fade).hoverable(bottomBar, enabled = mouseAndKeyboard),
                 ) {
                     ViewerBottomBar(
                         event,
@@ -378,3 +412,4 @@ private const val MAX_LOADS_IN_A_ROW = 3
 
 /** How much + and − zoom a picture. */
 private const val KEY_ZOOM = 1.5f
+private const val CHROME_IDLE_MS = 2_500L

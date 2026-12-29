@@ -2437,12 +2437,14 @@ private fun CallLogRow(row: TimelineRow.CallLog, onCall: (() -> Unit)?) {
                     modifier = Modifier.size(16.dp),
                 )
                 Spacer(Modifier.width(6.dp))
-                Text(label, style = MaterialTheme.typography.labelLarge, color = color)
+                // Wraps first, so the time keeps its line.
+                Text(label, style = MaterialTheme.typography.labelLarge, color = color, modifier = Modifier.weight(1f, fill = false))
                 Spacer(Modifier.width(8.dp))
                 Text(
                     formatTime(row.timestampMs.toULong()),
                     style = MaterialTheme.typography.labelSmall,
                     color = MaterialTheme.colorScheme.onSurfaceVariant,
+                    maxLines = 1,
                 )
             }
         }

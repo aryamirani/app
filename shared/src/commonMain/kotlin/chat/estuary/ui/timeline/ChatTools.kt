@@ -110,8 +110,6 @@ private object LinkPreviews {
     private const val RETRY_MS = 5 * 60_000L
 }
 
-private val FIRST_URL = Regex("""https?://[^\s<>"]+[^\s<>"'.,;:!?)\]}]""", RegexOption.IGNORE_CASE)
-
 /** App-wide choice: Matrix link previews in encrypted rooms (the homeserver sees the link). */
 object PreviewPrefs {
     private const val PREFS = "privacy"
@@ -129,7 +127,7 @@ object PreviewPrefs {
 fun LinkPreviewCard(event: TimelineEvent, chat: ChatRef) {
     val app = LocalApp.current
     val body = (event.content as? EventContent.Message)?.body as? MessageBody.Text ?: return
-    val url = remember(body.text) { FIRST_URL.find(body.text)?.value } ?: return
+    val url = remember(body.text) { firstWebAddress(body.text) } ?: return
     if (parseMatrixLink(url) != null) return
     val preview by produceState(event.linkPreview ?: LinkPreviews.known(url), url, event.linkPreview) {
         if (event.linkPreview != null || chat.network != NetworkKind.MATRIX) {

@@ -39,8 +39,30 @@ const MAX_PAGE_BYTES: u64 = 8 * 1024 * 1024;
 pub fn first_link(text: &str) -> Option<&str> {
     text.split(|c: char| c.is_whitespace() || c == '<' || c == '>' || c == '"')
         .find(|word| word.starts_with("https://") || word.starts_with("http://"))
-        .map(|word| word.trim_end_matches(['.', ',', ';', ':', '!', '?', ')', ']', '}', '\'']))
+        .map(without_punctuation)
         .filter(|link| link.len() > "https://".len())
+}
+
+/// `word`, which starts with a link, without the punctuation after the link. A closing bracket is
+/// part of it if it closes one opened in it (`…/wiki/Rust_(programming_language)`), as in the app's
+/// `findWebLinks`.
+fn without_punctuation(word: &str) -> &str {
+    let bare = word.trim_end_matches(['.', ',', ';', ':', '!', '?', ')', ']', '}', '\'']);
+    let mut end = bare.len();
+    for (at, closing) in word.char_indices().skip_while(|(at, _)| *at < bare.len()) {
+        let opening = match closing {
+            ')' => '(',
+            ']' => '[',
+            '}' => '{',
+            _ => continue,
+        };
+        let before = &word[..at];
+        if before.matches(opening).count() <= before.matches(closing).count() {
+            break;
+        }
+        end = at + closing.len_utf8();
+    }
+    &word[..end]
 }
 
 /// Fetches `url` and reads its preview; `None` if it isn't an HTML page or has no title.
@@ -181,6 +203,26 @@ mod tests {
             Some("https://example.org/a")
         );
         assert_eq!(first_link("no link"), None);
+        assert_eq!(first_link("https://"), None);
+        let rust = "https://en.wikipedia.org/wiki/Rust_(programming_language)";
+        for text in [
+            rust.to_owned(),
+            format!("see {rust}."),
+            format!("see {rust})?!"),
+        ] {
+            assert_eq!(first_link(&text), Some(rust), "{text}");
+        }
+        for (text, link) in [
+            ("https://example.org/a)", "https://example.org/a"),
+            (
+                "https://example.org/a_(b_(c)))",
+                "https://example.org/a_(b_(c))",
+            ),
+            ("https://example.org/é_(ü)!", "https://example.org/é_(ü)"),
+            ("https://example.org/a_(b", "https://example.org/a_(b"),
+        ] {
+            assert_eq!(first_link(text), Some(link), "{text}");
+        }
     }
 
     #[test]

@@ -31,7 +31,7 @@ use super::{
     mentions::{self, MentionNames},
     messages::{
         MessageRow, MessageStore, PollVoteRow, ReactionRow, ReceiptRow, Status, StoredBody,
-        ThreadRow,
+        StoredReply, ThreadRow,
     },
     person_label,
 };
@@ -1149,6 +1149,9 @@ fn event(
     own: Option<&str>,
     names: &MentionNames,
 ) -> TimelineEvent {
+    // (History doesn't say so.)
+    let quotes_own =
+        |reply: &StoredReply| reply.from_me || (own.is_some() && reply.sender.as_deref() == own);
     let sent = matches!(row.status, Status::Sent | Status::Delivered | Status::Read);
     // Group events and calls are shown, but there is nothing to delete; nor to answer in a
     // scheduled message's placeholder.
@@ -1227,7 +1230,7 @@ fn event(
         in_reply_to: row.reply_to.as_ref().map(|reply| ReplyPreview {
             event_id: reply.id.clone(),
             sender_id: reply.sender.clone(),
-            sender_name: if reply.from_me {
+            sender_name: if quotes_own(reply) {
                 None
             } else {
                 row.reply_sender_name.clone().or_else(|| {
@@ -1237,7 +1240,7 @@ fn event(
                         .map(|sender| person_label(None, sender))
                 })
             },
-            is_own: reply.from_me,
+            is_own: quotes_own(reply),
             content: reply.body.as_ref().map(|body| EventContent::Message {
                 body: mentions::shown_body(body, None, names),
             }),

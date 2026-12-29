@@ -708,24 +708,24 @@ pub(super) async fn own_profile(client: &Client) -> Result<OwnProfile, CoreError
     use matrix_sdk::ruma::api::client::presence::get_presence;
     let account = client.account();
     // The presence status message (servers may have presence off: then there's none).
-    let status = match client.user_id() {
-        Some(user) => client
-            .send(get_presence::v3::Request::new(user.to_owned()))
-            .await
-            .ok()
-            .and_then(|r| r.status_msg)
-            .filter(|s| !s.trim().is_empty()),
-        None => None,
+    let status = async {
+        let request = get_presence::v3::Request::new(client.user_id()?.to_owned());
+        let status = client.send(request).await.ok()?.status_msg;
+        status.filter(|s| !s.trim().is_empty())
     };
+    let avatar = async {
+        match account.get_avatar_url().await {
+            Ok(url) => url,
+            // No answer doesn't mean no picture: the last one known.
+            Err(_) => account.get_cached_avatar_url().await.ok().flatten(),
+        }
+    };
+    // At once: a slow server answers each in its own time.
+    let (name, avatar, about) = tokio::join!(account.get_display_name(), avatar, status);
     Ok(OwnProfile {
-        name: account.get_display_name().await.ok().flatten(),
-        avatar_url: account
-            .get_avatar_url()
-            .await
-            .ok()
-            .flatten()
-            .map(|u| u.to_string()),
-        about: status,
+        name: name.ok().flatten(),
+        avatar_url: avatar.map(|url| url.to_string()),
+        about,
         username: None,
         username_key: None,
     })

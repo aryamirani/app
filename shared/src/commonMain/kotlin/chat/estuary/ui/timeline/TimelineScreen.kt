@@ -1990,6 +1990,8 @@ private fun MessageBubble(
                     contentColor = if (bigEmoji > 0) colors.onSurface else onContainer,
                     modifier = Modifier
                         .widthIn(max = 520.dp)
+                        // Before the click: its highlight has the bubble's corners.
+                        .clip(shape)
                         .combinedClickable(onClick = onPress, onLongClick = if (!touch) null else onHold, onDoubleClick = onDoubleClick),
                 ) {
                     CompositionLocalProvider(LocalMessageGestures provides gestures) {

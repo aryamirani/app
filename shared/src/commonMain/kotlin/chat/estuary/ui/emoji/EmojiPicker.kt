@@ -569,7 +569,8 @@ private fun EmojiCell(
             Box(
                 contentAlignment = Alignment.Center,
                 modifier = Modifier.align(Alignment.BottomEnd).padding(2.dp).size(16.dp)
-                    .background(colors.surfaceContainerHighest, CircleShape)
+                    .clip(CircleShape)
+                    .background(colors.surfaceContainerHighest)
                     .clickable(onClickLabel = versions) { choosing = true },
             ) {
                 Icon(Icons.Default.KeyboardArrowDown, contentDescription = versions, modifier = Modifier.size(14.dp))

@@ -14,6 +14,7 @@ import androidx.compose.foundation.relocation.BringIntoViewRequester
 import androidx.compose.foundation.relocation.bringIntoViewRequester
 import androidx.compose.runtime.LaunchedEffect
 import androidx.compose.runtime.mutableIntStateOf
+import androidx.compose.ui.draw.clip
 import androidx.compose.ui.focus.FocusRequester
 import androidx.compose.ui.focus.focusRequester
 import androidx.compose.ui.focus.onFocusChanged
@@ -629,6 +630,7 @@ fun ReactionChips(reactions: List<ReactionGroup>, accountId: String, onToggle: (
                         border = if (reaction.isOwn) BorderStroke(1.dp, colors.primary) else null,
                         modifier = Modifier
                             .onSecondaryClick(if (desktop) showReactors else null)
+                            .clip(RoundedCornerShape(12.dp))
                             .combinedClickable(
                                 onClick = { onToggle(reaction.key) },
                                 onLongClick = if (!touch) null else showReactors,

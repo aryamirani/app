@@ -7,7 +7,7 @@
 //! of estuary-base's API here.
 
 use estuary_base::api::{
-    OAuthClientConfig, chat_info::*, matrix_account::*, references_extra::*, types::*,
+    OAuthClientConfig, chat_info::*, email::*, matrix_account::*, references_extra::*, types::*,
 };
 
 // api::types
@@ -68,6 +68,7 @@ estuary_base::__uniffi_remote_TypingActivity!();
 estuary_base::__uniffi_remote_PrivacyKey!();
 estuary_base::__uniffi_remote_PrivacyChoice!();
 estuary_base::__uniffi_remote_PrivacySetting!();
+estuary_base::__uniffi_remote_PrivacyContact!();
 estuary_base::__uniffi_remote_UserInfo!();
 estuary_base::__uniffi_remote_WhatsAppInvite!();
 estuary_base::__uniffi_remote_StatusUpdate!();
@@ -144,6 +145,21 @@ estuary_base::__uniffi_remote_IncomingReaction!();
 estuary_base::__uniffi_remote_RemovedMessage!();
 estuary_base::__uniffi_remote_PushTarget!();
 estuary_base::__uniffi_remote_HistoryShare!();
+
+// api::email
+estuary_base::__uniffi_remote_EmailSecurity!();
+estuary_base::__uniffi_remote_EmailServer!();
+estuary_base::__uniffi_remote_EmailProvider!();
+estuary_base::__uniffi_remote_EmailSettings!();
+estuary_base::__uniffi_remote_EmailPerson!();
+estuary_base::__uniffi_remote_EmailRecipients!();
+estuary_base::__uniffi_remote_EmailInfo!();
+estuary_base::__uniffi_remote_EmailQuote!();
+estuary_base::__uniffi_remote_EmailPreview!();
+estuary_base::__uniffi_remote_EmailColors!();
+estuary_base::__uniffi_remote_EmailOriginal!();
+estuary_base::__uniffi_remote_EmailAccountSettings!();
+estuary_base::__uniffi_remote_EmailSenders!();
 
 // api::matrix_account
 estuary_base::__uniffi_remote_UserTrust!();

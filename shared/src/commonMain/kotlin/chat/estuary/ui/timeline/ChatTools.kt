@@ -453,12 +453,14 @@ fun StickerGrid(accountId: String, load: suspend () -> List<ImagePack>, onSend: 
 /** "Reply privately": the group message being answered in a direct chat. */
 /**
  * What a message bubble needs from its chat: the chat, which messages are starred, sender taps, and
- * the way to verifying this device ([onVerifyDevice]; `null` where a chat is on its own).
+ * the way to verifying this device ([onVerifyDevice]; `null` where a chat is on its own) or to a mail
+ * as it was sent ([onOpenOriginal], with its event id).
  */
 class BubbleExtras(
     val chat: ChatRef,
     val starred: Set<String>,
     val onVerifyDevice: (() -> Unit)? = null,
+    val onOpenOriginal: ((String) -> Unit)? = null,
     val onSender: (TimelineEvent) -> Unit,
 )
 

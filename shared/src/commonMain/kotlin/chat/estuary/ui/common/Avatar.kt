@@ -33,6 +33,7 @@ import chat.estuary.core.CoreException
 import chat.estuary.resources.*
 import chat.estuary.ui.theme.LocalAppearance
 import chat.estuary.core.NetworkKind
+import chat.estuary.ui.theme.EmailBlue
 import chat.estuary.ui.theme.WhatsAppGreen
 import chat.estuary.ui.media.rememberAvatarPath
 import chat.estuary.ui.media.avatarVersion
@@ -46,6 +47,7 @@ import androidx.compose.runtime.remember
 import androidx.compose.ui.input.pointer.PointerEventPass
 import androidx.compose.ui.input.pointer.pointerInput
 import chat.estuary.ui.media.AvatarViewer
+import org.jetbrains.compose.resources.StringResource
 import org.jetbrains.compose.resources.stringResource
 
 /**
@@ -207,15 +209,19 @@ fun InitialsAvatar(
 }
 
 /** The network's user-visible name. */
+val NetworkKind.title: StringResource
+    get() = when (this) {
+        NetworkKind.MATRIX -> Res.string.network_matrix
+        NetworkKind.WHATS_APP -> Res.string.network_whatsapp
+        NetworkKind.EMAIL -> Res.string.network_email
+    }
+
 @Composable
-fun networkName(network: NetworkKind): String = when (network) {
-    NetworkKind.MATRIX -> stringResource(Res.string.network_matrix)
-    NetworkKind.WHATS_APP -> stringResource(Res.string.network_whatsapp)
-}
+fun networkName(network: NetworkKind): String = stringResource(network.title)
 
 /**
  * The network's logo on a round badge: WhatsApp's glyph on its green, Matrix's [m] in the theme's
- * strongest contrast. [ring] separates it from an avatar it overlaps.
+ * strongest contrast, an envelope on blue for email. [ring] separates it from an avatar it overlaps.
  */
 @Composable
 fun NetworkBadge(network: NetworkKind, modifier: Modifier = Modifier, ring: Boolean = false, accountColor: Color? = null) {
@@ -223,6 +229,7 @@ fun NetworkBadge(network: NetworkKind, modifier: Modifier = Modifier, ring: Bool
     val (background, glyph, tint, inset) = when (network) {
         NetworkKind.MATRIX -> BadgeStyle(colors.onSurface, Res.drawable.ic_network_matrix, colors.surface, 0.24f)
         NetworkKind.WHATS_APP -> BadgeStyle(WhatsAppGreen, Res.drawable.ic_network_whatsapp, Color.White, 0.18f)
+        NetworkKind.EMAIL -> BadgeStyle(EmailBlue, Res.drawable.ic_network_email, Color.White, 0.22f)
     }
     val border = when {
         // The account's colour, then the separating ring, so it reads against avatar and background.

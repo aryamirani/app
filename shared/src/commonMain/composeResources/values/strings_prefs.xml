@@ -113,6 +113,11 @@
     <string name="app_lock_no_screen_lock_message">App lock uses your phone's screen lock, and your fingerprint or face if you've set them up. Add a PIN, pattern or password in your phone's settings, then turn app lock on.</string>
     <string name="app_lock_open_settings">Open settings</string>
     <!-- Links -->
+    <string name="prefs_links_shown">Highlight links</string>
+    <string name="prefs_links_shown_summary">Which links in messages and events open from a tap. All links includes ones that open other apps and files, so only tap those you trust.</string>
+    <string name="prefs_links_shown_all">All links</string>
+    <string name="prefs_links_shown_web">Only web links</string>
+    <string name="prefs_links_shown_none">None</string>
     <string name="prefs_links_in_app">Open links in the app</string>
     <string name="prefs_links_in_app_summary">Web links open in a tab inside the app instead of your browser app</string>
     <string name="prefs_link_previews">Send link previews</string>
@@ -137,7 +142,7 @@
     <string name="prefs_jump_to_unread_summary">Chats with new messages open where you left off, instead of at the newest message</string>
     <string name="prefs_show_chat_space">Show spaces in the chat list</string>
     <string name="prefs_reaction_notifications">Reactions</string>
-    <string name="prefs_show_chat_space_summary">Chats in a Matrix space or WhatsApp community show which one, like WhatsApp</string>
+    <string name="prefs_show_chat_space_summary">Chats in a Matrix space, WhatsApp community or mailbox folder show which one, like WhatsApp</string>
     <!-- Settings › Storage -->
     <string name="storage_title">Storage</string>
     <string name="storage_settings_summary">See and clear what chats' files take</string>

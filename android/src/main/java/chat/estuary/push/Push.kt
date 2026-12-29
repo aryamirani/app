@@ -81,10 +81,10 @@ object Push {
     /** The UnifiedPush distributors installed (package names). */
     fun distributors(context: Context): List<String> = runCatching { UnifiedPush.getDistributors(context) }.getOrDefault(emptyList())
 
-    /** Whether the always-on connection is needed: WhatsApp, or Matrix without working push. */
+    /** Whether the always-on connection is needed: WhatsApp or email, or Matrix without working push. */
     fun connectionNeeded(accounts: List<Account>): Boolean = when {
-        accounts.any { it.network == NetworkKind.WHATS_APP } -> true
-        accounts.none { it.network == NetworkKind.MATRIX } -> accounts.isNotEmpty()
+        accounts.isEmpty() -> false
+        accounts.any { it.network != NetworkKind.MATRIX } -> true
         else -> !ready.value
     }
 

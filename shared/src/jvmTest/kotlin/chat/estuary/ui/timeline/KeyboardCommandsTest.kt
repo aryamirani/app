@@ -1,5 +1,6 @@
 package chat.estuary.ui.timeline
 
+import chat.estuary.core.NetworkKind
 import org.junit.Assert.assertEquals
 import org.junit.Assert.assertFalse
 import org.junit.Assert.assertNull
@@ -25,42 +26,71 @@ class KeyboardCommandsTest {
 
     @Test
     fun messageCommands() {
-        assertEquals(Slash.Message(MessageCommand.Edit, "", null, 5), parseSlash("/edit", whatsApp = false, mentions = emptyList()))
-        assertEquals(Slash.Message(MessageCommand.Edit, "fixed it", null, 6), parseSlash("/edit fixed it", whatsApp = false, mentions = emptyList()))
-        assertEquals(Slash.Message(MessageCommand.Pin, "", true, 4), parseSlash("/pin", whatsApp = true, mentions = emptyList()))
-        assertEquals(Slash.Message(MessageCommand.Pin, "", false, 6), parseSlash("/unpin", whatsApp = true, mentions = emptyList()))
-        assertEquals(Slash.Message(MessageCommand.Delete, "", null, 7), parseSlash("/delete", whatsApp = false, mentions = emptyList()))
+        assertEquals(Slash.Message(MessageCommand.Edit, "", null, 5), parseSlash("/edit", NetworkKind.MATRIX, emptyList()))
+        assertEquals(Slash.Message(MessageCommand.Edit, "fixed it", null, 6), parseSlash("/edit fixed it", NetworkKind.MATRIX, emptyList()))
+        assertEquals(Slash.Message(MessageCommand.Pin, "", true, 4), parseSlash("/pin", NetworkKind.WHATS_APP, emptyList()))
+        assertEquals(Slash.Message(MessageCommand.Pin, "", false, 6), parseSlash("/unpin", NetworkKind.WHATS_APP, emptyList()))
+        assertEquals(Slash.Message(MessageCommand.Delete, "", null, 7), parseSlash("/delete", NetworkKind.MATRIX, emptyList()))
         // /react: with an emoji it reacts; without, the picker.
-        assertEquals(Slash.Run(SlashAction.React("👍")), parseSlash("/react 👍", whatsApp = false, mentions = emptyList()))
-        assertEquals(Slash.Message(MessageCommand.React, "", null, 6), parseSlash("/react", whatsApp = false, mentions = emptyList()))
+        assertEquals(Slash.Run(SlashAction.React("👍")), parseSlash("/react 👍", NetworkKind.MATRIX, emptyList()))
+        assertEquals(Slash.Message(MessageCommand.React, "", null, 6), parseSlash("/react", NetworkKind.MATRIX, emptyList()))
         // Matrix only: sent as typed on WhatsApp.
-        assertEquals(Slash.None, parseSlash("/link", whatsApp = true, mentions = emptyList()))
-        assertTrue(parseSlash("/link", whatsApp = false, mentions = emptyList()) is Slash.Message)
+        assertEquals(Slash.None, parseSlash("/link", NetworkKind.WHATS_APP, emptyList()))
+        assertTrue(parseSlash("/link", NetworkKind.MATRIX, emptyList()) is Slash.Message)
     }
 
     @Test
     fun chatCommands() {
-        assertEquals(Slash.Run(SlashAction.Attach), parseSlash("/attach", whatsApp = false, mentions = emptyList()))
-        assertEquals(Slash.Run(SlashAction.Mute(true)), parseSlash("/mute", whatsApp = true, mentions = emptyList()))
-        assertEquals(Slash.Run(SlashAction.Mute(false)), parseSlash("/unmute", whatsApp = true, mentions = emptyList()))
-        assertEquals(Slash.Run(SlashAction.MarkUnread), parseSlash("/unread", whatsApp = false, mentions = emptyList()))
-        assertEquals(Slash.Run(SlashAction.Call(video = true)), parseSlash("/video", whatsApp = false, mentions = emptyList()))
-        assertEquals(Slash.Run(SlashAction.SearchChat), parseSlash("/search", whatsApp = false, mentions = emptyList()))
-        assertEquals(Slash.Usage(CommandSpec.Attach), parseSlash("/attach now", whatsApp = false, mentions = emptyList()))
+        assertEquals(Slash.Run(SlashAction.Attach), parseSlash("/attach", NetworkKind.MATRIX, emptyList()))
+        assertEquals(Slash.Run(SlashAction.Mute(true)), parseSlash("/mute", NetworkKind.WHATS_APP, emptyList()))
+        assertEquals(Slash.Run(SlashAction.Mute(false)), parseSlash("/unmute", NetworkKind.WHATS_APP, emptyList()))
+        assertEquals(Slash.Run(SlashAction.MarkUnread), parseSlash("/unread", NetworkKind.MATRIX, emptyList()))
+        assertEquals(Slash.Run(SlashAction.Call(video = true)), parseSlash("/video", NetworkKind.MATRIX, emptyList()))
+        assertEquals(Slash.Run(SlashAction.SearchChat), parseSlash("/search", NetworkKind.MATRIX, emptyList()))
+        assertEquals(Slash.Usage(CommandSpec.Attach), parseSlash("/attach now", NetworkKind.MATRIX, emptyList()))
     }
 
     @Test
     fun suggestions() {
-        // With no message chosen, its commands stay out (but /info, then the chat's).
-        val none = matchingCommands("", whatsApp = false, onMessage = false)
-        assertFalse(none.any { it.message != null && it != CommandSpec.Info })
-        assertTrue(CommandSpec.Info in none)
+        // With no message chosen: what can be done now, /edit (the last one) and /info (the chat's) too.
+        val none = matchingCommands("", NetworkKind.MATRIX, onMessage = false)
+        assertEquals(listOf(CommandSpec.Edit, CommandSpec.Info), none.filter { it.message != null })
+        // Once typing, the rest as well, last.
+        assertEquals(listOf(CommandSpec.Edit), matchingCommands("ed", NetworkKind.MATRIX))
+        assertEquals(listOf(CommandSpec.Pin), matchingCommands("pi", NetworkKind.MATRIX))
+        assertEquals(CommandSpec.Pin, matchingCommands("p", NetworkKind.MATRIX).last())
         // With one, they come first.
-        val chosen = matchingCommands("", whatsApp = false, onMessage = true)
+        val chosen = matchingCommands("", NetworkKind.MATRIX, onMessage = true)
         val firstOther = chosen.indexOfFirst { it.message == null }
         assertTrue(chosen.take(firstOther).all { it.message != null })
         assertTrue(chosen.drop(firstOther).none { it.message != null })
         // "/pi" with a message chosen: /pin.
-        assertEquals(CommandSpec.Pin, matchingCommands("pi", whatsApp = false, onMessage = true).first())
+        assertEquals(CommandSpec.Pin, matchingCommands("p", NetworkKind.MATRIX, onMessage = true).first())
+    }
+
+    @Test
+    fun mailCommands() {
+        val mail = NetworkKind.EMAIL
+        // A name is one command per network.
+        NetworkKind.entries.forEach { network ->
+            val names = CommandSpec.available(network).map { it.command }
+            assertEquals(names.distinct(), names)
+        }
+        assertEquals(listOf(CommandSpec.Forward), matchingCommands("fo", mail))
+        // Deleting is moving it to the bin.
+        assertEquals(Slash.Message(MessageCommand.DeleteForMe, "", null, 7), parseSlash("/delete", mail, emptyList()))
+        assertEquals(Slash.Run(SlashAction.React("👍")), parseSlash("/react 👍", mail, emptyList()))
+        // What it lacks isn't suggested, nor sent by mistake; other text with a "/" is text.
+        assertTrue(matchingCommands("edit", mail).isEmpty())
+        assertEquals(Slash.NotInMail("edit"), parseSlash("/edit fixed it", mail, emptyList()))
+        assertEquals(Slash.NotInMail("promote"), parseSlash("/promote", mail, emptyList()))
+        assertEquals(Slash.None, parseSlash("/etc/hosts", mail, emptyList()))
+        assertTrue(parseSlash("/send /edit fixed it", mail, emptyList()) is Slash.Send)
+    }
+
+    @Test
+    fun commandsThatNeedNothingElse() {
+        listOf(CommandSpec.Edit, CommandSpec.React, CommandSpec.Mute, CommandSpec.Topic).forEach { assertTrue(it.runsAlone) }
+        listOf(CommandSpec.Me, CommandSpec.Invite, CommandSpec.Op).forEach { assertFalse(it.runsAlone) }
     }
 }

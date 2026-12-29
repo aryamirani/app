@@ -39,6 +39,7 @@ import androidx.compose.ui.unit.dp
 import androidx.lifecycle.ViewModel
 import androidx.lifecycle.compose.collectAsStateWithLifecycle
 import androidx.lifecycle.viewModelScope
+import chat.estuary.core.Account
 import chat.estuary.core.ChatSummary
 import chat.estuary.core.CoreException
 import chat.estuary.core.CoreHolder
@@ -46,6 +47,8 @@ import chat.estuary.core.CoreState
 import chat.estuary.core.NetworkKind
 import chat.estuary.core.userMessage
 import chat.estuary.resources.*
+import chat.estuary.ui.email.MailLink
+import chat.estuary.ui.email.mailLink
 import chat.estuary.ui.common.coreViewModel
 import kotlinx.coroutines.channels.Channel
 import kotlinx.coroutines.flow.Flow
@@ -62,6 +65,7 @@ fun networkOfCode(text: String): NetworkKind? {
     return when {
         t.startsWith("https://matrix.to/") || t.startsWith("matrix:") || t.startsWith("@") -> NetworkKind.MATRIX
         t.contains("wa.me/") || t.contains("chat.whatsapp.com/") || t.startsWith("whatsapp://") -> NetworkKind.WHATS_APP
+        t.startsWith("mailto:") -> NetworkKind.EMAIL
         else -> null
     }
 }
@@ -79,7 +83,15 @@ class ScanQrViewModel(private val holder: CoreHolder) : ViewModel() {
     /** The last code acted on, so a code held in view isn't handled again and again. */
     private var last: String? = null
 
-    /** Opens the chat a scanned code points to, on the first account of its network. */
+    private val _mails = Channel<Pair<Account, MailLink>>(Channel.BUFFERED)
+
+    /** Addresses to write a mail to, from an account of the user's. */
+    val mails: Flow<Pair<Account, MailLink>> = _mails.receiveAsFlow()
+
+    /**
+     * Opens the chat a scanned code points to, on the first account of its network. A mail is
+     * written on a screen of its own, where another mailbox can be picked.
+     */
     fun onScanned(text: String, unsupported: String, noAccount: String) {
         if (_busy.value || text == last) return
         last = text
@@ -93,8 +105,11 @@ class ScanQrViewModel(private val holder: CoreHolder) : ViewModel() {
             try {
                 val accounts = (holder.state.value as? CoreState.Running)?.accounts.orEmpty()
                 val account = accounts.firstOrNull { it.network == network }
+                val mail = mailLink(text.trim())
                 if (account == null) {
                     _messages.send(noAccount)
+                } else if (network == NetworkKind.EMAIL) {
+                    if (mail != null) _mails.send(account to mail) else _messages.send(unsupported)
                 } else {
                     _opened.send(holder.get().startChat(account.id, text.trim()))
                 }
@@ -110,11 +125,16 @@ class ScanQrViewModel(private val holder: CoreHolder) : ViewModel() {
 
 /**
  * Scans a QR code with the camera: a matrix.to link (person, room or space), a WhatsApp
- * `wa.me` number or a group invite link, and opens the chat.
+ * `wa.me` number or a group invite link, and opens the chat; or an email address to write to.
  */
 @OptIn(ExperimentalMaterial3Api::class)
 @Composable
-fun ScanQrScreen(onBack: () -> Unit, onOpenChat: (ChatSummary) -> Unit, modifier: Modifier = Modifier) {
+fun ScanQrScreen(
+    onBack: () -> Unit,
+    onOpenChat: (ChatSummary) -> Unit,
+    onNewMail: (Account, MailLink) -> Unit,
+    modifier: Modifier = Modifier,
+) {
     val viewModel = coreViewModel { ScanQrViewModel(it) }
     val busy by viewModel.busy.collectAsStateWithLifecycle()
     val snackbar = remember { SnackbarHostState() }
@@ -122,6 +142,7 @@ fun ScanQrScreen(onBack: () -> Unit, onOpenChat: (ChatSummary) -> Unit, modifier
     val request = rememberPermission(AppPermission.Camera) { granted = it }
     LaunchedEffect(Unit) { if (request.granted) granted = true else request.request() }
     LaunchedEffect(viewModel) { viewModel.opened.collect(onOpenChat) }
+    LaunchedEffect(viewModel) { viewModel.mails.collect { (account, link) -> onNewMail(account, link) } }
     LaunchedEffect(viewModel) { viewModel.messages.collect { snackbar.showSnackbar(it) } }
     val unsupported = stringResource(Res.string.scan_unsupported)
     val noAccount = stringResource(Res.string.scan_no_account)

@@ -75,7 +75,7 @@ internal fun UnsupportedRows(prefs: AppPrefs, store: AppPrefsStore) {
                 Text(pluralStringResource(Res.plurals.prefs_hidden_types_summary, prefs.hiddenEventTypes.size, prefs.hiddenEventTypes.size))
             },
             colors = ListItemDefaults.colors(containerColor = Color.Transparent),
-            modifier = Modifier.clickable { editing = true },
+            modifier = Modifier.foundSetting(stringResource(Res.string.prefs_hidden_types)).clickable { editing = true },
         ) { Text(stringResource(Res.string.prefs_hidden_types)) }
     }
     if (editing) {

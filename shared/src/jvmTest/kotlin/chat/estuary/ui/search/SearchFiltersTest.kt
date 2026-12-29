@@ -19,7 +19,7 @@ class SearchFiltersTest {
 
     private fun SearchFilters.core() = toMessageFilter(today, TimeZone.UTC)
 
-    private fun ms(day: LocalDate) = (day.toEpochDays().toLong() * 86_400_000).toULong()
+    private fun ms(day: LocalDate) = (day.toEpochDays() * 86_400_000).toULong()
 
     @Test
     fun kindsAddUp() {
@@ -39,6 +39,9 @@ class SearchFiltersTest {
             filter,
         )
         assertEquals(MessageFilter(), SearchFilters().core())
+        assertEquals(NetworkKind.EMAIL, of(SearchFilter.WhatsApp, SearchFilter.Email).network)
+        assertTrue(SearchFilter.Events.excludes(SearchFilter.Email) && SearchFilter.Email.excludes(SearchFilter.Events))
+        assertFalse(SearchFilter.Events.excludes(SearchFilter.WhatsApp))
     }
 
     @Test

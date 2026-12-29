@@ -31,6 +31,6 @@ fun SectionTitle(text: String) {
         text,
         style = MaterialTheme.typography.titleSmall,
         color = MaterialTheme.colorScheme.primary,
-        modifier = Modifier.fillMaxWidth().padding(start = 8.dp, top = 12.dp),
+        modifier = Modifier.foundSetting(text).fillMaxWidth().padding(start = 8.dp, top = 12.dp),
     )
 }

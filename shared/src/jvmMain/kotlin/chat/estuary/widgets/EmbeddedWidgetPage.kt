@@ -1,22 +1,12 @@
 package chat.estuary.widgets
 
-import androidx.compose.foundation.background
-import androidx.compose.foundation.layout.Box
-import androidx.compose.material3.MaterialTheme
 import androidx.compose.runtime.Composable
-import androidx.compose.runtime.DisposableEffect
-import androidx.compose.runtime.LaunchedEffect
 import androidx.compose.runtime.getValue
 import androidx.compose.runtime.mutableStateOf
-import androidx.compose.runtime.remember
 import androidx.compose.runtime.setValue
 import androidx.compose.runtime.staticCompositionLocalOf
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.awt.ComposeWindow
-import androidx.compose.ui.geometry.Rect
-import androidx.compose.ui.layout.boundsInWindow
-import androidx.compose.ui.layout.onGloballyPositioned
-import chat.estuary.app.LocalApp
 import com.sun.jna.Callback
 import com.sun.jna.Library
 import com.sun.jna.Native
@@ -38,12 +28,10 @@ import kotlinx.serialization.json.jsonPrimitive
 import kotlinx.serialization.json.longOrNull
 import java.awt.Toolkit
 import java.io.File
-import java.security.SecureRandom
 import java.util.concurrent.ConcurrentHashMap
 import java.util.concurrent.LinkedBlockingQueue
 import java.util.concurrent.atomic.AtomicLong
 import kotlin.concurrent.thread
-import kotlin.math.roundToInt
 
 /**
  * The window a composable is in, for laying a web view over it: provided by each of the desktop
@@ -56,7 +44,14 @@ val LocalWidgetWindow = staticCompositionLocalOf<ComposeWindow?> { null }
  * returns; what the views say comes back through [NativeWebViews.tell].
  */
 internal interface WebViewHost {
-    fun create(id: Long, parent: Long, url: String, host: String, secret: String, dataDir: String, x: Int, y: Int, width: Int, height: Int, visible: Boolean)
+    /**
+     * [page]: only shows the page at [host]: no scripts, nothing kept, its links open elsewhere.
+     * 0 for a widget; for a page its background (ARGB, solid), shown until the page is.
+     */
+    fun create(
+        id: Long, parent: Long, url: String, host: String, secret: String, dataDir: String,
+        x: Int, y: Int, width: Int, height: Int, visible: Boolean, page: Int = 0,
+    )
 
     fun bounds(id: Long, x: Int, y: Int, width: Int, height: Int)
 
@@ -78,7 +73,7 @@ internal interface WebViewLibrary : Library {
 
     fun estuary_webview_start(events: Events): Int
 
-    fun estuary_webview_create(id: Long, parent: Long, url: String, host: String, secret: String, dataDir: String, x: Int, y: Int, width: Int, height: Int)
+    fun estuary_webview_create(id: Long, parent: Long, url: String, host: String, secret: String, dataDir: String, x: Int, y: Int, width: Int, height: Int, page: Int)
 
     fun estuary_webview_bounds(id: Long, x: Int, y: Int, width: Int, height: Int)
 
@@ -92,8 +87,11 @@ internal interface WebViewLibrary : Library {
 }
 
 private class LibraryWebViewHost(private val library: WebViewLibrary) : WebViewHost {
-    override fun create(id: Long, parent: Long, url: String, host: String, secret: String, dataDir: String, x: Int, y: Int, width: Int, height: Int, visible: Boolean) {
-        library.estuary_webview_create(id, parent, url, host, secret, dataDir, x, y, width, height)
+    override fun create(
+        id: Long, parent: Long, url: String, host: String, secret: String, dataDir: String,
+        x: Int, y: Int, width: Int, height: Int, visible: Boolean, page: Int,
+    ) {
+        library.estuary_webview_create(id, parent, url, host, secret, dataDir, x, y, width, height, page)
         if (!visible) library.estuary_webview_visible(id, 0)
     }
 
@@ -161,7 +159,10 @@ internal class HelperWebViewHost(
         commands.put(JsonObject(mapOf("op" to JsonPrimitive(op), "id" to JsonPrimitive(id)) + fields).toString())
     }
 
-    override fun create(id: Long, parent: Long, url: String, host: String, secret: String, dataDir: String, x: Int, y: Int, width: Int, height: Int, visible: Boolean) =
+    override fun create(
+        id: Long, parent: Long, url: String, host: String, secret: String, dataDir: String,
+        x: Int, y: Int, width: Int, height: Int, visible: Boolean, page: Int,
+    ) =
         send(
             "create",
             id,
@@ -172,6 +173,7 @@ internal class HelperWebViewHost(
                 "secret" to JsonPrimitive(secret),
                 "data_dir" to JsonPrimitive(dataDir),
                 "visible" to JsonPrimitive(visible),
+                "page" to JsonPrimitive(page),
             ) + place(x, y, width, height),
         )
 
@@ -224,7 +226,7 @@ internal object NativeWebViews {
     const val FAILED = 3
 
     private val ids = AtomicLong()
-    private val pages = ConcurrentHashMap<Long, EmbeddedWidgetPage>()
+    private val pages = ConcurrentHashMap<Long, NativePage>()
 
     /** Set once a view couldn't be made, or the helper ended: the rest open in the browser too. */
     @Volatile
@@ -263,7 +265,7 @@ internal object NativeWebViews {
         pages.values.forEach { it.onNative(FAILED, "") }
     }
 
-    fun register(page: EmbeddedWidgetPage): Long = ids.incrementAndGet().also { pages[it] = page }
+    fun register(page: NativePage): Long = ids.incrementAndGet().also { pages[it] = page }
 
     fun unregister(id: Long) {
         pages.remove(id)
@@ -280,32 +282,32 @@ private const val READY = "estuary:ready"
 
 /**
  * A widget's page in the system's own web view, laid over the part of the window where [Show]
- * is (one place at a time; moving it only moves the view, nothing reloads). It hides while
- * nothing shows it, or while something of the app's covers it ([NativeOverlays]). Where the
- * view can't be made, the page carries on in the browser ([BrowserWidgetPage]).
+ * is ([ViewPlace]). Where the view can't be made, the page carries on in the browser
+ * ([BrowserWidgetPage]).
  */
 internal class EmbeddedWidgetPage(
     private val url: String,
     private val bridge: WidgetBridge,
     private val openInBrowser: (String) -> Unit,
     /** In a widget's dialog: over the other pages, not hidden by its own dialog. */
-    private val inDialog: Boolean = false,
-) : WidgetPage {
+    inDialog: Boolean = false,
+) : WidgetPage, NativePage {
     private val host = checkNotNull(NativeWebViews.host)
     private val id = NativeWebViews.register(this)
-    private val secret = ByteArray(32).also { SecureRandom().nextBytes(it) }.joinToString("") { "%02x".format(it) }
+    private val secret = newSecret()
     private val scope = CoroutineScope(SupervisorJob() + Dispatchers.Main)
 
     // All on the UI thread (the scope's).
-    private var created = false
+    private val place = ViewPlace(host, id, inDialog) { start ->
+        val address = widgetHostAddress(url) + "&s=" + secret
+        host.create(
+            id, start.window, address, widgetParentUrl(), secret, start.dataDir,
+            start.x, start.y, start.width, start.height, start.visible,
+        )
+    }
     private var ready = false
     private val held = ArrayDeque<String>()
-    private var bounds: Rect? = null
-    private var shown = false
     private var closed = false
-
-    /** Which [Show] places the view: the newest. */
-    private var placer = 0
 
     /** The browser page it carries on in, if the view couldn't be made. */
     private var fallback by mutableStateOf<WidgetPage?>(null)
@@ -313,7 +315,7 @@ internal class EmbeddedWidgetPage(
         bridge.toWidget.collect { text -> if (ready) send(text) else held.addLast(text) }
     }
 
-    fun onNative(kind: Int, text: String) {
+    override fun onNative(kind: Int, text: String) {
         scope.launch {
             if (closed) return@launch
             when (kind) {
@@ -361,62 +363,17 @@ internal class EmbeddedWidgetPage(
         fallback = BrowserWidgetPage(url, replaying, openInBrowser)
     }
 
-    private fun place(window: ComposeWindow, rect: Rect, dataDir: String) {
-        if (closed || rect.width < 1f || rect.height < 1f) return
-        if (rect == bounds && created) return
-        bounds = rect
-        val x = rect.left.roundToInt()
-        val y = rect.top.roundToInt()
-        val width = rect.width.roundToInt()
-        val height = rect.height.roundToInt()
-        if (!created) {
-            created = true
-            // Shown from the start unless something covers it: WebView2 made hidden, then shown
-            // without a resize, could stay blank (the side pane's first open).
-            shown = !NativeOverlays.covers(inDialog)
-            val address = widgetHostAddress(url) + "&s=" + secret
-            host.create(id, NativeWebViews.handleOf(window), address, widgetParentUrl(), secret, dataDir, x, y, width, height, shown)
-        } else {
-            host.bounds(id, x, y, width, height)
-        }
-    }
-
-    private fun setShown(visible: Boolean) {
-        if (shown == visible) return
-        shown = visible
-        if (created && !closed) host.visible(id, visible)
-    }
-
     @Composable
     override fun Show(modifier: Modifier) {
         fallback?.let { browser ->
             browser.Show(modifier)
             return
         }
-        val window = LocalWidgetWindow.current
-        val dataDir = LocalApp.current.platform.dataDir("webview")
-        val token = remember { ++placer }
-        val covered = NativeOverlays.covers(inDialog)
-        Box(
-            modifier
-                .background(MaterialTheme.colorScheme.surfaceContainerLowest)
-                .onGloballyPositioned { coordinates ->
-                    if (window != null && token == placer) place(window, coordinates.boundsInWindow(), dataDir)
-                },
-        )
-        LaunchedEffect(covered, token) {
-            if (token == placer) setShown(!covered)
-        }
-        DisposableEffect(token) {
-            onDispose {
-                // Another place may already have it; only the last one hides it.
-                if (token == placer) setShown(false)
-            }
-        }
+        place.Show(modifier)
     }
 
     override fun reload() {
-        fallback?.reload() ?: run { if (created && !closed) host.reload(id) }
+        fallback?.reload() ?: run { if (place.created && !closed) host.reload(id) }
     }
 
     override fun close() {
@@ -424,7 +381,7 @@ internal class EmbeddedWidgetPage(
         closed = true
         fallback?.close()
         NativeWebViews.unregister(id)
-        if (created) host.destroy(id)
+        place.close()
         scope.cancel()
     }
 }

@@ -1,5 +1,6 @@
 package chat.estuary.notifications
 
+import chat.estuary.core.NetworkKind
 import chat.estuary.core.ChatRef
 import chat.estuary.core.ChatSummary
 import chat.estuary.core.CoreHolder
@@ -201,7 +202,8 @@ class MessageNotifier<I : Any>(
         val target = if (locked) {
             ChatTarget(message.chat, lockedName, isDirect = true)
         } else {
-            ChatTarget(message.chat, message.chatName, message.isDirect)
+            // A mail's chat is named after its subject: the notification says who wrote, as a group's.
+            ChatTarget(message.chat, message.chatName, message.isDirect && message.chat.network != NetworkKind.EMAIL)
         }
         val entry = entryFor(message.chat, target)
         entry.target = target

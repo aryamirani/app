@@ -1734,6 +1734,7 @@ async fn listed_chat(
         preview,
         invite: invite_details(room).await,
         is_channel: false,
+        avatar_name: None,
     }
 }
 

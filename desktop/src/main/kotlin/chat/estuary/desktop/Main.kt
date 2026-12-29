@@ -6,6 +6,7 @@ import coil3.ImageLoader
 import coil3.PlatformContext
 import coil3.SingletonImageLoader
 import coil3.memory.MemoryCache
+import coil3.request.addLastModifiedToFileCacheKey
 import androidx.compose.runtime.LaunchedEffect
 import androidx.compose.runtime.getValue
 import androidx.compose.runtime.key
@@ -76,7 +77,10 @@ fun main(args: Array<String>) {
     if (!DesktopPaths.isWindows && !DesktopPaths.isMac) { val _ = Toolkit.getDefaultToolkit() }
     useBundledCore()
     // Windows: Explorer's own file dialogs, not AWT's old one.
-    if (DesktopPaths.isWindows) chat.estuary.platform.FileDialogs.native = WindowsFileDialogs
+    if (DesktopPaths.isWindows) {
+        chat.estuary.platform.FileDialogs.native = WindowsFileDialogs
+        chat.estuary.platform.ShellCalls.thread = { WindowsShellThread.opener.run(it) }
+    }
     // The accent colour, for the first theme: no program is started for it on this thread.
     if (DesktopPaths.isWindows) SystemAccent.native = ::windowsAccentColor else SystemAccent.prepare()
     // Started again after a restore: the old process holds the single-instance lock until it ends.
@@ -92,6 +96,8 @@ fun main(args: Array<String>) {
     SingletonImageLoader.setSafe { context ->
         ImageLoader.Builder(context)
             .memoryCache { MemoryCache.Builder().maxSizeBytes(IMAGE_MEMORY_BYTES).build() }
+            // As on Android: a changed picture can have the same file.
+            .addLastModifiedToFileCacheKey(true)
             .build()
     }
     // Before anything opens the data.

@@ -6,6 +6,7 @@ import chat.estuary.app.LocalApp
 import androidx.compose.runtime.getValue
 import androidx.compose.runtime.setValue
 import chat.estuary.resources.*
+import chat.estuary.ui.common.AppBackHandler
 import chat.estuary.mcp.McpStatus
 import chat.estuary.ui.common.SheetDialog
 import chat.estuary.contacts.Phonebook
@@ -38,12 +39,14 @@ import androidx.compose.material.icons.Icons
 import androidx.compose.material.icons.automirrored.filled.ArrowBack
 import androidx.compose.material.icons.automirrored.filled.ExitToApp
 import androidx.compose.material.icons.filled.Add
+import androidx.compose.material.icons.filled.Email
 import androidx.compose.material.icons.filled.Build
 import androidx.compose.material.icons.filled.Info
 import androidx.compose.material.icons.filled.Lock
 import androidx.compose.material.icons.filled.Notifications
 import androidx.compose.material.icons.filled.KeyboardArrowDown
 import androidx.compose.material.icons.filled.Refresh
+import androidx.compose.material.icons.filled.Search
 import androidx.compose.material3.CircularProgressIndicator
 import androidx.compose.material3.ExperimentalMaterial3Api
 import androidx.compose.material3.HorizontalDivider
@@ -57,6 +60,7 @@ import androidx.compose.material3.Text
 import androidx.compose.material3.TextButton
 import androidx.compose.material3.TopAppBar
 import androidx.compose.runtime.Composable
+import androidx.compose.runtime.LaunchedEffect
 import androidx.compose.runtime.produceState
 import androidx.compose.runtime.mutableStateOf
 import androidx.compose.runtime.remember
@@ -64,6 +68,8 @@ import androidx.compose.runtime.saveable.rememberSaveable
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.draw.rotate
+import androidx.compose.ui.focus.FocusRequester
+import androidx.compose.ui.focus.focusRequester
 import androidx.compose.ui.graphics.Color
 import androidx.compose.ui.semantics.contentDescription
 import androidx.compose.ui.text.style.TextOverflow
@@ -78,11 +84,14 @@ import chat.estuary.core.CoreException
 import chat.estuary.core.CoreHolder
 import chat.estuary.core.CoreState
 import chat.estuary.core.NetworkKind
+import chat.estuary.core.features
 import chat.estuary.core.userMessage
 import chat.estuary.ui.common.InitialsAvatar
 import chat.estuary.ui.common.LocalAccountLooks
 import chat.estuary.ui.common.coreViewModel
 import chat.estuary.ui.common.networkName
+import chat.estuary.ui.create.PillSearchField
+import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.flow.MutableStateFlow
 import kotlinx.coroutines.flow.SharingStarted
 import kotlinx.coroutines.flow.StateFlow
@@ -93,6 +102,7 @@ import kotlinx.coroutines.flow.update
 import androidx.compose.runtime.rememberCoroutineScope
 import chat.estuary.platform.toast
 import kotlinx.coroutines.launch
+import kotlinx.coroutines.withContext
 import org.jetbrains.compose.resources.painterResource
 import org.jetbrains.compose.resources.stringResource
 
@@ -134,13 +144,16 @@ class SettingsViewModel(private val holder: CoreHolder) : ViewModel() {
 fun SettingsScreen(
     onBack: () -> Unit,
     onAddAccount: () -> Unit,
-    onRelinkWhatsApp: (accountId: String) -> Unit,
+    /** Links WhatsApp again, or gives a mailbox its new password. */
+    onSignInAgain: (Account) -> Unit,
     onOpenDiagnostics: () -> Unit,
     onOpenAppearance: () -> Unit,
     onOpenSecurity: (accountId: String) -> Unit,
     onOpenProfile: (accountId: String, network: NetworkKind) -> Unit = { _, _ -> },
     modifier: Modifier = Modifier,
     onOpenPrivacy: (accountId: String, network: NetworkKind) -> Unit = { _, _ -> },
+    /** Email: the account's own settings. */
+    onOpenMailbox: (accountId: String) -> Unit = {},
     /** Matrix: the account's notification settings. */
     onOpenNotifications: (accountId: String) -> Unit = {},
     onOpenStarred: () -> Unit = {},
@@ -158,20 +171,76 @@ fun SettingsScreen(
     val errors by viewModel.errors.collectAsStateWithLifecycle()
     var expanded by rememberSaveable { mutableStateOf<String?>(null) }
     var confirmSignOut by rememberSaveable { mutableStateOf<String?>(null) }
+    val app = LocalApp.current
+    var query by rememberSaveable { mutableStateOf("") }
+    var searching by rememberSaveable { mutableStateOf(false) }
+    val closeSearch = {
+        searching = false
+        query = ""
+    }
+    AppBackHandler(enabled = searching, onBack = closeSearch)
+    val index by produceState(emptyList<FoundSetting>(), accounts, searching) {
+        // Only once it's searched, and off the main thread: it goes through every text of the app.
+        if (searching) value = withContext(Dispatchers.Default) {
+            settingsIndex(accounts, app.prefs.current, app.platformSettings, app.phonebook != null, app.backup != null, app.mcp != null, app.platform.mouseAndKeyboard)
+        }
+    }
+    // Back from a page that didn't have the row: nothing to look for any more.
+    LaunchedEffect(Unit) { app.pendingSetting.value = null }
+
+    fun open(setting: FoundSetting) {
+        app.pendingSetting.value = setting.title
+        val account = setting.place.account
+        setting.place.section?.let(onOpenPreferences)
+        when (setting.place.page) {
+            SettingsPage.Main -> closeSearch()
+            SettingsPage.Appearance -> onOpenAppearance()
+            SettingsPage.Backup -> onOpenBackup()
+            SettingsPage.Storage -> onOpenStorage()
+            SettingsPage.Mcp -> onOpenMcp()
+            SettingsPage.About -> onOpenAbout()
+            SettingsPage.AccountPrivacy -> account?.let { onOpenPrivacy(it.id, it.network) }
+            SettingsPage.AccountNotifications -> account?.let { onOpenNotifications(it.id) }
+            SettingsPage.AccountSecurity -> account?.let { onOpenSecurity(it.id) }
+            SettingsPage.AccountProfile -> account?.let { onOpenProfile(it.id, it.network) }
+            SettingsPage.AccountMailbox -> account?.let { onOpenMailbox(it.id) }
+            null -> Unit
+        }
+    }
 
     Scaffold(
         modifier = modifier,
         topBar = {
             TopAppBar(
-                title = { Text(stringResource(Res.string.settings_title)) },
+                title = {
+                    if (searching) {
+                        val focus = remember { FocusRequester() }
+                        // Not when back from a result: its page was opened from a finished search.
+                        LaunchedEffect(Unit) { if (query.isEmpty()) focus.requestFocus() }
+                        PillSearchField(query, { query = it }, stringResource(Res.string.settings_search), Modifier.fillMaxWidth().padding(end = 12.dp).focusRequester(focus))
+                    } else {
+                        Text(stringResource(Res.string.settings_title))
+                    }
+                },
                 navigationIcon = {
-                    IconButton(onClick = onBack) {
+                    IconButton(onClick = if (searching) closeSearch else onBack) {
                         Icon(Icons.AutoMirrored.Filled.ArrowBack, stringResource(Res.string.action_back))
+                    }
+                },
+                actions = {
+                    if (!searching) {
+                        IconButton(onClick = { searching = true }) {
+                            Icon(Icons.Default.Search, stringResource(Res.string.settings_search))
+                        }
                     }
                 },
             )
         },
     ) { padding ->
+        if (query.isNotBlank()) {
+            SettingsResults(remember(index, query) { findSettings(index, query) }, padding, ::open)
+            return@Scaffold
+        }
         Column(
             verticalArrangement = Arrangement.spacedBy(8.dp),
             modifier = Modifier
@@ -190,11 +259,12 @@ fun SettingsScreen(
                         onToggle = { expanded = if (expanded == account.id) null else account.id },
                         signingOut = account.id in signingOut,
                         error = errors[account.id],
-                        onRelink = { onRelinkWhatsApp(account.id) },
+                        onSignInAgain = { onSignInAgain(account) },
                         onSecurity = { onOpenSecurity(account.id) },
                         onProfile = { onOpenProfile(account.id, account.network) },
                         onPrivacy = { onOpenPrivacy(account.id, account.network) },
                         onNotifications = { onOpenNotifications(account.id) },
+                        onMailbox = { onOpenMailbox(account.id) },
                         onSignOut = { confirmSignOut = account.id },
                     )
                 }
@@ -202,7 +272,7 @@ fun SettingsScreen(
                 ListItem(
                     leadingContent = { Icon(Icons.Default.Add, contentDescription = null) },
                     colors = ListItemDefaults.colors(containerColor = Color.Transparent),
-                    modifier = Modifier.clickable(onClick = onAddAccount),
+                    modifier = Modifier.foundSetting(stringResource(Res.string.settings_add_account)).clickable(onClick = onAddAccount),
                 ) { Text(stringResource(Res.string.settings_add_account)) }
             }
 
@@ -318,6 +388,7 @@ fun SettingsScreen(
                     when (pending.network) {
                         NetworkKind.MATRIX -> stringResource(Res.string.settings_sign_out_title_matrix, pending.userId)
                         NetworkKind.WHATS_APP -> stringResource(Res.string.settings_unlink_title_whatsapp, pending.userId)
+                        NetworkKind.EMAIL -> stringResource(Res.string.email_remove_title, pending.userId)
                     },
                 )
             },
@@ -326,6 +397,7 @@ fun SettingsScreen(
                     when (pending.network) {
                         NetworkKind.MATRIX -> stringResource(Res.string.settings_sign_out_message)
                         NetworkKind.WHATS_APP -> stringResource(Res.string.settings_unlink_message)
+                        NetworkKind.EMAIL -> stringResource(Res.string.email_remove_message)
                     },
                 )
             },
@@ -360,7 +432,7 @@ fun PhoneContactsRow(phonebook: Phonebook) {
         leadingContent = { Icon(Icons.Default.Person, contentDescription = null) },
         trailingContent = { Switch(checked = on, onCheckedChange = toggle) },
         colors = ListItemDefaults.colors(containerColor = Color.Transparent),
-        modifier = Modifier.clickable { toggle(!on) },
+        modifier = Modifier.foundSetting(stringResource(Res.string.settings_phone_contacts)).clickable { toggle(!on) },
     ) { Text(stringResource(Res.string.settings_phone_contacts)) }
 }
 
@@ -373,12 +445,13 @@ private fun AccountRow(
     onToggle: () -> Unit,
     signingOut: Boolean,
     error: String?,
-    onRelink: () -> Unit,
+    onSignInAgain: () -> Unit,
     onSecurity: () -> Unit,
     onSignOut: () -> Unit,
     onProfile: () -> Unit = {},
     onPrivacy: () -> Unit = {},
     onNotifications: () -> Unit = {},
+    onMailbox: () -> Unit = {},
 ) {
     val chevron by animateFloatAsState(if (expanded) 180f else 0f, label = "chevron")
     val app = LocalApp.current
@@ -470,9 +543,8 @@ private fun AccountRow(
                         Detail(stringResource(Res.string.settings_homeserver), details.homeserverUrl)
                         Detail(stringResource(Res.string.settings_device), details.deviceId)
                     }
-                    is AccountDetails.WhatsApp -> if (details.deviceId != 0u) {
-                        Detail(stringResource(Res.string.settings_linked_device), details.deviceId.toString())
-                    }
+                    is AccountDetails.WhatsApp -> Unit
+                    is AccountDetails.Email -> Detail(stringResource(Res.string.email_server), details.host)
                 }
                 Detail(stringResource(Res.string.settings_connection), connectionLabel(account.connection))
                 FlowRow(
@@ -485,7 +557,14 @@ private fun AccountRow(
                         Spacer(Modifier.width(8.dp))
                         Text(stringResource(Res.string.account_look_action))
                     }
-                    if (account.connection !is ConnectionState.SignedOut) {
+                    if (account.network == NetworkKind.EMAIL) {
+                        TextButton(onClick = onMailbox) {
+                            Icon(Icons.Default.Email, contentDescription = null, modifier = Modifier.size(18.dp))
+                            Spacer(Modifier.width(6.dp))
+                            Text(stringResource(Res.string.email_account_title))
+                        }
+                    }
+                    if (account.network.features.profiles && account.connection !is ConnectionState.SignedOut) {
                         TextButton(onClick = onProfile) {
                             Icon(Icons.Default.Person, contentDescription = null, modifier = Modifier.size(18.dp))
                             Spacer(Modifier.width(6.dp))
@@ -518,11 +597,11 @@ private fun AccountRow(
                             Text(stringResource(Res.string.settings_full_history))
                         }
                     }
-                    if (account.network == NetworkKind.WHATS_APP && account.connection is ConnectionState.SignedOut) {
-                        TextButton(onClick = onRelink) {
+                    if (account.network != NetworkKind.MATRIX && account.connection is ConnectionState.SignedOut) {
+                        TextButton(onClick = onSignInAgain) {
                             Icon(Icons.Default.Refresh, contentDescription = null, modifier = Modifier.size(18.dp))
                             Spacer(Modifier.width(6.dp))
-                            Text(stringResource(Res.string.settings_relink))
+                            Text(stringResource(if (account.network == NetworkKind.EMAIL) Res.string.email_new_password else Res.string.settings_relink))
                         }
                     }
                     if (signingOut) {
@@ -568,9 +647,10 @@ private fun StatusDot(connection: ConnectionState) {
 }
 
 @Composable
-private fun signOutLabel(network: NetworkKind): String = when (network) {
+internal fun signOutLabel(network: NetworkKind): String = when (network) {
     NetworkKind.MATRIX -> stringResource(Res.string.settings_sign_out)
     NetworkKind.WHATS_APP -> stringResource(Res.string.settings_unlink)
+    NetworkKind.EMAIL -> stringResource(Res.string.email_remove)
 }
 
 @Composable

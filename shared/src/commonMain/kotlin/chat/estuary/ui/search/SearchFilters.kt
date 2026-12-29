@@ -36,6 +36,9 @@ import androidx.compose.runtime.setValue
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.unit.dp
+import androidx.lifecycle.compose.collectAsStateWithLifecycle
+import chat.estuary.core.CoreState
+import chat.estuary.app.LocalApp
 import chat.estuary.core.ChatKind
 import chat.estuary.core.MessageFilter
 import chat.estuary.core.MessageKind
@@ -83,13 +86,14 @@ enum class SearchFilter(val group: Group, val kind: MessageKind? = null) {
     Rooms(Group.Chat),
     Matrix(Group.Network),
     WhatsApp(Group.Network),
+    Email(Group.Network),
     ;
 
     enum class Group { Kind, Date, Sender, Chat, Network }
 
     /** Whether both can't be on. */
     fun excludes(other: SearchFilter): Boolean = other != this &&
-        ((group != Group.Kind && group == other.group) || setOf(this, other) == setOf(Matrix, Events))
+        ((group != Group.Kind && group == other.group) || (Events in setOf(this, other) && (Matrix in setOf(this, other) || Email in setOf(this, other))))
 }
 
 /** The filters on, in the order they were picked, and the days for [SearchFilter.Days]. */
@@ -105,6 +109,7 @@ data class SearchFilters(
         get() = when {
             SearchFilter.Matrix in selected -> NetworkKind.MATRIX
             SearchFilter.WhatsApp in selected -> NetworkKind.WHATS_APP
+            SearchFilter.Email in selected -> NetworkKind.EMAIL
             else -> null
         }
 
@@ -159,11 +164,19 @@ data class SearchFilters(
     }
 }
 
+/** The filters to pick from: Email only for those who have an email account. */
+@Composable
+private fun offeredSearchFilters(): List<SearchFilter> {
+    val state by LocalApp.current.core.state.collectAsStateWithLifecycle()
+    val email = (state as? CoreState.Running)?.accounts.orEmpty().any { it.network == NetworkKind.EMAIL }
+    return if (email) SearchFilter.entries else SearchFilter.entries - SearchFilter.Email
+}
+
 /** The phone's search filters: chips under the search box, as in the Chats list. */
 @Composable
 fun SearchFilterRow(filters: SearchFilters, onChange: (SearchFilters) -> Unit, modifier: Modifier = Modifier) {
     val selected = filters.selected
-    val available = SearchFilter.entries.filter { it !in selected && selected.none { s -> s.excludes(it) } }
+    val available = offeredSearchFilters().filter { it !in selected && selected.none { s -> s.excludes(it) } }
     var picking by remember { mutableStateOf(false) }
     val rowState = rememberLazyListState()
     // Selected filters move to the front: show them (and the clear button).
@@ -204,6 +217,7 @@ fun SearchFilterRow(filters: SearchFilters, onChange: (SearchFilters) -> Unit, m
 @Composable
 fun SearchFilterMenu(filters: SearchFilters, onChange: (SearchFilters) -> Unit, modifier: Modifier = Modifier) {
     val selected = filters.selected
+    val offered = offeredSearchFilters()
     var open by remember { mutableStateOf(false) }
     var picking by remember { mutableStateOf(false) }
     Box(modifier) {
@@ -220,7 +234,7 @@ fun SearchFilterMenu(filters: SearchFilters, onChange: (SearchFilters) -> Unit, 
                     onChange(SearchFilters())
                 },
             )
-            SearchFilter.entries.groupBy { it.group }.forEach { (group, entries) ->
+            offered.groupBy { it.group }.forEach { (group, entries) ->
                 HorizontalDivider()
                 entries.forEach { filter ->
                     val on = filter in selected
@@ -249,6 +263,7 @@ fun SearchFilterMenu(filters: SearchFilters, onChange: (SearchFilters) -> Unit, 
 private fun networkIcon(filter: SearchFilter): (@Composable () -> Unit)? = when (filter) {
     SearchFilter.Matrix -> { { NetworkBadge(NetworkKind.MATRIX, Modifier.size(18.dp)) } }
     SearchFilter.WhatsApp -> { { NetworkBadge(NetworkKind.WHATS_APP, Modifier.size(18.dp)) } }
+    SearchFilter.Email -> { { NetworkBadge(NetworkKind.EMAIL, Modifier.size(18.dp)) } }
     else -> null
 }
 
@@ -282,6 +297,7 @@ private fun filterLabel(filter: SearchFilter, days: ClosedRange<LocalDate>?): St
     SearchFilter.Rooms -> stringResource(Res.string.filter_rooms)
     SearchFilter.Matrix -> networkName(NetworkKind.MATRIX)
     SearchFilter.WhatsApp -> networkName(NetworkKind.WHATS_APP)
+    SearchFilter.Email -> networkName(NetworkKind.EMAIL)
 }
 
 /** Picks the first and last day to search, up to today. One day alone is both. */

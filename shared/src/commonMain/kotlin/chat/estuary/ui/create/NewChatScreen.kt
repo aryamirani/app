@@ -49,6 +49,7 @@ import chat.estuary.core.CoreException
 import chat.estuary.core.CoreHolder
 import chat.estuary.core.CoreState
 import chat.estuary.core.ChatKind
+import chat.estuary.core.EmailPerson
 import chat.estuary.core.InboxQuery
 import chat.estuary.core.NetworkKind
 import chat.estuary.core.PersonResult
@@ -58,6 +59,7 @@ import chat.estuary.resources.*
 import chat.estuary.ui.common.InitialsAvatar
 import chat.estuary.ui.common.coreViewModel
 import chat.estuary.ui.common.networkName
+import chat.estuary.ui.email.looksLikeAddress
 import chat.estuary.ui.inbox.ChatRow
 import chat.estuary.ui.inbox.SectionHeader
 import kotlinx.coroutines.ExperimentalCoroutinesApi
@@ -156,9 +158,11 @@ class NewChatViewModel(private val holder: CoreHolder) : ViewModel() {
         val phone = q.count { it.isDigit() } >= 7 && q.all { it.isDigit() || it in "+-() ." } || q.contains("wa.me/") || q.contains("chat.whatsapp.com/")
         // A WhatsApp username: @handle, maybe with its username key after it ("@some.one 1234").
         val username = WHATSAPP_USERNAME.matches(q)
+        val email = looksLikeAddress(q)
         return accounts.filter {
             (matrix && it.network == NetworkKind.MATRIX && !(username && ':' !in q)) ||
-                ((phone || username) && it.network == NetworkKind.WHATS_APP)
+                ((phone || username) && it.network == NetworkKind.WHATS_APP) ||
+                (email && it.network == NetworkKind.EMAIL)
         }.map { DirectAddress(it, q) }
     }
 
@@ -179,11 +183,17 @@ class NewChatViewModel(private val holder: CoreHolder) : ViewModel() {
 
 /**
  * Start a chat: type a name to find people in Matrix user directories and WhatsApp contacts, or a
- * Matrix ID / room address / phone number to use it directly.
+ * Matrix ID / room address / phone number / email address to use it directly. Mail asks who it's
+ * for and what it's about first ([onNewMail]).
  */
 @OptIn(ExperimentalMaterial3Api::class)
 @Composable
-fun NewChatScreen(onBack: () -> Unit, onOpenChat: (ChatSummary) -> Unit, modifier: Modifier = Modifier) {
+fun NewChatScreen(
+    onBack: () -> Unit,
+    onOpenChat: (ChatSummary) -> Unit,
+    onNewMail: (Account, EmailPerson) -> Unit,
+    modifier: Modifier = Modifier,
+) {
     val viewModel = coreViewModel { NewChatViewModel(it) }
     val query by viewModel.query.collectAsStateWithLifecycle()
     val accounts by viewModel.accounts.collectAsStateWithLifecycle()
@@ -228,8 +238,9 @@ fun NewChatScreen(onBack: () -> Unit, onOpenChat: (ChatSummary) -> Unit, modifie
             LazyColumn(contentPadding = PaddingValues(bottom = 24.dp), modifier = Modifier.fillMaxSize()) {
                 if (query.isBlank()) {
                     item(key = "hint") {
+                        val hint = stringResource(Res.string.new_chat_hint)
                         Text(
-                            stringResource(Res.string.new_chat_hint),
+                            if (accounts.any { it.network == NetworkKind.EMAIL }) hint + "\n\n" + stringResource(Res.string.new_chat_hint_email) else hint,
                             style = MaterialTheme.typography.bodyMedium,
                             color = MaterialTheme.colorScheme.onSurfaceVariant,
                             modifier = Modifier.padding(horizontal = 24.dp, vertical = 16.dp),
@@ -238,10 +249,19 @@ fun NewChatScreen(onBack: () -> Unit, onOpenChat: (ChatSummary) -> Unit, modifie
                 }
                 items(direct, key = { "direct:${it.account.id}" }) { target ->
                     ActionRow(
-                        title = stringResource(Res.string.new_chat_with, target.address),
+                        title = stringResource(
+                            if (target.account.network == NetworkKind.EMAIL) Res.string.email_new_with else Res.string.new_chat_with,
+                            target.address,
+                        ),
                         subtitle = accountLabel(target.account, accounts.size > 1),
                         network = target.account.network,
-                        onClick = { viewModel.start(target.account.id, target.address) },
+                        onClick = {
+                            if (target.account.network == NetworkKind.EMAIL) {
+                                onNewMail(target.account, EmailPerson(target.address))
+                            } else {
+                                viewModel.start(target.account.id, target.address)
+                            }
+                        },
                     )
                 }
                 if (chats.isNotEmpty()) {
@@ -261,7 +281,13 @@ fun NewChatScreen(onBack: () -> Unit, onOpenChat: (ChatSummary) -> Unit, modifie
                             person.address.takeIf { person.displayName != null },
                             account?.let { accountLabel(it, accounts.size > 1) },
                         ).joinToString(" · "),
-                        onClick = { viewModel.start(person.accountId, person.address) },
+                        onClick = {
+                            if (account?.network == NetworkKind.EMAIL) {
+                                onNewMail(account, EmailPerson(person.address, person.displayName))
+                            } else {
+                                viewModel.start(person.accountId, person.address)
+                            }
+                        },
                     )
                 }
                 if (people.loading) {

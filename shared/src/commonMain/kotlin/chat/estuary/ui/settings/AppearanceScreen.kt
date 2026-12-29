@@ -219,6 +219,12 @@ fun AppearanceScreen(onBack: () -> Unit, modifier: Modifier = Modifier) {
                     checked = appearance.networkBadges,
                     onChange = { on -> store.update { it.copy(networkBadges = on) } },
                 )
+                Toggle(
+                    title = stringResource(Res.string.appearance_info_badge),
+                    summary = stringResource(Res.string.appearance_info_badge_summary),
+                    checked = appearance.networkBadgeInInfo,
+                    onChange = { on -> store.update { it.copy(networkBadgeInInfo = on) } },
+                )
             }
 
             Section(stringResource(Res.string.appearance_messages)) {
@@ -338,7 +344,7 @@ private fun Section(title: String, content: @Composable () -> Unit) {
         title,
         style = MaterialTheme.typography.titleSmall,
         color = MaterialTheme.colorScheme.primary,
-        modifier = Modifier.padding(start = 8.dp, top = 8.dp),
+        modifier = Modifier.foundSetting(title).padding(start = 8.dp, top = 8.dp),
     )
     Surface(shape = MaterialTheme.shapes.large, color = MaterialTheme.colorScheme.surfaceContainerLow, modifier = Modifier.fillMaxWidth()) {
         Column(Modifier.padding(16.dp), verticalArrangement = Arrangement.spacedBy(12.dp)) { content() }
@@ -347,7 +353,7 @@ private fun Section(title: String, content: @Composable () -> Unit) {
 
 @Composable
 private fun Label(text: String) {
-    Text(text, style = MaterialTheme.typography.labelLarge, color = MaterialTheme.colorScheme.onSurfaceVariant)
+    Text(text, style = MaterialTheme.typography.labelLarge, color = MaterialTheme.colorScheme.onSurfaceVariant, modifier = Modifier.foundSetting(text))
 }
 
 @OptIn(ExperimentalMaterial3Api::class)
@@ -374,6 +380,7 @@ private fun Toggle(title: String, summary: String, checked: Boolean, onChange: (
             .fillMaxWidth()
             .bleed(ROW_BLEED)
             .clip(MaterialTheme.shapes.medium)
+            .foundSetting(title)
             .clickable { onChange(!checked) }
             .padding(horizontal = ROW_BLEED, vertical = 6.dp),
     ) {
@@ -396,7 +403,7 @@ private fun Stepper(
     onChange: (Float) -> Unit,
 ) {
     var current by remember(value) { mutableFloatStateOf(value) }
-    Column {
+    Column(Modifier.foundSetting(title)) {
         Row(verticalAlignment = Alignment.CenterVertically) {
             Text(title, style = MaterialTheme.typography.titleMedium, modifier = Modifier.weight(1f))
             Text(valueLabel, style = MaterialTheme.typography.labelLarge, color = MaterialTheme.colorScheme.onSurfaceVariant)

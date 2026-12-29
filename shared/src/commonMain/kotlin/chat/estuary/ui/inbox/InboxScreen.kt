@@ -127,6 +127,8 @@ import chat.estuary.ui.common.SheetDialog
 import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.flow.first
 import kotlinx.coroutines.delay
+import chat.estuary.ui.email.MoveChatToBinRow
+import chat.estuary.ui.email.SenderPriorityRow
 import chat.estuary.ui.notices.InboxNotices
 import chat.estuary.ui.notices.NoticeActions
 import org.jetbrains.compose.resources.painterResource
@@ -146,7 +148,8 @@ fun ChatsTab(
     onToggleFilter: (ChatFilter) -> Unit,
     onClearFilters: () -> Unit,
     onRespondToInvite: (ChatSummary, Boolean) -> Unit,
-    onRelinkWhatsApp: (accountId: String) -> Unit,
+    /** Links WhatsApp again, or gives a mailbox its new password. */
+    onSignInAgain: (Account) -> Unit,
     bottomClearance: Dp,
     modifier: Modifier = Modifier,
     onLoadMore: () -> Unit = {},
@@ -222,8 +225,14 @@ fun ChatsTab(
     }
     val appPrefs by app.prefs.prefs.collectAsState()
     // Channels are a filter only while they're shown at all (Preferences â€º WhatsApp Channels).
-    val shownFilters = remember(appPrefs.whatsAppChannels) {
-        ChatFilter.entries.filter { it != ChatFilter.Channels || appPrefs.whatsAppChannels }
+    val networks = remember(state.accounts) { state.accounts.mapTo(HashSet()) { it.network } }
+    val shownFilters = remember(networks, filteredAccount?.network, appPrefs.whatsAppChannels) {
+        offeredFilters(networks, filteredAccount != null, appPrefs.whatsAppChannels)
+    }
+    // The last email account gone: so is its filter.
+    val hasEmail = NetworkKind.EMAIL in networks
+    LaunchedEffect(hasEmail) {
+        if (!hasEmail && ChatFilter.Email in state.filters) onToggleFilter(ChatFilter.Email)
     }
     LaunchedEffect(appPrefs.whatsAppChannels) {
         if (!appPrefs.whatsAppChannels && ChatFilter.Channels in state.filters) onToggleFilter(ChatFilter.Channels)
@@ -315,7 +324,7 @@ fun ChatsTab(
             ConnectionBanner(
                 state.connectionIssue,
                 showAccount = state.accounts.size > 1,
-                onRelink = onRelinkWhatsApp,
+                onSignInAgain = onSignInAgain,
             )
             InboxNotices(state.accounts, notices)
             if (!desktop) {
@@ -550,13 +559,11 @@ private fun FilterRow(
     selectedList: ChatList? = null,
     onSelectList: (ChatList?) -> Unit = {},
     onListOptions: (ChatList) -> Unit = {},
-    /** The filters to offer (Channels only with WhatsApp Channels on). */
+    /** The filters to offer ([offeredFilters]). */
     filters: List<ChatFilter> = ChatFilter.entries,
 ) {
     val available = filters.filter {
-        it !in selected && selected.none { s -> s.excludes(it) } &&
-            // One account is one network already.
-            !(account != null && (it == ChatFilter.Matrix || it == ChatFilter.WhatsApp))
+        it !in selected && selected.none { s -> s.excludes(it) }
     }
     val rowState = rememberLazyListState()
     // Selected filters move to the front: show them (and the clear button).
@@ -595,6 +602,7 @@ private fun FilterRow(
                 leadingIcon = when (filter) {
                     ChatFilter.Matrix -> { { NetworkBadge(NetworkKind.MATRIX, Modifier.size(18.dp)) } }
                     ChatFilter.WhatsApp -> { { NetworkBadge(NetworkKind.WHATS_APP, Modifier.size(18.dp)) } }
+                    ChatFilter.Email -> { { NetworkBadge(NetworkKind.EMAIL, Modifier.size(18.dp)) } }
                     else -> null
                 },
                 label = { Text(filterLabel(filter)) },
@@ -628,7 +636,7 @@ private fun FilterMenu(
     onSelectList: (ChatList?) -> Unit,
     onListOptions: (ChatList) -> Unit,
     modifier: Modifier = Modifier,
-    /** The filters to offer (Channels only with WhatsApp Channels on). */
+    /** The filters to offer ([offeredFilters]). */
     filters: List<ChatFilter> = ChatFilter.entries,
 ) {
     var open by remember { mutableStateOf(false) }
@@ -676,8 +684,7 @@ private fun FilterMenu(
                 )
             }
             HorizontalDivider()
-            // One account is one network already.
-            filters.filterNot { account != null && (it == ChatFilter.Matrix || it == ChatFilter.WhatsApp) }.forEach { filter ->
+            filters.forEach { filter ->
                 val on = filter in selected
                 DropdownMenuItem(
                     text = { Text(filterLabel(filter)) },
@@ -685,6 +692,7 @@ private fun FilterMenu(
                     trailingIcon = when (filter) {
                         ChatFilter.Matrix -> { { NetworkBadge(NetworkKind.MATRIX, Modifier.size(18.dp)) } }
                         ChatFilter.WhatsApp -> { { NetworkBadge(NetworkKind.WHATS_APP, Modifier.size(18.dp)) } }
+                        ChatFilter.Email -> { { NetworkBadge(NetworkKind.EMAIL, Modifier.size(18.dp)) } }
                         else -> null
                     },
                     // Filters that can't go with one already on (People and Rooms, say) wait.
@@ -730,6 +738,7 @@ private fun filterLabel(filter: ChatFilter): String = when (filter) {
     ChatFilter.Invites -> stringResource(Res.string.filter_invites)
     ChatFilter.Matrix -> networkName(NetworkKind.MATRIX)
     ChatFilter.WhatsApp -> networkName(NetworkKind.WHATS_APP)
+    ChatFilter.Email -> networkName(NetworkKind.EMAIL)
     ChatFilter.Channels -> stringResource(Res.string.filter_channels)
 }
 
@@ -751,7 +760,7 @@ fun ChatOptionsSheet(
                 modifier = Modifier.padding(horizontal = 24.dp, vertical = 8.dp),
             ) {
                 InitialsAvatar(
-                    chat.name,
+                    chat.avatarName ?: chat.name,
                     chat.chat.id,
                     size = 40.dp,
                     network = chat.chat.network,
@@ -766,10 +775,18 @@ fun ChatOptionsSheet(
                     overflow = TextOverflow.Ellipsis,
                 )
             }
-            val whatsApp = chat.chat.network == NetworkKind.WHATS_APP
+            val network = chat.chat.network
             ListItem(
                 supportingContent = {
-                    Text(stringResource(if (whatsApp) Res.string.chat_option_favourite_whatsapp else Res.string.chat_option_favourite_matrix))
+                    Text(
+                        stringResource(
+                            when (network) {
+                                NetworkKind.WHATS_APP -> Res.string.chat_option_favourite_whatsapp
+                                NetworkKind.MATRIX -> Res.string.chat_option_favourite_matrix
+                                NetworkKind.EMAIL -> Res.string.chat_option_favourite_email
+                            },
+                        ),
+                    )
                 },
                 leadingContent = { Icon(Icons.Default.Star, contentDescription = null) },
                 trailingContent = { Switch(checked = chat.isFavourite, onCheckedChange = onSetFavourite) },
@@ -778,7 +795,16 @@ fun ChatOptionsSheet(
             ) { Text(stringResource(Res.string.chat_option_favourite)) }
             ListItem(
                 supportingContent = {
-                    Text(stringResource(if (whatsApp) Res.string.chat_option_low_priority_whatsapp else Res.string.chat_option_low_priority_matrix))
+                    Text(
+                        stringResource(
+                            when (network) {
+                                NetworkKind.WHATS_APP -> Res.string.chat_option_low_priority_whatsapp
+                                NetworkKind.MATRIX -> Res.string.chat_option_low_priority_matrix
+                                NetworkKind.EMAIL if chat.isLowPriority -> Res.string.chat_option_low_priority_email_off
+                                NetworkKind.EMAIL -> Res.string.chat_option_low_priority_email
+                            },
+                        ),
+                    )
                 },
                 leadingContent = { Icon(Icons.Default.KeyboardArrowDown, contentDescription = null) },
                 trailingContent = { Switch(checked = chat.isLowPriority, onCheckedChange = onSetLowPriority) },
@@ -787,8 +813,12 @@ fun ChatOptionsSheet(
             ) { Text(stringResource(Res.string.chat_option_low_priority)) }
             AddToListOption(chat)
             MarkUnreadOption(chat, onDismiss)
-            MuteOption(chat, whatsApp)
+            MuteOption(chat)
             LockChatOption(chat.chat, onDismiss)
+            if (network == NetworkKind.EMAIL) {
+                SenderPriorityRow(chat.chat, onMoved = onDismiss)
+                MoveChatToBinRow(chat.chat, onMoved = onDismiss)
+            }
             if (space != null) SpaceGroupingOption(space)
         }
     }
@@ -821,7 +851,7 @@ private fun MarkUnreadOption(chat: ChatSummary, onDismiss: () -> Unit) {
 
 /** Mute switch: asks the core for the current state, then changes it on the server / phone. */
 @Composable
-private fun MuteOption(chat: ChatSummary, whatsApp: Boolean) {
+private fun MuteOption(chat: ChatSummary) {
     val platform = LocalApp.current.platform
     val app = LocalApp.current
     val scope = androidx.compose.runtime.rememberCoroutineScope()
@@ -848,7 +878,15 @@ private fun MuteOption(chat: ChatSummary, whatsApp: Boolean) {
     }
     ListItem(
         supportingContent = {
-            Text(stringResource(if (whatsApp) Res.string.chat_option_mute_whatsapp else Res.string.chat_option_mute_matrix))
+            Text(
+                stringResource(
+                    when (chat.chat.network) {
+                        NetworkKind.WHATS_APP -> Res.string.chat_option_mute_whatsapp
+                        NetworkKind.MATRIX -> Res.string.chat_option_mute_matrix
+                        NetworkKind.EMAIL -> Res.string.chat_option_mute_email
+                    },
+                ),
+            )
         },
         leadingContent = { Icon(Icons.Default.Notifications, contentDescription = null) },
         trailingContent = { Switch(checked = current == true, enabled = current != null, onCheckedChange = { toggle() }) },
@@ -859,10 +897,10 @@ private fun MuteOption(chat: ChatSummary, whatsApp: Boolean) {
 
 /**
  * Shows the connection state of [account] (the one in the worst state) unless it's connected.
- * An unlinked WhatsApp account gets a Relink action.
+ * An unlinked WhatsApp account can be linked again from it, and a mailbox given its new password.
  */
 @Composable
-private fun ConnectionBanner(account: Account?, showAccount: Boolean, onRelink: (String) -> Unit) {
+private fun ConnectionBanner(account: Account?, showAccount: Boolean, onSignInAgain: (Account) -> Unit) {
     val connection = account?.connection
     val status = when (connection) {
         null, ConnectionState.Connected -> return
@@ -871,11 +909,16 @@ private fun ConnectionBanner(account: Account?, showAccount: Boolean, onRelink: 
         is ConnectionState.SignedOut -> stringResource(Res.string.connection_signed_out)
         is ConnectionState.Error -> stringResource(Res.string.connection_error, connection.message)
     }
-    val relink = account.network == NetworkKind.WHATS_APP && connection is ConnectionState.SignedOut
-    val text = if (showAccount) {
-        stringResource(Res.string.connection_of_account, networkName(account.network), account.userId, status)
-    } else {
-        status
+    val signedOut = connection is ConnectionState.SignedOut
+    val again = when (account.network) {
+        NetworkKind.WHATS_APP -> Res.string.settings_relink
+        NetworkKind.EMAIL -> Res.string.email_new_password
+        NetworkKind.MATRIX -> null
+    }.takeIf { signedOut }
+    val text = when {
+        signedOut && account.network == NetworkKind.EMAIL -> stringResource(Res.string.email_signed_out_banner, account.userId)
+        showAccount -> stringResource(Res.string.connection_of_account, networkName(account.network), account.userId, status)
+        else -> status
     }
     Surface(
         color = MaterialTheme.colorScheme.secondaryContainer,
@@ -892,9 +935,9 @@ private fun ConnectionBanner(account: Account?, showAccount: Boolean, onRelink: 
                 overflow = TextOverflow.Ellipsis,
                 modifier = Modifier.weight(1f).padding(horizontal = 12.dp, vertical = 10.dp),
             )
-            if (relink) {
-                TextButton(onClick = { onRelink(account.id) }, modifier = Modifier.padding(end = 4.dp)) {
-                    Text(stringResource(Res.string.settings_relink))
+            if (again != null) {
+                TextButton(onClick = { onSignInAgain(account) }, modifier = Modifier.padding(end = 4.dp)) {
+                    Text(stringResource(again))
                 }
             }
         }
@@ -950,7 +993,7 @@ private fun ChatsTabPreview() {
             onToggleFilter = {},
             onClearFilters = {},
             onRespondToInvite = { _, _ -> },
-            onRelinkWhatsApp = {},
+            onSignInAgain = {},
             bottomClearance = 96.dp,
         )
     }

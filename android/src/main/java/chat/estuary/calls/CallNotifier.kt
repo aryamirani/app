@@ -90,6 +90,7 @@ object CallNotifier {
         val wanted = when (call.chat.network) {
             NetworkKind.MATRIX -> app.prefs.current.matrixCalls
             NetworkKind.WHATS_APP -> WhatsAppCalls.ringsHere(app)
+            NetworkKind.EMAIL -> false
         }
         if (!wanted) return
         // Already in it (another device of ours rang it, or we joined first).
@@ -160,6 +161,7 @@ object CallNotifier {
                         ).first()
                         // Declined on another device isn't missed either.
                         NetworkKind.WHATS_APP -> core.whatsAppRingEndFlow(call.chat, call.eventId).first() != WhatsAppRingEnd.MISSED
+                        NetworkKind.EMAIL -> false
                     }
                 }.getOrDefault(false)
             } ?: false
@@ -238,6 +240,7 @@ object CallNotifier {
                 when (chat.network) {
                     NetworkKind.MATRIX -> app.core.get().matrixDeclineCall(chat, eventId)
                     NetworkKind.WHATS_APP -> app.core.get().whatsappDeclineCall(chat, eventId)
+                    NetworkKind.EMAIL -> Unit
                 }
             }
         }

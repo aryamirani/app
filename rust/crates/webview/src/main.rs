@@ -3,7 +3,7 @@
 //! it over standard input and output, one JSON object a line:
 //!
 //! - in, commands: `{"op":"create","id":1,"parent":…,"url":…,"host":…,"secret":…,"data_dir":…,
-//!   "x":0,"y":0,"width":…,"height":…,"visible":false}`, then `bounds` (`id`, `x`, `y`, `width`,
+//!   "x":0,"y":0,"width":…,"height":…,"visible":false,"page":0}`, then `bounds` (`id`, `x`, `y`, `width`,
 //!   `height`), `visible` (`id`, `visible`), `eval` (`id`, `script`), `reload` and `destroy` (`id`);
 //! - out, events: `{"event":"ready"}` once (or `unavailable` with a `reason`, and it ends), then
 //!   `message` (`id`, `text`), `open` (`id`, `url`) and `failed` (`id`, `reason`).
@@ -50,6 +50,8 @@ mod host {
             width: u32,
             height: u32,
             visible: bool,
+            #[serde(default)]
+            page: i32,
         },
         Bounds {
             id: u64,
@@ -107,8 +109,8 @@ mod host {
 
     fn apply(command: Command) {
         match command {
-            Command::Create { id, parent, url, host, secret, data_dir, x, y, width, height, visible } => {
-                view::create(Spec { id, parent, url, host, secret, data_dir, place: (x, y, width, height), visible });
+            Command::Create { id, parent, url, host, secret, data_dir, x, y, width, height, visible, page } => {
+                view::create(Spec { id, parent, url, host, secret, data_dir, place: (x, y, width, height), visible, page });
             }
             Command::Bounds { id, x, y, width, height } => view::set_place(id, (x, y, width, height)),
             Command::Visible { id, visible } => view::set_visible(id, visible),

@@ -225,7 +225,10 @@ impl WhatsAppNetwork {
         details.approval_required = Some(meta.membership_approval);
         details.admin_reports = Some(meta.allow_admin_reports);
         details.restrict_forwarded = Some(meta.no_frequently_forwarded);
-        details.history_for_new_members = Some(meta.has_group_history);
+        details.history_for_new_members = Some(matches!(
+            meta.member_share_history_mode,
+            Some(whatsapp_rust::wacore::iq::groups::MemberShareHistoryMode::AllMemberShare)
+        ));
         details.only_admins_share_link = Some(!matches!(
             meta.member_link_mode,
             Some(whatsapp_rust::wacore::iq::groups::MemberLinkMode::AllMemberLink)
@@ -410,19 +413,24 @@ impl WhatsAppNetwork {
                 let data = tokio::fs::read(&path)
                     .await
                     .map_err(|e| CoreError::storage(format!("cannot read the picture: {e}")))?;
-                groups
-                    .set_profile_picture(jid, data)
+                let set = groups
+                    .set_profile_picture(jid.clone(), data)
                     .await
-                    .map(drop)
-                    .map_err(failed("cannot change the picture"))
+                    .map_err(failed("cannot change the picture"))?;
+                let now = chrono::Utc::now().timestamp_millis();
+                self.on_picture_changed(&jid, client.pn(), Some(set.id), now)
+                    .await;
+                Ok(())
             }
             ChatChange::RemoveAvatar => {
                 group_only()?;
                 groups
-                    .remove_profile_picture(jid)
+                    .remove_profile_picture(jid.clone())
                     .await
-                    .map(drop)
-                    .map_err(failed("cannot remove the picture"))
+                    .map_err(failed("cannot remove the picture"))?;
+                let now = chrono::Utc::now().timestamp_millis();
+                self.on_picture_changed(&jid, client.pn(), None, now).await;
+                Ok(())
             }
             ChatChange::MuteUntil { until_ms } => self.mute_until(chat, until_ms).await,
             ChatChange::Notifications { level } => match level {
@@ -496,8 +504,15 @@ impl WhatsAppNetwork {
             }
             ChatChange::HistoryForNewMembers { on } => {
                 group_only()?;
+                // Not `set_group_history`: WhatsApp answers that one with 400.
+                use whatsapp_rust::wacore::iq::groups::MemberShareHistoryMode;
+                let mode = if on {
+                    MemberShareHistoryMode::AllMemberShare
+                } else {
+                    MemberShareHistoryMode::AdminShare
+                };
                 groups
-                    .set_group_history(jid.clone(), on)
+                    .set_member_share_history_mode(&jid, mode)
                     .await
                     .map(drop)
                     .map_err(failed("cannot change the history for new members"))

@@ -11,6 +11,7 @@
 pub enum NetworkKind {
     Matrix,
     WhatsApp,
+    Email,
 }
 
 /// Identifies a chat across all accounts.
@@ -19,7 +20,7 @@ pub struct ChatRef {
     /// The local id of the account the chat belongs to ([`Account::id`]).
     pub account_id: String,
     pub network: NetworkKind,
-    /// Network-specific id (a Matrix room id, a WhatsApp JID).
+    /// Network-specific id (a Matrix room id, a WhatsApp JID, an email thread's local id).
     pub id: String,
 }
 
@@ -38,7 +39,7 @@ pub struct ChatSummary {
     pub is_marked_unread: bool,
     /// Matrix: the favourite tag. WhatsApp: pinned.
     pub is_favourite: bool,
-    /// Matrix: the low-priority tag. WhatsApp: archived.
+    /// Matrix: the low-priority tag. WhatsApp: archived. Email: archived, or mass mail.
     pub is_low_priority: bool,
     /// Muted: no notifications (shown with a mark in the chat list).
     pub is_muted: bool,
@@ -48,6 +49,10 @@ pub struct ChatSummary {
     /// A WhatsApp channel the user follows: posts from its admins, read-only (never direct).
     #[uniffi(default = false)]
     pub is_channel: bool,
+    /// Whose initials stand in for a picture, when the chat isn't named after them (an email
+    /// thread is named after its subject).
+    #[uniffi(default = None)]
+    pub avatar_name: Option<String>,
 }
 
 /// A group of chats: a Matrix space (WhatsApp communities may follow).
@@ -99,8 +104,8 @@ pub struct Account {
     /// Stable local id, chosen when the account was added.
     pub id: String,
     pub network: NetworkKind,
-    /// The account's address on its network: a Matrix user ID, or a WhatsApp phone number in
-    /// international format (`+…`).
+    /// The account's address on its network: a Matrix user ID, a WhatsApp phone number in
+    /// international format (`+…`), or an email address.
     pub user_id: String,
     /// The user's own display name / WhatsApp push name, when known.
     pub display_name: Option<String>,
@@ -118,6 +123,11 @@ pub enum AccountDetails {
     WhatsApp {
         /// This linked device's number on the account (the phone itself is device 0).
         device_id: u32,
+    },
+    Email {
+        provider: super::email::EmailProvider,
+        /// The server mail is read from.
+        host: String,
     },
 }
 
@@ -268,6 +278,9 @@ pub struct TimelineEvent {
     /// Why nothing proves that the sender wrote it, if so.
     #[uniffi(default = None)]
     pub unverified: Option<Unverified>,
+    /// For a mail: who it went to, and whether there's more to it than shown.
+    #[uniffi(default = None)]
+    pub email: Option<super::email::EmailInfo>,
 }
 
 /// Why nothing proves that a message's sender wrote it.
@@ -558,7 +571,7 @@ pub struct ChatDetails {
     /// WhatsApp groups: messages forwarded many times can't be sent here.
     #[uniffi(default = None)]
     pub restrict_forwarded: Option<bool>,
-    /// WhatsApp groups: people added see recent messages.
+    /// WhatsApp groups: members, not only admins, may send recent messages to people added.
     #[uniffi(default = None)]
     pub history_for_new_members: Option<bool>,
     /// WhatsApp groups: only admins may share the invite link.
@@ -656,7 +669,7 @@ pub enum ChatChange {
     RestrictForwarded {
         on: bool,
     },
-    /// WhatsApp groups: people added see recent messages.
+    /// WhatsApp groups: members, not only admins, may send recent messages to people added.
     HistoryForNewMembers {
         on: bool,
     },
@@ -982,7 +995,7 @@ pub enum PrivacyKey {
 pub enum PrivacyChoice {
     Everyone,
     Contacts,
-    /// My contacts except a list (kept as it is; edited on the phone).
+    /// My contacts except some (`EstuaryCore::set_privacy_exceptions`).
     ContactsExcept,
     Nobody,
     /// Online: the same people as Last seen.
@@ -1003,6 +1016,15 @@ pub struct PrivacySetting {
     pub value: PrivacyChoice,
     /// The values it can take.
     pub options: Vec<PrivacyChoice>,
+}
+
+/// A contact "My contacts except…" can leave out of a setting.
+#[derive(Debug, Clone, PartialEq, estuary_ffi::Record)]
+pub struct PrivacyContact {
+    pub user_id: String,
+    pub name: Option<String>,
+    /// Left out now.
+    pub excluded: bool,
 }
 
 /// What a chat's member profile shows.

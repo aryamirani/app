@@ -1,5 +1,6 @@
 package chat.estuary.ui.media
 
+import chat.estuary.ui.email.takesReactions
 import chat.estuary.app.LocalApp
 import chat.estuary.platform.viewerInsets
 import androidx.compose.runtime.getValue
@@ -129,8 +130,10 @@ fun ViewerBottomBar(event: TimelineEvent, accountId: String, actions: ViewerActi
             if (sent && event.canReply) {
                 ViewerAction(painterResource(Res.drawable.ic_reply), stringResource(Res.string.message_reply)) { actions.onReply(event) }
             }
-            if (sent) {
+            if (sent && event.takesReactions) {
                 ViewerAction(painterResource(Res.drawable.ic_sticker), stringResource(Res.string.viewer_react)) { reacting = !reacting }
+            }
+            if (sent) {
                 ViewerAction(painterResource(Res.drawable.ic_forward), stringResource(Res.string.message_forward)) { actions.onForward(event) }
             }
             ViewerAction(rememberVectorPainter(Icons.Default.MoreVert), stringResource(Res.string.viewer_more)) { actions.onMore(event) }

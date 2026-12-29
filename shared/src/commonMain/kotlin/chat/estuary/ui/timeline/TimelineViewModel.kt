@@ -330,7 +330,9 @@ class TimelineViewModel(
     private fun withDivider(rows: List<TimelineRow>, unread: Int): List<TimelineRow> {
         if (unread <= 0 || rows.any { it is TimelineRow.ReadMarker }) return rows
         if (!dividerFound) {
-            val others = rows.filterIsInstance<TimelineRow.Bubble>().filter { !it.event.isOwn }
+            // (The files of a mail came with it, and don't count.)
+            val others = rows.filterIsInstance<TimelineRow.Bubble>()
+                .filter { !it.event.isOwn && it.event.email?.isAttachment != true }
             if (others.size < unread && rows.firstOrNull() !is TimelineRow.Start) return rows
             dividerBefore = (others.getOrNull(others.size - unread) ?: others.firstOrNull())?.event?.eventId
             dividerFound = true

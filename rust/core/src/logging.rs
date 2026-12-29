@@ -18,9 +18,10 @@ const LOGCAT_TAG: &str = "estuary-core";
 
 /// Our own log targets: this crate and the crates it is built from (targets start with the crate
 /// name).
-const OUR_TARGETS: [&str; 4] = [
+const OUR_TARGETS: [&str; 5] = [
     "estuary_core",
     "estuary_base",
+    "estuary_email",
     "estuary_matrix",
     "estuary_whatsapp",
 ];

@@ -2,8 +2,8 @@
 //!
 //! - **Each chat's timer** (off, 24 hours, 7 days, 90 days) is stored in the message store
 //!   (`MessageStore::chat_timer`). It comes from history sync, the timer messages either person
-//!   sends in a direct chat, group info and its change notifications, and the timer of incoming
-//!   messages; the latest setting wins. The user sets it in a chat's info (direct chats here,
+//!   sends in a direct chat and the timer of its incoming messages, and for groups only from group
+//!   info and its change notifications; the latest setting wins. The user sets it in a chat's info (direct chats here,
 //!   groups through group settings).
 //! - **Sending** in such a chat carries the timer (`ContextInfo.expiration`), so the message
 //!   disappears on the other side too.
@@ -41,6 +41,13 @@ fn now_ms() -> i64 {
 
 fn is_group(chat: &str) -> bool {
     chat.parse::<Jid>().is_ok_and(|jid| jid.is_group())
+}
+
+/// When a timer that a message in `chat` tells of was set; `None` if messages don't decide it. A
+/// group's comes from WhatsApp's server, which checks who may change it. A time in the future would
+/// block every later change.
+fn message_timer_at(chat: &str, at_ms: i64, now: i64) -> Option<i64> {
+    (!is_group(chat)).then(|| at_ms.min(now))
 }
 
 impl WhatsAppNetwork {
@@ -115,7 +122,14 @@ impl WhatsAppNetwork {
         if let Err(e) = self.store.set_expiry(chat, id, Some(sender), at).await {
             warn!("cannot store when a WhatsApp message disappears: {e}");
         }
-        self.note_timer(chat, seconds, sent_ms).await;
+        self.note_message_timer(chat, seconds, sent_ms).await;
+    }
+
+    /// A message in `chat` says its timer was set to `seconds` at `at_ms`.
+    pub(super) async fn note_message_timer(&self, chat: &str, seconds: u32, at_ms: i64) {
+        if let Some(at_ms) = message_timer_at(chat, at_ms, now_ms()) {
+            self.note_timer(chat, seconds, at_ms).await;
+        }
     }
 
     /// `chat`'s timer was set to `seconds` at `at_ms`.
@@ -242,5 +256,19 @@ pub(super) async fn sweep_expired(store: MessageStore) {
             Duration::from_millis(ms).clamp(Duration::from_secs(1), SWEEP_EVERY)
         });
         tokio::time::sleep(wait).await;
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::message_timer_at;
+
+    #[test]
+    fn a_message_sets_only_a_direct_chats_timer() {
+        let (group, direct) = ("120363000000000001@g.us", "15550001@s.whatsapp.net");
+        assert_eq!(message_timer_at(group, 1_000, 2_000), None);
+        assert_eq!(message_timer_at(direct, 1_000, 2_000), Some(1_000));
+        // Not later than now, or nothing could change it again.
+        assert_eq!(message_timer_at(direct, i64::MAX, 2_000), Some(2_000));
     }
 }

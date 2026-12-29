@@ -1,0 +1,182 @@
+<?xml version="1.0" encoding="utf-8"?>
+<resources>
+    <!-- Email (ui/email). -->
+    <string name="network_email">Email</string>
+    <string name="add_account_email_summary">Your mail as chats, one per thread. Gmail, iCloud, Fastmail and others</string>
+    <string name="email_beta">Beta</string>
+
+    <!-- Adding a mailbox. -->
+    <string name="email_sign_in_title">Add your email</string>
+    <string name="email_sign_in_subtitle">Estuary connects to your mail provider directly. Your password is encrypted and stays on this device.</string>
+    <string name="email_address">Email address</string>
+    <string name="email_password">Password</string>
+    <string name="email_app_password">App password</string>
+    <string name="email_sender_name">Your name</string>
+    <string name="email_sender_name_hint">Shown on mails you send</string>
+    <string name="email_sign_in">Sign in</string>
+    <string name="email_finding">Looking up how to reach this mailbox…</string>
+    <string name="email_not_found">Estuary couldn't find out how to reach this mailbox. Your provider's help pages list its IMAP and SMTP servers.</string>
+
+    <!-- What each provider needs. "App password" is what Google, Apple and Yahoo call it. -->
+    <string name="email_google_title">Gmail needs an app password</string>
+    <string name="email_google_step1">Turn on 2-Step Verification for your Google Account, if it isn't on yet.</string>
+    <string name="email_google_step2">Create an app password on Google's page. Any name will do, such as Estuary.</string>
+    <string name="email_google_step3">Paste the 16 letters Google shows you below.</string>
+    <string name="email_google_note">Some work and college accounts don't allow app passwords. Changing your Google password ends them, and you'll need a new one.</string>
+    <string name="email_google_open">Open Google's page</string>
+    <string name="email_apple_title">iCloud Mail needs an app-specific password</string>
+    <string name="email_apple_text">Create one on your Apple Account page, under Sign-In and Security, then paste it below.</string>
+    <string name="email_apple_open">Open Apple's page</string>
+    <string name="email_yahoo_title">This mailbox needs an app password</string>
+    <string name="email_yahoo_text">Create one in your account's security settings, then paste it below.</string>
+    <string name="email_yahoo_open">Open security settings</string>
+    <string name="email_fastmail_title">Fastmail needs an app password</string>
+    <string name="email_fastmail_text">Create one in Fastmail's settings, under Privacy &amp; Security, with access to mail. Then paste it below.</string>
+    <string name="email_fastmail_open">Open Fastmail's settings</string>
+    <string name="email_microsoft_title">Outlook isn't supported yet</string>
+    <string name="email_microsoft_text">Microsoft no longer lets apps sign in with a password. Signing in with Microsoft will come in a later version.</string>
+
+    <!-- A mailbox's servers. -->
+    <string name="email_servers">Servers</string>
+    <string name="email_servers_show">Server settings</string>
+    <string name="email_username">User name</string>
+    <string name="email_incoming">Incoming mail (IMAP)</string>
+    <string name="email_outgoing">Outgoing mail (SMTP)</string>
+    <string name="email_server">Server</string>
+    <string name="email_port">Port</string>
+    <string name="email_security_tls">TLS</string>
+    <string name="email_security_starttls">STARTTLS</string>
+    <!-- Only for a server on this same device. -->
+    <string name="email_security_none">None</string>
+
+    <!-- An account's page. -->
+    <string name="email_account_title">Mailbox</string>
+    <string name="email_signed_out_banner">%1$s no longer accepts the saved password</string>
+    <string name="email_new_password">New password</string>
+    <string name="email_change_password">Change password or servers</string>
+    <string name="email_change_title">Sign in again</string>
+    <string name="email_change_subtitle">The mail on this device stays as it is.</string>
+    <string name="email_saved">Saved</string>
+    <string name="email_not_encrypted_account">Mail isn't end-to-end encrypted. Your provider and the providers of the people you write to can read it.</string>
+    <string name="email_days">Mail kept on this device</string>
+    <string name="email_days_hint">Older mail stays with your provider.</string>
+    <string name="email_days_30">Last 30 days</string>
+    <string name="email_days_90">Last 90 days</string>
+    <string name="email_days_365">Last year</string>
+    <string name="email_days_all">All of it</string>
+    <string name="email_remove_title">Remove %1$s?</string>
+    <string name="email_remove_message">Its mail is removed from this device. Nothing changes in the mailbox itself.</string>
+    <string name="email_remove">Remove</string>
+
+    <!-- Writing. -->
+    <string name="email_placeholder">Write a reply</string>
+    <string name="email_placeholder_new">Write your mail</string>
+    <string name="email_to">To</string>
+    <string name="email_cc">Cc</string>
+    <string name="email_bcc">Bcc</string>
+    <string name="email_bcc_hint">Hidden: nobody else sees that they get this mail.</string>
+    <!-- The user, among those a mail went to: "To you, Asha and 3 more". -->
+    <string name="email_you">you</string>
+    <!-- Above the message box: who the next mail goes to. -->
+    <string name="email_to_line">To %1$s</string>
+    <string name="email_cc_line">Cc %1$s</string>
+    <string name="email_bcc_line">Bcc %1$s</string>
+    <string name="email_to_nobody">Choose who this goes to</string>
+    <string name="email_not_encrypted">Not end-to-end encrypted</string>
+    <plurals name="email_and_more">
+        <item quantity="one">%1$s and %2$d more</item>
+        <item quantity="other">%1$s and %2$d more</item>
+    </plurals>
+    <string name="email_recipients_title">Who this mail goes to</string>
+    <string name="email_recipients_hint">For the next mail only. After that, replies go to everyone again.</string>
+    <string name="email_recipients_everyone">Everyone again</string>
+    <string name="email_recipient_add">Add an address</string>
+    <string name="email_recipient_invalid">That isn't an email address</string>
+    <string name="email_recipient_remove">Remove %1$s</string>
+    <!-- On the button that moves someone between To, Cc and Bcc, for screen readers. -->
+    <string name="email_recipient_move">How %1$s gets it</string>
+    <!-- Before three buttons: To, Cc, Bcc. -->
+    <string name="email_recipient_add_to">Add to</string>
+    <string name="email_new_title">New mail</string>
+    <string name="email_new_from">From</string>
+    <string name="email_new_subject">Subject</string>
+    <string name="email_new_write">Write</string>
+    <string name="share_hint_email">Anyone can scan this to write you a mail.</string>
+    <string name="email_new_with">Email %1$s</string>
+    <string name="new_chat_hint_email">For a new mail, type an email address or the name of someone you have mail with.</string>
+    <string name="email_send_failed_file">One of the files couldn't be prepared, so nothing was sent</string>
+
+    <!-- The mail as it will go out, before it does. -->
+    <string name="email_preview_title">Send this mail?</string>
+    <plurals name="email_preview_title_n">
+        <item quantity="one">Send this mail?</item>
+        <item quantity="other">Send these %1$d mails?</item>
+    </plurals>
+    <string name="email_preview_back">Back</string>
+    <string name="email_preview_sending">Sending…</string>
+    <string name="email_no_subject">No subject</string>
+    <!-- Above a quoted mail: "On 12 Dec 2026, 14:03, Asha wrote:". -->
+    <string name="email_quote_wrote">On %1$s, %2$s wrote:</string>
+
+    <!-- Reactions, which are mails of their own. -->
+    <string name="email_react_title">React with %1$s?</string>
+    <string name="email_react_to">Goes to %1$s.</string>
+    <string name="email_react_text">Gmail and Estuary show it at the mail itself. In other apps it arrives as a short mail. You can't take it back.</string>
+    <string name="email_react_send">React</string>
+    <string name="email_react_already">You've already reacted with that. It can't be taken back.</string>
+
+    <!-- The mailbox's own folders (Gmail: labels), in the Spaces tab. -->
+    <string name="folder_chats">Chats in this folder</string>
+    <string name="folder_folders">Folders</string>
+    <plurals name="folder_chat_count">
+        <item quantity="one">%1$d chat</item>
+        <item quantity="other">%1$d chats</item>
+    </plurals>
+    <plurals name="folder_folder_count">
+        <item quantity="one">%1$d folder</item>
+        <item quantity="other">%1$d folders</item>
+    </plurals>
+    <string name="folder_empty">Nothing here now</string>
+    <string name="folder_empty_hint">This folder is empty, or its mail is older than what Estuary keeps on this device.</string>
+    <string name="chat_list_in_folder">In folder %1$s</string>
+    <string name="space_group_summary_folder">This folder's chats show under one row in the Chats list</string>
+
+    <!-- Mails in a chat. -->
+    <string name="email_move_to_bin">Move to bin</string>
+    <string name="email_move_all_to_bin">Move chat to bin</string>
+    <string name="email_bin_title">Move this chat to the bin?</string>
+    <string name="email_bin_text">Its mails go to the bin of your mailbox, where your provider keeps them for a while.</string>
+    <string name="email_bin_mail_text">The mails go to the bin of your mailbox, where your provider keeps them for a while.</string>
+    <string name="email_open_original">Open original</string>
+    <string name="email_original_title">Original mail</string>
+    <string name="email_original_pictures">Pictures from the internet aren't shown. Loading them can tell the sender that you opened this mail.</string>
+    <string name="email_original_load">Load pictures</string>
+    <!-- The button that changes a mail's colours with a dark theme: what it does next. -->
+    <string name="email_original_own_colors">Show in its own colours</string>
+    <string name="email_original_dark">Show in dark colours</string>
+    <string name="email_original_failed">The web view stopped. Go back and open the mail again.</string>
+    <string name="email_original_browser">There's no web view on this computer to show the mail in.</string>
+    <string name="email_original_browser_open">Open in browser</string>
+    <string name="email_from">From</string>
+
+    <!-- Low priority: newsletters and the like, or whoever the user says. -->
+    <string name="email_senders_low">Make sender low priority</string>
+    <string name="email_senders_low_hint">All their mail goes below your other chats, without notifications</string>
+    <string name="email_senders_kept">Take sender out of low priority</string>
+    <string name="email_senders_kept_hint">All their mail shows with your other chats and notifies you</string>
+    <string name="email_senders_low_done">Mail from %1$s is now low priority</string>
+    <string name="email_senders_kept_done">Mail from %1$s isn't low priority any more</string>
+    <string name="ci_title_email">Mail info</string>
+    <plurals name="email_people">
+        <item quantity="one">%1$d person</item>
+        <item quantity="other">%1$d people</item>
+    </plurals>
+    <string name="chat_option_favourite_email">Kept with your favourites on this device</string>
+    <string name="chat_option_low_priority_email">Moves it to the archive in your mailbox</string>
+    <string name="chat_option_low_priority_email_off">Turn off to keep this mail with your other chats</string>
+    <string name="chat_option_mute_email">No notifications for this chat on this device</string>
+    <string name="profile_copy_address">Copy address</string>
+    <string name="profile_common_mails">Mails together (%1$d)</string>
+    <string name="mcp_allow_email">Email</string>
+    <string name="mcp_allow_email_summary">Assistants can read your mail and use the other permissions on it</string>
+</resources>

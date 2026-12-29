@@ -70,6 +70,7 @@ class CallRinger(
         val wanted = when (call.chat.network) {
             NetworkKind.MATRIX -> prefs.current.matrixCalls
             NetworkKind.WHATS_APP -> prefs.current.whatsAppCallsInEstuary
+            NetworkKind.EMAIL -> false
         }
         // Only calls that ring (a room's call starting just shows a join button).
         if (!wanted || !call.ring || waits.containsKey(call.chat)) return
@@ -90,6 +91,7 @@ class CallRinger(
                         ).first()
                         // Declined on another device isn't missed either.
                         NetworkKind.WHATS_APP -> engine.whatsAppRingEndFlow(call.chat, call.eventId).first() != WhatsAppRingEnd.MISSED
+                        NetworkKind.EMAIL -> false
                     }
                 }.getOrDefault(false)
             } ?: false
@@ -115,6 +117,7 @@ class CallRinger(
                 when (call.chat.network) {
                     NetworkKind.MATRIX -> core.get().matrixDeclineCall(call.chat, call.eventId)
                     NetworkKind.WHATS_APP -> core.get().whatsappDeclineCall(call.chat, call.eventId)
+                    NetworkKind.EMAIL -> Unit
                 }
             }
         }

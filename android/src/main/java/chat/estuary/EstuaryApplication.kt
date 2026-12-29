@@ -41,6 +41,7 @@ import coil3.ImageLoader
 import coil3.PlatformContext
 import coil3.SingletonImageLoader
 import coil3.gif.AnimatedImageDecoder
+import coil3.request.addLastModifiedToFileCacheKey
 import chat.estuary.contacts.PhonebookSync
 import chat.estuary.prefs.AppPrefsStore
 import chat.estuary.prefs.SharedPreferencesStore
@@ -84,6 +85,8 @@ class EstuaryApplication : Application(), SingletonImageLoader.Factory, AppServi
     override fun newImageLoader(context: PlatformContext): ImageLoader =
         ImageLoader.Builder(context)
             .components { add(AnimatedImageDecoder.Factory()) }
+            // A changed WhatsApp picture has the same file: without this the old one stays in memory.
+            .addLastModifiedToFileCacheKey(true)
             .build()
 
 

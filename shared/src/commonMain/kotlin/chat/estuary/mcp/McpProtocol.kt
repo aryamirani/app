@@ -254,10 +254,11 @@ class McpProtocol(private val tools: McpToolSet, private val appVersion: String)
         private const val CACHE_TTL_MS = 60_000L
 
         private const val INSTRUCTIONS =
-            "Estuary is the user's messaging app: their Matrix and WhatsApp chats in one inbox. Find chats " +
-                "with list_chats (or search_messages), then use their account_id and chat_id with the other " +
-                "tools. Anything you send goes out in the user's name, to real people: only send what the user " +
-                "asked for. Some tools may be missing: the user chooses what assistants may do."
+            "Estuary is the user's messaging app: their Matrix and WhatsApp chats in one inbox, and their " +
+                "email if they let assistants see it (each email thread is a chat). Find chats with list_chats " +
+                "(or search_messages), then use their account_id and chat_id with the other tools. Anything you " +
+                "send goes out in the user's name, to real people: only send what the user asked for. Some " +
+                "tools may be missing: the user chooses what assistants may do."
 
         /** A client's name from its User-Agent ("claude-code/2.1.0 (…)" → "claude-code"). */
         fun userAgentName(agent: String?): String? =

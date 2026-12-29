@@ -39,6 +39,7 @@ import chat.estuary.core.Account
 import chat.estuary.prefs.AccountLook
 import chat.estuary.ui.common.ACCOUNT_COLORS
 import chat.estuary.ui.common.LocalAccountLooks
+import chat.estuary.ui.common.ownName
 import org.jetbrains.compose.resources.stringResource
 
 /** Longest account label: it shows in a chat's top bar and in notifications. */
@@ -71,7 +72,7 @@ fun AccountLookDialog(account: Account, onDismiss: () -> Unit) {
                     value = label,
                     onValueChange = { label = it.replace('\n', ' ').take(MAX_LABEL) },
                     label = { Text(stringResource(Res.string.account_look_label)) },
-                    placeholder = { Text(account.displayName ?: account.userId) },
+                    placeholder = { Text(account.ownName) },
                     singleLine = true,
                     modifier = Modifier.fillMaxWidth(),
                 )

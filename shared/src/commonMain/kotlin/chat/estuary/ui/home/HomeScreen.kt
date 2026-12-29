@@ -48,6 +48,7 @@ import androidx.compose.ui.graphics.vector.ImageVector
 import androidx.compose.ui.unit.dp
 import androidx.compose.foundation.clickable
 import androidx.lifecycle.compose.collectAsStateWithLifecycle
+import chat.estuary.core.Account
 import chat.estuary.core.EstuaryCore
 import chat.estuary.core.ChatRef
 import chat.estuary.core.ChatSummary
@@ -76,7 +77,7 @@ fun HomeScreen(
     onOpenChat: (ChatSummary) -> Unit,
     onOpenSpace: (ChatRef, String) -> Unit,
     onOpenSettings: () -> Unit,
-    onRelinkWhatsApp: (accountId: String) -> Unit,
+    onSignInAgain: (Account) -> Unit,
     onNewChat: () -> Unit,
     onCreateRoom: (isSpace: Boolean) -> Unit,
     onScanQr: () -> Unit,
@@ -230,7 +231,7 @@ fun HomeScreen(
                 onClearFilters = inbox::clearFilters,
                 onClearAccount = { inbox.setAccount(null) },
                 onRespondToInvite = inbox::respondToInvite,
-                onRelinkWhatsApp = onRelinkWhatsApp,
+                onSignInAgain = onSignInAgain,
                 bottomClearance = clearance,
                 onLoadMore = inbox::loadMore,
                 onSetFavourite = rememberPinWithLimit(inbox::setFavourite),

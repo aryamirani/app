@@ -24,7 +24,7 @@ Estuary is, how to get it, the build prerequisites with a quick-start build, and
   (`ChatSummary`, `EstuaryCore`, …).
 - **Core:** Rust, owning all networking, storage and business logic, in its own Cargo workspace,
   `rust/`: `rust/core/` (estuary-core, the library the apps load) and the crates it is built from
-  in `rust/crates/` (shared base, Matrix, WhatsApp). See [Rust crates](#rust-crates).
+  in `rust/crates/` (shared base, Matrix, WhatsApp, email). See [Rust crates](#rust-crates).
 - **Bridge:** [UniFFI](https://mozilla.github.io/uniffi-rs/) generates the Kotlin bindings from the
   Rust core at build time, in `bindings/` (Kotlin Multiplatform: Android and the desktop JVM, plus
   the core's Android glue). Each app builds the native library for its own platform. The core
@@ -67,6 +67,8 @@ rust/                   the Rust core: a Cargo workspace
                         list, timeline, message index fed from the event cache)
   crates/whatsapp/      estuary-whatsapp: whatsapp-rust backend (session, events, message store,
                         history, timeline)
+  crates/email/         estuary-email: a mailbox by IMAP and SMTP, each thread a chat (sign-in, sync,
+                        mail store, threads, reading and writing mails)
   crates/ffi/           estuary-ffi: derive macros that let estuary-core export estuary-base's types
   uniffi-bindgen/       host tool that generates Kotlin from the built .so (same UniFFI version)
 bindings/               Gradle module :bindings (Kotlin Multiplatform), the Rust core's Kotlin API:
@@ -222,7 +224,8 @@ The release itself is made with the workflow's own token.
 **Before tagging:**
 
 - write `changelog/<version>.md` (Markdown, for users: `##` headings and `-` bullets);
-- bump `versionCode` and `versionName`;
+- bump `versionCode` and `versionName`, the crates' versions (and `rust/Cargo.lock`), and the
+  version in `readme.md`;
 - run `tools/gen_licenses.py` (and `tools/gen_licenses.py desktop`);
 - commit all of it.
 
@@ -279,6 +282,7 @@ in parallel, and an edit to one network doesn't recheck the other:
 | `estuary-base` | `rust/crates/base` | unified API types, `CoreError`, accounts, the `Network` traits, store, search, runtime, secrets |
 | `estuary-matrix` | `rust/crates/matrix` | the Matrix backend |
 | `estuary-whatsapp` | `rust/crates/whatsapp` | the WhatsApp backend |
+| `estuary-email` | `rust/crates/email` | the email backend |
 | `estuary-core` | `rust/core` | the UniFFI API (`EstuaryCore`, objects, listeners), the inbox, logging; the `.so` |
 | `estuary-ffi` | `rust/crates/ffi` | derive macros (below) |
 
@@ -726,7 +730,9 @@ own sessions.
   `/ban`, `/op`, `/topic`, `/roomname`, `/nick`, `/myroomnick`, `/join`, `/part`, `/msg`, `/dm`,
   `/create`, `/ignore`, `/whois`, `/markasdm`, `/hug`, `/discardsession`, `/roomupgrade`,
   `/clearcache`, `/logout`. WhatsApp has those it can do (groups, people, reactions). Other
-  "/words" are sent as typed.
+  "/words" are sent as typed. Mail has the message's and the mailbox's (`/react`, `/forward`,
+  `/delete` to the bin, `/star`, `/search`, `/mute`…); another network's, like `/edit`, is said to be
+  missing rather than sent, as a mail can't be taken back (`/send /edit …` sends it).
 - **Reactions** (long-press a message, or tap a reaction to add / take back yours), **reply,
   copy, edit** (own text messages; WhatsApp allows 15 minutes) and **delete for everyone**.
 - **Typing** shows above the composer and is sent while typing. WhatsApp only sends typing to
@@ -868,7 +874,11 @@ own sessions.
   copies older than a day go): the app's files have no extension, by which Windows picks the app.
   Programs and scripts are saved instead of run. Links and files open with Java's Desktop, else (Linux, where it needs GTK)
   `xdg-open`, then `gio open`; with no browser at all, the sign-in shows its link to copy, and the
-  browser's return still arrives.
+  browser's return still arrives. On Windows, the dialogs and opening links each have a thread that
+  stays (`WindowsShellThread`): Windows' shell calls back into the thread that called it, and ends
+  the process if its COM apartment is gone. Opened from a passing thread, a link leaves just that
+  behind. A test copy ended with this error on 2026-12-28 (0x80010012 in a COM thread); links were
+  the one place found still doing it, though the crash itself doesn't say what it was about.
 - **Keyboard first (the message box):**
   - **Choosing a message:** ↑ past the start of the text (in an empty box at once; otherwise the
     first ↑ takes the caret to the start) highlights the newest message, and ↑/↓ go through them
@@ -886,8 +896,10 @@ own sessions.
     `/history`, `/source`, and `/react` (without an emoji, the picker). Each acts on the chosen
     message and runs the same row of its menu, so it's there only where the menu has it
     (`messageActions` in `MessageActions.kt`, `CommandSpec.message`). Typing `/` with a message
-    chosen suggests them first. `/edit` with none chosen edits the user's last message (the old
-    ↑ shortcut).
+    chosen suggests them first; with none chosen they come last, once a letter is typed (0.8.0 to
+    0.10.1 left them out, which looked as if they were gone). `/edit` with none chosen edits the
+    user's last message (the old ↑ shortcut). Enter on a command typed out in full runs it, if it
+    needs nothing after it; otherwise it completes the highlighted one, as Tab does.
   - **Chat commands:** `/attach`, `/search`, `/mute` / `/unmute`, `/unread` (marks it and closes
     it), `/call` / `/video`.
   - **No new Ctrl or Alt combinations:** the user asked for as little clash with the system's
@@ -1844,7 +1856,7 @@ offers is used (no hand-built requests): `client.status()` and `client.newslette
   WhatsApp itself, whose on-device databases (`msgstore.db`, `axolotl.db`) are plain SQLite in its
   private storage; only its backups are encrypted.
 - **Searchable text is stored unencrypted** by design, so it can be searched: the inbox index
-  (`inbox.db`: chat names and latest messages), WhatsApp's `messages.db` and each Matrix account's
+  (`inbox.db`: chat names and latest messages), WhatsApp's `messages.db`, email's `email.db` and each Matrix account's
   `search.db` (message text). Like the WhatsApp stores they rely on Android's file-based encryption
   and the app sandbox, and live in `noBackupFilesDir`. matrix-sdk's own stores (keys, state, event
   cache) stay encrypted.
@@ -1978,6 +1990,109 @@ store through `rustls-platform-verifier`, which calls into the JVM:
   HTTP (version check, media) goes through reqwest with the Android trust store, like Matrix.
   Both rustls crypto backends are linked, so the core installs aws-lc-rs as the process default.
 
+### Email (from 0.11.0)
+
+A mailbox beside the chats (`rust/crates/email`; screens in `shared/…/ui/email/`), read by IMAP and
+sent by SMTP with a password. "Beta" in Add account; nothing else shows it until there's an account.
+
+- **No sign-in with Google.** Reading Gmail with OAuth is a restricted scope: a public app needs a
+  security assessment that costs money every year. An app password (needs 2-Step Verification)
+  works without one. Microsoft takes no passwords any more; its sign-in is free and comes next.
+- **One thread is one chat,** named after its subject. Threads are made from `Message-ID`,
+  `In-Reply-To` and `References`, the same for every provider (Gmail's own thread ids aren't used).
+  A mail that answers without saying which joins a thread of the same subject from the last 30 days.
+  A chat's id never changes: when a late mail shows two threads to be one, the newer id becomes
+  another name of the older one. A mail is one message, and each file it came with another
+  (`<Message-ID>#<section>`): what's done to one of them is done to the mail.
+- **Several mailboxes** work side by side, each an account of its own with its own folder and
+  connections. The same mailbox can't be added twice. A mail that reaches two of them is a chat in
+  each. A mailbox is named by its address, as one person's all have the same name. New mail, also
+  from a tapped or scanned address, has a "From" when there's more than one; replies leave from the
+  mailbox the chat is in.
+- **Finding the servers** (`discover.rs`): a built-in list (Gmail, iCloud, Fastmail, Yahoo, …), then
+  the domain's own autoconfig address, then Thunderbird's public list, then `imap.`/`smtp.` and the
+  like. Only the domain leaves the device, never the address. Else the user types them in. Both
+  servers are signed in to before the account is saved.
+- **Connections** are TLS or STARTTLS with a certificate the system trusts. Unencrypted ones only to
+  this same device (a mail bridge such as Proton's). The password is sealed like Matrix's session
+  (`login.sealed`). Three refusals in a row count as signed out; the mail stays.
+- **Sync** (`sync.rs`): one connection waits in the inbox (IDLE, renewed every 10 minutes; servers
+  without it are asked every 2), another reads and writes and closes when idle, up to three more
+  fetch files. Folders are found by their role: Inbox, Sent and Archive, or Gmail's All Mail, then
+  the user's own; bin, spam and drafts are left out. The last 90 days first (30 days, a year or all,
+  per account). Mails up to 100 KB are fetched whole, of bigger ones the text; files when opened.
+- **Folders are spaces** (`folders.rs`): each folder the user made (Gmail: label) with mail in it is
+  a space in the Spaces tab, with its chats and the folders in it. Its id is the folder's name on the
+  server. Folders that mail apps make for themselves are left out, and so are empty ones, and any
+  past the first 100. They're only shown: Estuary doesn't make folders or move mail into them.
+  Besides the inbox, folders are looked through every 15 minutes. Mail that's in a folder and not in
+  the inbox was put away, by the user or a rule of theirs: low priority, no notifications. Turning
+  "Low priority" off for its chat shows it with the others and leaves it in its folder.
+- **The mailbox follows Estuary:** reading, starring, archiving (Low priority) and deleting (to the
+  bin; nothing is erased) reach the server, waiting in `changes` while offline, and what other apps
+  did comes back. Favourites, mutes and "marked unread" for chats without unread mail stay here.
+- **What a bubble shows** (`parse.rs`, `quotes.rs`, `html.rs`): the mail's own text, without quoted
+  mails and signatures, in the HTML subset of Matrix messages. It's read from the mail's HTML if it
+  has any, as many mails have no plain version or one that says nothing; else from the plain text.
+- **Nothing in a mail is loaded from anywhere** (pictures, fonts, styles, frames, tracking pixels),
+  as that tells the sender when and where it was opened. "Open original" shows the design: ammonia
+  leaves known tags only, and the page's policy allows what's in the mail itself (no scripts, forms,
+  frames or network, no looking up where links lead). "Load pictures" allows pictures, for that mail
+  and that time. On Android that's a WebView without JavaScript and with the network blocked; on the
+  desktop the widgets' web view in a page mode (`Spec::page`: no JavaScript or downloads, no going
+  anywhere else), served by `WidgetHostServer.publish` with the same policy in its headers, at an
+  address with a random secret while it's on screen.
+- **"Open original" fits a dark theme** (`dark.rs`), with a button in its bar for the mail's own
+  colours (for that mail; the next is dark again). The core rewrites the colours in the mail's
+  styles and attributes one by one, by their lightness as the eye sees it (OKLab): white becomes the
+  app's background, black its text, and colours keep their hue. Pictures stay as they are, which an
+  inverted page wouldn't do, and it needs no scripts. A mail's own styles for dark screens
+  (`prefers-color-scheme`) follow the app's theme, not the system's. The last mail shown stays in
+  memory for five minutes, so switching doesn't fetch it again.
+- **No white flash before a page** (`beside` in `rust/crates/webview/src/view.rs`): wry shows its
+  window before the engine has started, which on Windows takes up to a second and is white until
+  then. So a view starts out of sight, left of the window's content, and moves into place when its
+  page starts loading (a widget's when its view is made).
+- **One request goes to a third party**, at sign-in: Thunderbird's list of mail servers, with the
+  address's domain only.
+- **Low priority** (`bulk.rs`): newsletters and offers, as if they were archived: below the other
+  chats, behind the "Low priority" filter, not in the taskbar's count, and without notifications.
+  They stay in the mailbox's inbox. Only mail with the one-click `List-Unsubscribe-Post`, which
+  Gmail and Yahoo ask of mass marketing, or with an unsubscribe link from a sender like
+  `newsletter@` counts. The first version also took `noreply@` senders, `Precedence`,
+  `Auto-Submitted` and any unsubscribe link, which hid receipts, alerts and most other useful mail.
+  On Gmail, what it marks important or puts under Primary doesn't count (`X-GM-RAW`). Neither do
+  lists people write to (`List-Post`) and anyone the user has written to. The user can say
+  otherwise for a thread (the chat's "Low priority") or for a sender (now and later).
+- **Replies go to everyone** on the mail being answered (`recipients.rs`: `Reply-To` respected, the
+  user's own address left out), which the line above the message box says. Another choice made there
+  is for the next mail only. Several files go as one mail (up to 18 MB, as encoding adds a third).
+  **Bcc** goes to the server with the mail but isn't written in it; only the copy in Sent says who
+  got one. Where the provider makes that copy (Gmail), its other apps may not show them.
+- **Every mail is shown before it goes** (`MailPreview.kt`), as it can't be taken back or changed:
+  from, everyone who gets it with their addresses, subject, text, files and the quoted mail. That's
+  so for sharing and forwarding too, and why notifications have no reply box for mail. What was shown
+  is what's sent: a mail that arrives meanwhile doesn't change the recipients or the quote.
+- **Reactions** are mails of their own; there's no standard way every provider follows.
+  - Sent the way [Gmail does](https://developers.google.com/workspace/gmail/reactions/format): Gmail
+    and Estuary show them at the mail, everyone else gets a short one. Estuary asks first, as there's
+    no way to take one back. Not for lists, more than 20 people or being in Bcc, as in Gmail.
+  - Read in Gmail's form and in [RFC 9078](https://www.rfc-editor.org/rfc/rfc9078.txt)'s, and shown at
+    the mail instead of as one. Outlook keeps reactions in Exchange and sends people elsewhere a
+    notice; those are recognised by their English wording only, and that hasn't been checked with a
+    real one.
+- **Sending** (`outbox.rs`, `outgoing.rs`): plain text and HTML in one mail, with the answered mail
+  quoted below for people with other mail apps. The outbox outlives a restart. If the
+  connection breaks at the wrong moment, the Sent folder is searched for the Message-ID before
+  another try, so nobody gets a mail twice. A copy goes to Sent unless the provider makes one (Gmail).
+- **What mail can't do** isn't offered: `NetworkKind.features` (`shared/…/core/NetworkFeatures.kt`)
+  says what the chats of a network have. New code asks it rather than "not Matrix" or "not WhatsApp".
+- **Android** keeps the service on for a mailbox, as for WhatsApp: mail servers push to no one else.
+- **MCP** leaves email accounts out until the "Email" permission is on: a mailbox holds password
+  resets and sign-in codes, and anyone can send text to it. Sending and reacting always ask the user.
+- **Storage:** `email.db` in the account's folder, not encrypted by the app, like WhatsApp's stores.
+- **Tests** run against a scripted IMAP and SMTP server in the crate (`testing.rs`).
+
 ### API conventions
 
 Keep new APIs consistent with these.
@@ -2020,7 +2135,9 @@ core's crates, and on the desktop the widgets' web view helper's too; each crate
 files, or the standard text of the licence it names) plus the Android libraries; run it again
 when dependencies change. All Rust dependencies are under permissive licences (MIT, Apache-2.0,
 BSD, ISC, Zlib, Unicode) or MPL-2.0 (uniffi, eyeball, imbl, readlock, symphonia; option-ext
-through wry), which only asks for the notice and, for changed files, their source. The Android libraries are
+through wry; cssparser and dtoa-short through ammonia), which only asks for the notice and, for
+changed files, their source. (self_cell, through async-imap, offers
+Apache-2.0 or GPL-2.0: Estuary uses it under Apache-2.0.) The Android libraries are
 Apache-2.0, BSD-3-Clause (WebRTC, protobuf), MIT (semver4j, JWTDecode) or public domain (JAIN-SIP),
 each listed with its own text. No AGPL code: Element Call isn't used (see [Calls](#calls)).
 
@@ -2036,6 +2153,11 @@ already resolves, so nothing is compiled twice):
 | libcrux-ml-kem (+ libcrux-intrinsics, -platform, -secrets, -sha3, -traits; WhatsApp's post-quantum sessions, transitive) | 0.0.12 | Apache-2.0 |
 | sha1_smol (transitive, whatsapp-rust 0.9) | 1.0.1 | BSD-3-Clause |
 | diesel, diesel_migrations (via the WhatsApp store) | 2.4.0 | MIT OR Apache-2.0 |
+| async-imap (email: reading; on tokio) | 0.12.0 | Apache-2.0 OR MIT |
+| lettre (email: writing and sending) | 0.11.27 | MIT |
+| mail-parser (email: parsing) | 1.1.2 | Apache-2.0 OR MIT |
+| ammonia (email: cleaning HTML; + html5ever) | 4.2.7 | MIT OR Apache-2.0 |
+| tokio-rustls | 0.26.6 | MIT OR Apache-2.0 |
 | buffa (WhatsApp protobuf runtime, transitive) | 0.9.2 | Apache-2.0 |
 | ring (WhatsApp WebSocket TLS, transitive) | 0.17.14 | Apache-2.0 AND ISC |
 | webpki-roots (transitive) | 1.0.12 | CDLA-Permissive-2.0 |
@@ -2191,21 +2313,30 @@ on 1.13 unchanged. MapLibre Compose 0.20 didn't (its snapshotter used a 1.12 int
   shows as video); otherwise they happen in WhatsApp or the phone app.
 - **Search:** Matrix messages are searchable once they reached the device (see [Message search](#message-search)). Languages
   written without spaces (Chinese, Japanese, Thai) only match at the start of a run of text.
+- **Email:**
+  - Mail can't be moved into a folder from Estuary. A folder that lost its last mail of the chosen
+    range isn't shown.
+  - A reaction can't be taken back, and Outlook's are recognised in English only.
+  - Replies always go out from the account's own address, not an alias.
+  - Two mails with the same Message-ID count as one.
+  - Search covers the mail kept on this device.
+  - No signatures, scheduled mail, undo, PGP or S/MIME; invitations show as files.
 
 ## Roadmap
 
 Not built yet, roughly in the planned order:
 
-1. **WhatsApp without the always-on service:** Matrix uses push since 0.6.0, but WhatsApp doesn't
+1. **Email, the rest:** signing in with Microsoft (Outlook, Hotmail, Microsoft 365).
+2. **WhatsApp without the always-on service:** Matrix uses push since 0.6.0, but WhatsApp doesn't
    push to linked devices, so WhatsApp accounts still keep a connection open.
-2. **WhatsApp Status and Channels, the rest:** both are in since 0.7.0, off by default (see
+3. **WhatsApp Status and Channels, the rest:** both are in since 0.7.0, off by default (see
    "WhatsApp Status and Channels" above); browsing WhatsApp's channel directory waits for
    whatsapp-rust to offer it.
-3. **Calls, the rest:** Matrix calls and WhatsApp voice, video and group calls are in; what's
+4. **Calls, the rest:** Matrix calls and WhatsApp voice, video and group calls are in; what's
    missing is under Known limitations.
-4. **Android's own backup and device-to-device transfer** (the encrypted backup file, chat export
+5. **Android's own backup and device-to-device transfer** (the encrypted backup file, chat export
    and storage management are done).
-5. **The desktop app (in progress):** done so far: Windows and Linux installers, the store key
+6. **The desktop app (in progress):** done so far: Windows and Linux installers, the store key
    (DPAPI, the Secret Service), video and animated stickers, backup and the app lock, chats in
    windows of their own, starting with the computer, maps and "where you are" (Windows), calls
    (Matrix and WhatsApp, voice, video, screen sharing), selectable text, keyboard shortcuts,
@@ -2263,6 +2394,8 @@ Later:
   `~/.rustup` from Defender's real-time scanning (admin PowerShell: `Add-MpPreference
   -ExclusionPath …`), or use a Dev Drive. Host builds link with the toolchain's `rust-lld`
   (`rust/.cargo/config.toml`).
+- **`ClassFormatError: Illegal method name "<anonymous>"` at runtime, though it compiled**: a
+  `return@key` inside Compose's `key(…) { }`. Use if/else there.
 - **`UniFFI API checksum mismatch` or `UnsatisfiedLinkError` at runtime**: the bindings and the
   `.so` came from different builds. Run `./gradlew clean` and rebuild.
 - **TLS errors / `rustls-platform-verifier` version mismatch**: set `rustlsPlatformVerifier` in

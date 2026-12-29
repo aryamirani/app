@@ -137,6 +137,7 @@ class CoreCalls(
         NetworkKind.MATRIX -> prefs.current.matrixCalls
         // Groups only (not channels or broadcast lists).
         NetworkKind.WHATS_APP -> isDirect || (chat.id.endsWith("@g.us") && prefs.current.whatsAppCallsInEstuary)
+        NetworkKind.EMAIL -> false
     }
 
     // Nothing hands WhatsApp calls to another app here.

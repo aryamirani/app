@@ -167,7 +167,7 @@ internal fun LinkMenu(url: String, onOpen: () -> Unit, onDismiss: () -> Unit) {
     val platform = app.platform
     val uriHandler = LocalUriHandler.current
     val kind = linkKind(url)
-    val web = url.startsWith("http://", ignoreCase = true) || url.startsWith("https://", ignoreCase = true)
+    val web = isWebAddress(url)
     val linksInApp = app.prefs.current.linksInApp
 
     @Composable

@@ -922,6 +922,10 @@ own sessions.
     needs nothing after it; otherwise it completes the highlighted one, as Tab does.
   - **Chat commands:** `/attach`, `/search`, `/mute` / `/unmute`, `/unread` (marks it and closes
     it), `/call` / `/video`.
+  - **Esc goes back** when nothing nearer takes it (a pop-up, a reply, the chat's search, selected
+    messages), one screen at a time, also with the list beside the chat (`backBehavior` in
+    `MainNavigation.kt`). The list–detail layout's default undoes only what changes the panes, so
+    Esc did nothing there. It closes what's beside the list before the list changes tabs.
   - **No new Ctrl or Alt combinations:** the user asked for as little clash with the system's
     shortcuts as possible; emoji stay on `:`.
   - **Pop-ups and focus:**

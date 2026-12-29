@@ -2341,8 +2341,11 @@ on 1.13 unchanged. MapLibre Compose 0.20 didn't (its snapshotter used a 1.12 int
   (MSC4274) aren't used: several pictures go as separate messages.
 - **WhatsApp announcement answers:** a notification or search result for one opens the group, not
   its thread, and reading them sends no read receipts.
-- **WhatsApp privacy:** "My contacts except…" can't be offered: whatsapp-rust 0.9 can send the
-  excluded list but not read it (or its hash) back, so Estuary couldn't show or keep the list.
+- **WhatsApp privacy:** "My contacts except…" can't leave out a contact who isn't on WhatsApp yet: they
+  have to be picked again once they join. WhatsApp lists people by LID, which comes from
+  whatsapp-rust or the contacts the phone synced; it's asked only about the others, once a day at
+  most (`lookups.rs`; so does posting a status), as checking many numbers again and again looks
+  like spamming.
   Chat themes show as a line only (see "Chats, groups and more"). Scheduling on WhatsApp is text
   only and not for replies or view once (Estuary's own scheduling does the rest).
 - **Notifications** need the service: if Android stops it (battery optimisation on, or a

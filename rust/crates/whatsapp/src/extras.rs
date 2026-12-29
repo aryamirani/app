@@ -274,11 +274,10 @@ impl WhatsAppNetwork {
             if absent.contains(&jid) {
                 continue;
             }
-            let other = self.other_form(&jid).await;
             let (lid, pn_jid) = if jid.is_lid() {
-                (Some(jid.clone()), other)
+                (Some(jid.clone()), self.other_form(&jid).await)
             } else {
-                (other, Some(jid.clone()))
+                (self.known_lid(&jid).await?, Some(jid.clone()))
             };
             let lid = lid.ok_or_else(|| {
                 CoreError::not_found(format!("{} isn't on WhatsApp", convert::phone_label(&jid)))

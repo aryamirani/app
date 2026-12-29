@@ -658,10 +658,8 @@ impl WhatsAppNetwork {
         }
         // WhatsApp sends to people by their LID: asking whether the others are on WhatsApp
         // teaches the library theirs (it skips anyone whose LID it doesn't know).
-        for chunk in unknown_lids.chunks(100) {
-            if let Err(e) = client.contacts().is_on_whatsapp(chunk).await {
-                warn!("cannot look up WhatsApp contacts for a status update: {e}");
-            }
+        if let Err(e) = self.learn_lids(&unknown_lids).await {
+            warn!("for a status update: {e}");
         }
         if recipients.is_empty() {
             return Err(CoreError::unsupported(

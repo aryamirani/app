@@ -1,7 +1,7 @@
 //! WhatsApp privacy settings and blocked contacts, read receipts and typing, chats marked
 //! unread, starred messages, deleting for oneself, and a chat's gallery.
 
-use std::collections::{HashMap, HashSet};
+use std::collections::HashMap;
 
 use whatsapp_rust::{
     Jid, NodeBuilder, Server,
@@ -256,33 +256,16 @@ impl WhatsAppNetwork {
                 pn_jid,
             })
             .collect();
-        // WhatsApp lists people by LID: looking up the others teaches the library theirs.
+        // WhatsApp lists people by LID.
         let mut people = Vec::with_capacity(added.len());
-        let mut unknown = Vec::new();
         for id in added {
             let jid: Jid = id
                 .parse()
                 .map_err(|e| CoreError::invalid_argument(format!("not a WhatsApp id: {e}")))?;
-            if jid.is_pn() && self.other_form(&jid).await.is_none() {
-                unknown.push(jid.clone());
-            }
             people.push(jid);
         }
         // Contacts who aren't on WhatsApp see nothing anyway: they don't stop the others.
-        let mut absent = HashSet::new();
-        for chunk in unknown.chunks(100) {
-            let found = client
-                .contacts()
-                .is_on_whatsapp(chunk)
-                .await
-                .map_err(failed("cannot look up your contacts"))?;
-            absent.extend(
-                found
-                    .into_iter()
-                    .filter(|user| !user.is_registered && user.contact_error.is_none())
-                    .map(|user| user.jid),
-            );
-        }
+        let mut absent = self.learn_lids(&people).await?;
         // Nobody else to leave out: say so.
         if users.is_empty() && people.iter().all(|jid| absent.contains(jid)) {
             absent.clear();

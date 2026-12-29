@@ -653,12 +653,8 @@ pub(super) fn to_pack(id: String, fallback_name: String, raw: RawPack) -> ImageP
 /// An account data event's content: `None` if there's none (or it's unreadable), `Err` if the
 /// server couldn't be asked.
 async fn account_data<T: serde::de::DeserializeOwned>(client: &Client, kind: &str) -> Result<Option<T>, ()> {
-    let raw = client
-        .account()
-        .fetch_account_data(GlobalAccountDataEventType::from(kind))
-        .await
-        .map_err(drop)?;
-    Ok(raw.and_then(|raw| serde_json::from_str(raw.json().get()).ok()))
+    let json = super::packs::fetch_account_data(client, kind).await.map_err(drop)?;
+    Ok(json.and_then(|json| serde_json::from_str(&json).ok()))
 }
 
 /// A state event's content, like [`account_data`]. Rooms the user can't see have none.
@@ -674,7 +670,7 @@ async fn room_state<T: serde::de::DeserializeOwned>(
         StateEventType::from(kind),
         key.to_owned(),
     );
-    match client.send(request).await {
+    match client.send(request).with_request_config(super::packs::soon()).await {
         Ok(response) => Ok(serde_json::from_str(response.event_or_content.get()).ok()),
         Err(e) if e.client_api_error_kind().is_some() => Ok(None),
         Err(_) => Err(()),

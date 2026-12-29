@@ -1360,6 +1360,16 @@ impl MatrixNetwork {
         }
     }
 
+    /// The user's own image pack as last synced: at once, and maybe behind [`Self::image_pack`].
+    pub async fn own_image_pack_stored(&self) -> Result<EditablePack, CoreError> {
+        packs::own_stored(&self.client).await
+    }
+
+    /// As [`Self::image_packs_used_everywhere`], as last synced: at once, without pictures.
+    pub async fn image_packs_used_everywhere_stored(&self) -> Result<Vec<ImagePack>, CoreError> {
+        packs::used_everywhere_stored(&self.client).await
+    }
+
     /// Adds a picture to the user's own pack or room `room_id`'s, as an emoji and/or a sticker.
     pub async fn image_pack_add(
         &self,

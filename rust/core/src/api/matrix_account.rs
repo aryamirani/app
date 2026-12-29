@@ -116,6 +116,30 @@ impl EstuaryCore {
         .await
     }
 
+    /// The user's own image pack as last synced: at once, and maybe behind
+    /// [`Self::matrix_image_pack`].
+    pub async fn matrix_own_image_pack_stored(&self, account_id: String) -> Result<EditablePack, CoreError> {
+        let shared = self.shared.clone();
+        runtime::run(async move {
+            let network = shared.accounts.get(&account_id)?;
+            matrix_of(&*network)?.own_image_pack_stored().await
+        })
+        .await
+    }
+
+    /// As [`Self::matrix_image_packs_used_everywhere`], as last synced: at once, without pictures.
+    pub async fn matrix_image_packs_used_everywhere_stored(
+        &self,
+        account_id: String,
+    ) -> Result<Vec<ImagePack>, CoreError> {
+        let shared = self.shared.clone();
+        runtime::run(async move {
+            let network = shared.accounts.get(&account_id)?;
+            matrix_of(&*network)?.image_packs_used_everywhere_stored().await
+        })
+        .await
+    }
+
     /// Adds a picture to a pack (the user's own, or room `room_id`'s) as an emoji and/or a
     /// sticker, named `name`. Returns its shortcode.
     pub async fn matrix_image_pack_add(

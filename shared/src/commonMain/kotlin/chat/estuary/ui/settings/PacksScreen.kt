@@ -153,15 +153,17 @@ fun PackEditor(accountId: String, roomId: String?, modifier: Modifier = Modifier
     // What the next picked picture is added as.
     var addingEmoji by remember { mutableStateOf(true) }
     LaunchedEffect(accountId, roomId, reload) {
-        // The user's own is on the device already: shown while the server is asked, or if it doesn't answer.
+        // The user's own is on the device already: shown while the server is asked, or if it doesn't
+        // answer. Not an empty one: it may just not have synced yet.
         if (roomId == null && pack == null) {
             pack = runCatching { app.core.get().matrixOwnImagePackStored(accountId) }.getOrNull()
+                ?.takeIf { it.pack.images.isNotEmpty() }
         }
         try {
             pack = app.core.get().matrixImagePack(accountId, roomId)
             error = null
         } catch (e: CoreException) {
-            if (pack == null) error = e.userMessage() else if (reload > 0) app.platform.toast(e.userMessage(), long = true)
+            if (pack == null) error = e.userMessage() else app.platform.toast(e.userMessage(), long = true)
         }
     }
     fun run(block: suspend () -> Unit) {
@@ -349,19 +351,24 @@ private fun RoomPacksUsedEverywhere(accountId: String, modifier: Modifier = Modi
     val scope = rememberCoroutineScope()
     var reload by remember { mutableIntStateOf(0) }
     var packs by remember(accountId) { mutableStateOf<List<ImagePack>?>(null) }
+    var error by remember(accountId) { mutableStateOf<String?>(null) }
     LaunchedEffect(accountId, reload) {
-        if (packs == null) packs = runCatching { app.core.get().matrixImagePacksUsedEverywhereStored(accountId) }.getOrNull()
+        // As above: none may only mean that they haven't synced yet.
+        if (packs == null) {
+            packs = runCatching { app.core.get().matrixImagePacksUsedEverywhereStored(accountId) }.getOrNull()?.ifEmpty { null }
+        }
         try {
             packs = app.core.get().matrixImagePacksUsedEverywhere(accountId)
+            error = null
         } catch (e: CoreException) {
-            if (packs == null || reload > 0) platform.toast(e.userMessage(), long = true)
-            packs = packs.orEmpty()
+            if (packs == null) error = e.userMessage() else platform.toast(e.userMessage(), long = true)
         }
     }
     Column(modifier) {
         val list = packs
         when {
-            list == null -> CircularProgressIndicator(Modifier.size(24.dp))
+            list == null && error == null -> CircularProgressIndicator(Modifier.size(24.dp))
+            list == null -> Text(error.orEmpty(), color = MaterialTheme.colorScheme.error)
             list.isEmpty() -> Text(
                 stringResource(Res.string.packs_everywhere_none),
                 color = MaterialTheme.colorScheme.onSurfaceVariant,

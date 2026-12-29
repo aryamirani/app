@@ -249,6 +249,53 @@ pub fn fold(text: &str) -> String {
         .collect()
 }
 
+/// `LIKE` patterns for the WhatsApp addresses (`<number>@s.whatsapp.net`) of the people whose
+/// phone number `query` is, or is part of, however it's written: "+1 (555) 010-0001", "0049 …",
+/// or with a country's leading 0. None if it isn't a number: the rest of an address is the same
+/// for everyone, so words mustn't be looked for in it.
+pub fn whatsapp_number_patterns(query: &str) -> Vec<String> {
+    // Copied numbers can come with invisible marks for the direction of the text.
+    let is_mark = |c: char| matches!(c, '\u{200E}' | '\u{200F}' | '\u{202A}'..='\u{202E}' | '\u{2066}'..='\u{2069}');
+    let query = query.trim_matches(|c: char| c.is_whitespace() || is_mark(c));
+    let (has_code, number) = match query.strip_prefix('+') {
+        Some(rest) => (true, rest),
+        None => (false, query),
+    };
+    // "+44 (0)20 …": the 0 is only for calls within the country.
+    let number = if has_code {
+        number.replacen("(0)", "", 1)
+    } else {
+        number.to_owned()
+    };
+    let between = |c: char| {
+        c.is_whitespace()
+            || is_mark(c)
+            || matches!(c, '-' | '(' | ')' | '.' | '/' | '\u{2010}'..='\u{2015}')
+    };
+    if number.chars().any(|c| !c.is_ascii_digit() && !between(c)) {
+        return Vec::new();
+    }
+    let digits: String = number.chars().filter(char::is_ascii_digit).collect();
+    if digits.is_empty() {
+        return Vec::new();
+    }
+    let starts = |digits: &str| format!("{digits}%@s.whatsapp.net");
+    let has = |digits: &str| format!("%{digits}%@s.whatsapp.net");
+    if has_code {
+        return vec![starts(&digits)];
+    }
+    let mut patterns = vec![has(&digits)];
+    // A few digits starting with 0 are more likely from the middle of a number.
+    if digits.len() >= 7 {
+        match digits.strip_prefix("00") {
+            // Country codes never start with 0.
+            Some(rest) if !rest.starts_with('0') => patterns.push(starts(rest)),
+            _ => patterns.extend(digits.strip_prefix('0').map(has)),
+        }
+    }
+    patterns
+}
+
 /// Prepares the folded query once, then ranks folded chat names without per-row allocations.
 pub struct ChatNameSearch {
     query: String,
@@ -408,6 +455,56 @@ mod tests {
         let mut alternatives = vec![Vec::new()];
         add_typo_alternatives(&conn, &words, &mut alternatives).unwrap();
         assert!(alternatives[0].is_empty());
+    }
+
+    #[test]
+    fn numbers_are_found_however_they_are_written() {
+        let conn = Connection::open_in_memory().unwrap();
+        let finds = |query: &str, address: &str| {
+            whatsapp_number_patterns(query).iter().any(|pattern| {
+                conn.query_row("SELECT ?1 LIKE ?2", [address, pattern], |r| r.get(0))
+                    .unwrap()
+            })
+        };
+        let us = "15550100001@s.whatsapp.net";
+        for query in [
+            "15550100001",
+            "+15550100001",
+            "+1 555 010 0001",
+            "+1 (555) 010-0001",
+            "001 555 010 0001",
+            "555.010.0001",
+            "555 010",
+            "+1 555",
+            "0001",
+            "0100001",
+            "\u{202A}+1\u{A0}555\u{2011}010\u{2011}0001\u{202C}",
+        ] {
+            assert!(finds(query, us), "{query}");
+        }
+        for query in ["+555 010 0001", "+1 555 010 0002", "2", "001 556 010 0001"] {
+            assert!(!finds(query, us), "{query}");
+        }
+        // Written as within the country, and with its 0 in brackets.
+        assert!(finds("020 7946 0001", "442079460001@s.whatsapp.net"));
+        assert!(finds("+44 (0)20 7946 0001", "442079460001@s.whatsapp.net"));
+        // Only people's addresses have their number.
+        assert!(!finds("15550100001", "15550100001@lid"));
+        assert!(!finds("15550100001", "15550100001-1400000000@g.us"));
+    }
+
+    #[test]
+    fn words_are_not_numbers() {
+        for query in [
+            "", " ", "+", "()", "hat", "s", "net", "whatsapp", "@", "1@", "room 5", "5%", "1+1",
+            "12_",
+        ] {
+            assert_eq!(
+                whatsapp_number_patterns(query),
+                Vec::<String>::new(),
+                "{query}"
+            );
+        }
     }
 
     #[test]

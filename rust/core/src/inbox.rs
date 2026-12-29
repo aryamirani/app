@@ -808,10 +808,17 @@ fn page(conn: &mut Connection, query: &InboxQuery, limit: u32) -> rusqlite::Resu
             )?;
             format!("estuary_name_rank(c.name_key, ?{n})")
         };
-        let rank = format!(
-            "CASE WHEN c.network = 'whatsapp' AND instr(c.chat_id, ?{n}) > 0 THEN 1
-                  ELSE {name_rank} END"
-        );
+        let numbers = search::whatsapp_number_patterns(name);
+        let rank = if numbers.is_empty() {
+            name_rank
+        } else {
+            args.push(Box::new(to_json(&numbers)?));
+            format!(
+                "max({name_rank}, c.network = 'whatsapp' AND EXISTS (
+                     SELECT 1 FROM json_each(?{}) WHERE c.chat_id LIKE value))",
+                args.len()
+            )
+        };
         conditions.push(format!("({rank}) > 0"));
         name_order = format!("({rank}) DESC, ");
     }
@@ -1380,6 +1387,51 @@ mod tests {
     }
 
     #[tokio::test]
+    async fn whatsapp_chats_are_found_by_name_or_number_only() {
+        let inbox = inbox("numbers");
+        inbox
+            .write_chats(
+                &"wa".into(),
+                vec![
+                    chat("wa", "15550100001@s.whatsapp.net", "Alice", Some(4), 0),
+                    chat("wa", "15550100002@s.whatsapp.net", "Hatter", Some(3), 0),
+                    chat("wa", "120363000000000001@g.us", "Bus club", Some(2), 0),
+                    chat("wa", "15550100003@s.whatsapp.net", "Room 555", Some(1), 0),
+                ],
+                &mut Indexed::default(),
+            )
+            .await
+            .unwrap();
+        for (name, expected) in [
+            // Not everyone, for being in every address ("…@s.whatsapp.net", "…@g.us").
+            ("hat", vec!["15550100002@s.whatsapp.net"]),
+            ("us", vec!["120363000000000001@g.us"]),
+            ("whatsapp", vec![]),
+            ("net", vec![]),
+            // Numbers, however they're written.
+            ("15550100001", vec!["15550100001@s.whatsapp.net"]),
+            ("+1 555 010 0001", vec!["15550100001@s.whatsapp.net"]),
+            ("(555) 010-0002", vec!["15550100002@s.whatsapp.net"]),
+            ("120363", vec![]),
+            // Names first, then numbers.
+            (
+                "555",
+                vec![
+                    "15550100003@s.whatsapp.net",
+                    "15550100001@s.whatsapp.net",
+                    "15550100002@s.whatsapp.net",
+                ],
+            ),
+        ] {
+            let query = InboxQuery {
+                name: Some(name.into()),
+                ..Default::default()
+            };
+            assert_eq!(ids(&inbox, query).await, expected, "{name}");
+        }
+    }
+
+    #[tokio::test]
     async fn a_chat_read_here_shows_so_ahead_of_its_network() {
         let inbox = inbox("read");
         let mut state = Indexed::default();
@@ -1474,7 +1526,7 @@ mod tests {
             .await,
             ["!inv", "!a"]
         );
-        for (name, expected) in [("cafe", "!a"), ("ZOE", "1@s"), ("%_", "!c"), ("1@", "1@s")] {
+        for (name, expected) in [("cafe", "!a"), ("ZOE", "1@s"), ("%_", "!c")] {
             assert_eq!(
                 query(InboxQuery {
                     name: Some(name.into()),

@@ -3787,6 +3787,8 @@ impl MessageStore {
             pattern.push(c);
         }
         pattern.push('%');
+        let numbers = serde_json::to_string(&estuary_base::search::whatsapp_number_patterns(query))
+            .map_err(|e| CoreError::storage(e.to_string()))?;
         self.db
             .call(move |conn| {
                 // People WhatsApp told us about, then phone contacts not among them yet.
@@ -3801,17 +3803,21 @@ impl MessageStore {
                          FROM contacts k
                          WHERE k.phonebook_name LIKE ?1 ESCAPE '\\'
                             OR k.full_name LIKE ?1 ESCAPE '\\' OR k.push_name LIKE ?1 ESCAPE '\\'
-                            OR k.jid LIKE ?1 ESCAPE '\\'
+                            OR EXISTS (SELECT 1 FROM json_each(?3) n
+                                       WHERE k.jid LIKE n.value OR EXISTS (
+                                           SELECT 1 FROM identities i
+                                           WHERE i.id = k.jid AND i.wire LIKE n.value))
                          UNION ALL
                          SELECT p.wire, p.name, p.wire, 0 FROM phonebook p
-                         WHERE (p.name LIKE ?1 ESCAPE '\\' OR p.wire LIKE ?1 ESCAPE '\\')
+                         WHERE (p.name LIKE ?1 ESCAPE '\\' OR EXISTS (
+                                    SELECT 1 FROM json_each(?3) n WHERE p.wire LIKE n.value))
                            AND NOT EXISTS (SELECT 1 FROM identities i JOIN contacts k ON k.jid = i.id
                                            WHERE i.wire = p.wire)
                      )
                      ORDER BY unsaved, name
                      LIMIT ?2",
                 )?;
-                stmt.query_map(params![pattern, limit], |row| {
+                stmt.query_map(params![pattern, limit, numbers], |row| {
                     Ok(ContactRow {
                         jid: row.get(0)?,
                         name: row.get(1)?,
@@ -5807,6 +5813,24 @@ mod tests {
             .map(|c| c.name.unwrap_or_default())
             .collect();
         assert_eq!(found, ["Alice Phone", "Alicia"]);
+        // By number too, however it's written: who WhatsApp told us about and phone contacts.
+        for (query, expected) in [
+            ("+1 555 123 4567", vec!["Alice Phone"]),
+            ("(555) 000-0003", vec!["Alicia"]),
+            // Not what every address has in it, nor a LID's digits.
+            ("net", vec![]),
+            ("hat", vec![]),
+            ("1000000", vec![]),
+        ] {
+            let found: Vec<_> = store
+                .search_contacts(query, 10)
+                .await
+                .unwrap()
+                .into_iter()
+                .map(|c| c.name.unwrap_or_default())
+                .collect();
+            assert_eq!(found, expected, "{query}");
+        }
         // Carol is no longer a phone contact.
         assert_eq!(store.contact_name(carol_lid).await.unwrap(), None);
         // Forgetting the phone's contacts brings back WhatsApp's names.

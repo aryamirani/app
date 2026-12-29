@@ -641,6 +641,10 @@ time (with the matching words marked). Matching is by word prefix, ignoring case
 - **Typos in chat names** (`ChatNameSearch`, the same file): every word typed has to start a word of
   the name, or be one edit from the start of one (4 letters or more). An exact name comes first,
   then names that start with what was typed, then those that contain it, then the ones with typos.
+- **Phone numbers** (`whatsapp_number_patterns`, the same file) find WhatsApp chats and contacts
+  however they're written ("+1 (555) 010-0001", "0049 …", or as within the country, with its 0),
+  in part too. Only the number in a person's address is looked at: the rest of it
+  (`@s.whatsapp.net`) is in everyone's.
 - **Filters** in the Search tab (`SearchFilters` in `rust/core/src/inbox.rs`): `from:` (part of a
   sender's name or id, or `me`), `in:` (a chat's name) and `network:matrix` / `network:whatsapp`,
   with quotes around spaces (`in:"Project chat"`). They work with words or alone, and with them

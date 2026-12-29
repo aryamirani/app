@@ -1,5 +1,6 @@
 package chat.estuary.prefs
 
+import chat.estuary.core.NetworkKind
 import kotlinx.coroutines.flow.MutableStateFlow
 import kotlinx.coroutines.flow.StateFlow
 import kotlinx.coroutines.flow.asStateFlow
@@ -98,6 +99,22 @@ enum class LinksShown {
     Web,
     None,
 }
+
+/** How links to people, chats and messages (matrix.to, wa.me, group invites) show in messages. */
+enum class ChatLinks {
+    /** Named, with a picture or the network's logo. */
+    Picture,
+    Name,
+
+    /** As they were written, like web links. */
+    Address,
+}
+
+/**
+ * Where links to [network]'s chats come from: the chats of account [from], or (`null`) other apps
+ * and the rest of Estuary. The user can have one account always open them ([AppPrefs.linkAccounts]).
+ */
+data class LinkRoute(val from: String?, val network: NetworkKind)
 
 /** What a double tap (or double click) on a message does. */
 enum class DoubleTap {
@@ -231,6 +248,11 @@ data class AppPrefs(
     val sendLinkPreviews: Boolean = true,
     /** WhatsApp links (wa.me, group invites) open in the browser instead of in Estuary. */
     val whatsAppLinksInBrowser: Boolean = false,
+    val chatLinks: ChatLinks = ChatLinks.Picture,
+    /** "#" in the message box also finds the rooms and groups of other accounts, to add a link to. */
+    val linkOtherChats: Boolean = true,
+    /** Which account (its id) opens links to chats, by where they come from; asked if there's none. */
+    val linkAccounts: Map<LinkRoute, String> = emptyMap(),
 
     // --- Calls ---
     /**
@@ -432,6 +454,9 @@ class AppPrefsStore(
             linksInApp = bool("links_in_app", defaults.linksInApp),
             sendLinkPreviews = bool("send_link_previews", defaults.sendLinkPreviews),
             whatsAppLinksInBrowser = bool("whatsapp_links_in_browser", defaults.whatsAppLinksInBrowser),
+            chatLinks = stored.getString("chat_links")?.let { name -> ChatLinks.entries.firstOrNull { it.name == name } } ?: defaults.chatLinks,
+            linkOtherChats = bool("link_other_chats", defaults.linkOtherChats),
+            linkAccounts = stored.getStringSet("link_accounts").orEmpty().mapNotNull(::readLinkAccount).toMap(),
             matrixCalls = bool("matrix_calls", defaults.matrixCalls),
             whatsAppCallOptions = readCallOptions() ?: defaults.whatsAppCallOptions,
             whatsAppRingWithApp = bool("whatsapp_ring_with_app", defaults.whatsAppRingWithApp),
@@ -533,6 +558,9 @@ class AppPrefsStore(
         putBoolean("links_in_app", p.linksInApp)
         putBoolean("send_link_previews", p.sendLinkPreviews)
         putBoolean("whatsapp_links_in_browser", p.whatsAppLinksInBrowser)
+        putString("chat_links", p.chatLinks.name)
+        putBoolean("link_other_chats", p.linkOtherChats)
+        putStringSet("link_accounts", p.linkAccounts.map { (route, account) -> writeLinkAccount(route, account) }.toSet())
         putStringSet("whatsapp_call_options", p.whatsAppCallOptions.map { it.name }.toSet())
         putBoolean("whatsapp_ring_with_app", p.whatsAppRingWithApp)
         putBoolean("matrix_calls", p.matrixCalls)
@@ -577,3 +605,12 @@ fun parseArgbColor(hex: String): Int {
 /** The chat wallpaper as a picture file's path, or `null` if it isn't one (or the file is gone). */
 val AppPrefs.wallpaperFile: String?
     get() = wallpaperPath?.takeIf { chat.estuary.platform.isFile(it) }
+
+/** One of [AppPrefs.linkAccounts] as it's stored: the network, where from, the account. */
+internal fun writeLinkAccount(route: LinkRoute, account: String) = listOf(route.network.name, route.from.orEmpty(), account).joinToString("\n")
+
+internal fun readLinkAccount(stored: String): Pair<LinkRoute, String>? {
+    val (name, from, account) = stored.split('\n').takeIf { it.size == 3 } ?: return null
+    val network = NetworkKind.entries.firstOrNull { it.name == name } ?: return null
+    return LinkRoute(from.ifEmpty { null }, network) to account
+}

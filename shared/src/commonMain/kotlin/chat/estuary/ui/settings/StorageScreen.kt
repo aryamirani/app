@@ -1,5 +1,6 @@
 package chat.estuary.ui.settings
 
+import chat.estuary.ui.common.ListColumn
 import androidx.compose.runtime.getValue
 import androidx.compose.runtime.setValue
 import chat.estuary.platform.toast
@@ -17,7 +18,6 @@ import androidx.compose.foundation.layout.fillMaxSize
 import androidx.compose.foundation.layout.fillMaxWidth
 import androidx.compose.foundation.layout.padding
 import androidx.compose.foundation.layout.size
-import androidx.compose.foundation.lazy.LazyColumn
 import androidx.compose.foundation.lazy.grid.GridCells
 import androidx.compose.foundation.lazy.grid.GridItemSpan
 import androidx.compose.foundation.lazy.grid.LazyVerticalGrid
@@ -117,7 +117,7 @@ fun StorageScreen(onBack: () -> Unit, onOpenChat: (accountId: String, chatId: St
         }
         val mediaBytes = current.chats.sumOf { it.bytes.toLong() }
         val total = mediaBytes + current.avatarBytes.toLong() + current.sendingBytes.toLong() + mapBytes
-        LazyColumn(
+        ListColumn(
             contentPadding = PaddingValues(horizontal = 16.dp, vertical = 8.dp),
             verticalArrangement = Arrangement.spacedBy(8.dp),
             modifier = Modifier.padding(padding),

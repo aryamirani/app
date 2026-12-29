@@ -1,5 +1,6 @@
 package chat.estuary.ui.timeline
 
+import chat.estuary.ui.common.ListColumn
 import androidx.compose.runtime.getValue
 import androidx.compose.runtime.setValue
 import chat.estuary.core.EmailPerson
@@ -26,8 +27,6 @@ import androidx.compose.material3.Surface
 import androidx.compose.material3.Text
 import androidx.compose.material3.TextButton
 import androidx.compose.runtime.Composable
-import androidx.compose.runtime.LaunchedEffect
-import androidx.compose.runtime.mutableIntStateOf
 import androidx.compose.runtime.mutableStateOf
 import androidx.compose.runtime.remember
 import androidx.compose.runtime.rememberCoroutineScope
@@ -37,11 +36,9 @@ import androidx.compose.ui.Modifier
 import androidx.compose.ui.text.style.TextAlign
 import androidx.compose.ui.unit.dp
 import chat.estuary.core.ChatRef
-import chat.estuary.core.ChatSummary
 import chat.estuary.core.CoreException
 import chat.estuary.core.NetworkKind
 import chat.estuary.core.features
-import chat.estuary.core.UserInfo
 import chat.estuary.core.UserTrust
 import chat.estuary.core.userMessage
 import chat.estuary.notifications.ChatTarget
@@ -50,15 +47,17 @@ import chat.estuary.ui.common.InitialsAvatar
 import chat.estuary.ui.matrix.TrustBadge
 import chat.estuary.ui.matrix.needsAction
 import chat.estuary.ui.chatinfo.blockChanges
+import chat.estuary.ui.chatinfo.BusinessLines
+import chat.estuary.ui.chatinfo.CommonChatRow
+import chat.estuary.ui.chatinfo.SaveContactDialog
+import chat.estuary.ui.chatinfo.commonChatsLabel
+import chat.estuary.ui.chatinfo.copyAddressLabel
+import chat.estuary.ui.chatinfo.rememberPerson
+import chat.estuary.ui.chatinfo.rememberSecurityCode
 import chat.estuary.ui.chatinfo.setBlocked
-import chat.estuary.ui.common.LruCache
 import chat.estuary.ui.common.SavingRing
 import kotlinx.coroutines.launch
-import kotlin.time.TimeSource
 import org.jetbrains.compose.resources.stringResource
-
-/** People as last read, by chat and id: who they are shows from it while they're read again. Main thread. */
-private val lastPeople = LruCache<Pair<ChatRef, String>, UserInfo>(64)
 
 /**
  * A chat member's profile: picture, name, ID or number, About / status and their role here, with
@@ -79,51 +78,21 @@ fun UserProfileSheet(
     val platform = LocalApp.current.platform
     val app = LocalApp.current
     val scope = rememberCoroutineScope()
-    // Read now: their role, and whether they're blocked, are never from the last time.
-    var info by remember { mutableStateOf<UserInfo?>(null) }
-    var asked by remember { mutableStateOf(TimeSource.Monotonic.markNow()) }
-    var failed by remember { mutableStateOf(false) }
-    val last = remember { lastPeople[chat to userId] }
-    var reload by remember { mutableIntStateOf(0) }
+    val person = rememberPerson(chat, userId)
+    val info = person.info
+    val known = person.known
+    val trust = person.trust
+    val common = person.common
     var confirmBlock by remember { mutableStateOf(false) }
     // WhatsApp: naming them in the contacts, and the chat's security code.
     var savingContact by remember { mutableStateOf(false) }
-    var securityCode by remember { mutableStateOf<String?>(null) }
-    LaunchedEffect(userId, reload) {
-        val now = TimeSource.Monotonic.markNow()
-        info = try {
-            app.core.get().userInfo(chat, userId).also { lastPeople.put(chat to userId, it) }
-        } catch (_: CoreException) {
-            null
-        }
-        asked = now
-        failed = info == null
-    }
-    val known = info ?: last
     val shownName = known?.name ?: name ?: userId
     val whatsApp = chat.network == NetworkKind.WHATS_APP
-    var trust by remember { mutableStateOf<UserTrust?>(null) }
-    LaunchedEffect(userId) {
-        if (chat.network != NetworkKind.MATRIX) return@LaunchedEffect
-        trust = try {
-            app.core.get().matrixUserTrust(chat.accountId, userId)
-        } catch (_: CoreException) {
-            null
-        }
-    }
-    // Groups (WhatsApp) or rooms (Matrix) both are in.
-    var common by remember { mutableStateOf<List<ChatSummary>>(emptyList()) }
-    LaunchedEffect(userId) {
-        common = try {
-            app.core.get().commonChats(chat.accountId, userId)
-        } catch (_: CoreException) {
-            emptyList()
-        }
-    }
+    val askSecurityCode = rememberSecurityCode(person, shownName)
     val toast = { text: String -> platform.toast(text) }
     fun setBlocked(on: Boolean) {
         val saved = app.setBlocked(chat.accountId, userId, on)
-        scope.launch { if (!saved.await()) reload++ }
+        scope.launch { if (!saved.await()) person.reload() }
     }
     AppPopup(onDismissRequest = onDismiss) {
         Column(
@@ -133,7 +102,7 @@ fun UserProfileSheet(
         ) {
             InitialsAvatar(shownName, userId, size = 96.dp, avatarUrl = known?.avatarUrl ?: avatarUrl, accountId = chat.accountId)
             Text(shownName, style = MaterialTheme.typography.headlineSmall, textAlign = TextAlign.Center)
-            val address = if (whatsApp) known?.phone else userId
+            val address = person.address
             address?.takeUnless { it == shownName }?.let {
                 Text(it, style = MaterialTheme.typography.bodyMedium, color = MaterialTheme.colorScheme.onSurfaceVariant)
             }
@@ -142,7 +111,7 @@ fun UserProfileSheet(
             }
             trust?.takeIf { it != UserTrust.YOURSELF }?.let { TrustBadge(it) }
             info?.role?.let { role -> roleLabel(role, chat.network) }?.let { label ->
-                val level = info?.level?.takeIf { chat.network == NetworkKind.MATRIX }
+                val level = info.level?.takeIf { chat.network == NetworkKind.MATRIX }
                 Surface(shape = RoundedCornerShape(8.dp), color = MaterialTheme.colorScheme.secondaryContainer) {
                     Text(
                         if (level != null) "$label · $level" else label,
@@ -166,16 +135,7 @@ fun UserProfileSheet(
                     color = MaterialTheme.colorScheme.surfaceContainerHigh,
                     modifier = Modifier.fillMaxWidth().padding(top = 8.dp),
                 ) {
-                    Column(Modifier.padding(12.dp), verticalArrangement = Arrangement.spacedBy(2.dp)) {
-                        Text(
-                            business.category ?: stringResource(Res.string.profile_business),
-                            style = MaterialTheme.typography.labelLarge,
-                            color = MaterialTheme.colorScheme.primary,
-                        )
-                        listOfNotNull(business.description, business.address, business.website, business.email).forEach {
-                            Text(it, style = MaterialTheme.typography.bodyMedium)
-                        }
-                    }
+                    BusinessLines(business, Modifier.padding(12.dp))
                 }
             }
             Row(
@@ -217,26 +177,18 @@ fun UserProfileSheet(
                     val id = address ?: userId
                     platform.copyText(id, "id")
                     platform.toast(Res.string.profile_copied)
-                }) { Text(
-                        stringResource(
-                            when (chat.network) {
-                                NetworkKind.WHATS_APP -> Res.string.profile_copy_number
-                                NetworkKind.MATRIX -> Res.string.profile_copy_id
-                                NetworkKind.EMAIL -> Res.string.profile_copy_address
-                            },
-                        ),
-                    ) }
+                }) { Text(copyAddressLabel(chat.network)) }
                 // Not for the user's own profile, and (saving) only with their number known.
-                if (whatsApp && info != null && info?.phone != null && trust != UserTrust.YOURSELF) {
+                if (whatsApp && info?.phone != null && trust != UserTrust.YOURSELF) {
                     TextButton(onClick = { savingContact = true }) {
-                        Text(stringResource(if (info?.isContact == true) Res.string.profile_rename_contact else Res.string.profile_save_contact))
+                        Text(stringResource(if (info.isContact) Res.string.profile_rename_contact else Res.string.profile_save_contact))
                     }
                 }
                 val blocks = blockChanges[chat.accountId]
                 val blocking = blocks.saving.any { it.userId == userId }
-                val blocked = blocks.since(asked).lastOrNull { it.userId == userId }?.on ?: info?.isBlocked
+                val blocked = blocks.since(person.asked).lastOrNull { it.userId == userId }?.on ?: info?.isBlocked
                 // Whether they're blocked is said once it's known.
-                if (chat.network.features.blocking && (blocking || (blocked == null && !failed))) {
+                if (chat.network.features.blocking && (blocking || (info == null && !person.failed))) {
                     SavingRing(Modifier.align(Alignment.CenterVertically).padding(horizontal = 16.dp))
                 } else if (chat.network.features.blocking && blocked != null) TextButton(onClick = {
                     if (blocked) setBlocked(false) else confirmBlock = true
@@ -248,37 +200,22 @@ fun UserProfileSheet(
                 }
             }
             if (whatsApp && info != null) {
-                TextButton(onClick = {
-                    scope.launch {
-                        try {
-                            securityCode = app.core.get().whatsappSecurityCode(chat.accountId, userId)
-                        } catch (e: CoreException) {
-                            toast(e.userMessage())
-                        }
-                    }
-                }) { Text(stringResource(Res.string.profile_security_code)) }
+                TextButton(onClick = askSecurityCode) { Text(stringResource(Res.string.profile_security_code)) }
             }
             if (common.isNotEmpty()) {
                 Text(
-                    stringResource(
-                        when (chat.network) {
-                            NetworkKind.WHATS_APP -> Res.string.profile_common_groups
-                            NetworkKind.MATRIX -> Res.string.profile_common_rooms
-                            NetworkKind.EMAIL -> Res.string.profile_common_mails
-                        },
-                        common.size,
-                    ),
+                    commonChatsLabel(chat.network, common.size),
                     style = MaterialTheme.typography.titleSmall,
                     modifier = Modifier.fillMaxWidth().padding(top = 12.dp),
                 )
                 // A short list of its own that scrolls, so the popup stays a popup.
-                androidx.compose.foundation.lazy.LazyColumn(
+                ListColumn(
                     modifier = Modifier.fillMaxWidth().heightIn(max = 232.dp),
                 ) {
                     items(common, key = { it.chat.id }) { group ->
-                        Row(
-                            verticalAlignment = Alignment.CenterVertically,
-                            modifier = Modifier
+                        CommonChatRow(
+                            group,
+                            Modifier
                                 .fillMaxWidth()
                                 .clip(RoundedCornerShape(12.dp))
                                 .clickable {
@@ -286,72 +223,13 @@ fun UserProfileSheet(
                                     app.requestOpenChat(ChatTarget(group.chat, group.name, group.isDirect))
                                 }
                                 .padding(vertical = 6.dp),
-                        ) {
-                            InitialsAvatar(group.name, group.chat.id, size = 36.dp, avatarUrl = group.avatarUrl, accountId = chat.accountId)
-                            Text(
-                                group.name,
-                                style = MaterialTheme.typography.bodyLarge,
-                                maxLines = 1,
-                                overflow = androidx.compose.ui.text.style.TextOverflow.Ellipsis,
-                                modifier = Modifier.padding(start = 12.dp),
-                            )
-                        }
+                        )
                     }
                 }
             }
         }
     }
-    if (savingContact) {
-        var contactName by remember { mutableStateOf(info?.name ?: name.orEmpty()) }
-        SheetDialog(
-            onDismissRequest = { savingContact = false },
-            title = { Text(stringResource(if (info?.isContact == true) Res.string.profile_rename_contact else Res.string.profile_save_contact)) },
-            text = {
-                androidx.compose.material3.OutlinedTextField(
-                    value = contactName,
-                    onValueChange = { contactName = it },
-                    label = { Text(stringResource(Res.string.profile_contact_name)) },
-                    singleLine = true,
-                    modifier = Modifier.fillMaxWidth(),
-                )
-            },
-            confirmButton = {
-                TextButton(enabled = contactName.isNotBlank(), onClick = {
-                    savingContact = false
-                    scope.launch {
-                        try {
-                            app.core.get().whatsappSaveContact(chat.accountId, userId, contactName.trim())
-                            platform.toast(Res.string.profile_contact_saved)
-                            reload++
-                        } catch (e: CoreException) {
-                            toast(e.userMessage())
-                        }
-                    }
-                }) { Text(stringResource(Res.string.action_save)) }
-            },
-            dismissButton = { TextButton(onClick = { savingContact = false }) { Text(stringResource(Res.string.action_cancel)) } },
-        )
-    }
-    securityCode?.let { code ->
-        SheetDialog(
-            onDismissRequest = { securityCode = null },
-            title = { Text(stringResource(Res.string.security_code_title)) },
-            text = {
-                Column(verticalArrangement = Arrangement.spacedBy(12.dp)) {
-                    // Twelve groups of five, four to a line, as WhatsApp shows them.
-                    Text(
-                        code.split(' ').chunked(4).joinToString("\n") { it.joinToString("   ") },
-                        style = MaterialTheme.typography.titleMedium,
-                        fontFamily = androidx.compose.ui.text.font.FontFamily.Monospace,
-                        textAlign = TextAlign.Center,
-                        modifier = Modifier.fillMaxWidth(),
-                    )
-                    Text(stringResource(Res.string.security_code_text, shownName), style = MaterialTheme.typography.bodyMedium)
-                }
-            },
-            confirmButton = { TextButton(onClick = { securityCode = null }) { Text(stringResource(Res.string.action_done)) } },
-        )
-    }
+    if (savingContact) SaveContactDialog(person, name) { savingContact = false }
     if (confirmBlock) {
         SheetDialog(
             onDismissRequest = { confirmBlock = false },

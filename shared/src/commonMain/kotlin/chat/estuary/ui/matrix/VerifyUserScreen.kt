@@ -235,29 +235,6 @@ private fun trustExplanation(trust: UserTrust, name: String): String? = when (tr
     UserTrust.YOURSELF -> null
 }
 
-/**
- * A row for chat info: whether [userId] (the other person of a Matrix direct chat) is verified;
- * [onClick] opens their verification.
- */
-@Composable
-fun PeerVerificationRow(accountId: String, userId: String, onClick: () -> Unit) {
-    val app = LocalApp.current
-    val trust by produceState<UserTrust?>(null, accountId, userId) {
-        value = try {
-            app.core.get().matrixUserTrust(accountId, userId)
-        } catch (_: CoreException) {
-            null
-        }
-    }
-    InfoRow(
-        Icons.Default.Lock,
-        stringResource(Res.string.matrix_verification),
-        trust?.let { trustLabel(it) },
-        danger = trust == UserTrust.IDENTITY_CHANGED || trust == UserTrust.VERIFICATION_BROKEN,
-        onClick = onClick,
-    )
-}
-
 /** Whether there is something to do about someone's verification. */
 val UserTrust.needsAction: Boolean
     get() = this == UserTrust.NOT_VERIFIED || this == UserTrust.IDENTITY_CHANGED || this == UserTrust.VERIFICATION_BROKEN

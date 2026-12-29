@@ -21,12 +21,19 @@ sealed interface MatrixLink {
 private fun roomAddress(target: String, via: List<String>): String =
     if (via.isEmpty()) target else matrixToLink(target, via = via)
 
+/** The link itself, as `https://matrix.to/#/…`. */
+fun MatrixLink.toUrl(): String = when (this) {
+    is MatrixLink.User -> matrixToLink(userId)
+    is MatrixLink.Room -> matrixToLink(target, via = via)
+    is MatrixLink.Event -> matrixToLink(room, eventId, via)
+}
+
 /** Opens a [MatrixLink] in the app; `false` when it can't (it then opens like a web link). */
 fun interface MatrixLinkHandler {
     fun open(link: MatrixLink): Boolean
 }
 
-/** The chat screen provides one; elsewhere Matrix links open in the browser. */
+/** Matrix chats provide one, for what's in the chat itself and its account's other rooms. */
 val LocalMatrixLinks = staticCompositionLocalOf<MatrixLinkHandler?> { null }
 
 /**

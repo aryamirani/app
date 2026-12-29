@@ -12,7 +12,7 @@ use crate::{
 };
 
 /// The site's list of widgets (made from its own `widgets/catalog.ts`).
-const WIDGETS_URL: &str = "https://estuary.devs.surf/widgets.json";
+const WIDGETS_URL: &str = "https://estuary.chat/widgets.json";
 /// The app's releases, newest first.
 const RELEASES_URL: &str = "https://api.github.com/repos/estuary-chat/app/releases?per_page=10";
 /// Neither is ever near this big.
@@ -214,7 +214,7 @@ mod tests {
         let json = br#"{"groups":[
             {"title":"Games","widgets":[
                 {"name":"ludo","title":"Ludo","about":"Race home.","players":"2 to 6 players","icon":"M0 0z",
-                 "address":"https://estuary.devs.surf/widgets/ludo#?user=$matrix_user_id","page":"https://estuary.devs.surf/widgets/ludo?try","new":1},
+                 "address":"https://estuary.chat/widgets/ludo#?user=$matrix_user_id","page":"https://estuary.chat/widgets/ludo?try","new":1},
                 {"name":"later","title":"Of another shape"},
                 {"name":"plain","title":"Not secure","address":"http://example.org"}
             ]},

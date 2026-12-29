@@ -1,5 +1,7 @@
 package chat.estuary.ui.timeline
 
+import chat.estuary.ui.common.EdgeScrollbar
+import chat.estuary.links.DeepLinks
 import chat.estuary.ui.chatinfo.ChoiceDialog
 import chat.estuary.prefs.AppPrefsStore
 import chat.estuary.prefs.DoubleTap
@@ -188,6 +190,7 @@ import chat.estuary.core.EventContent
 import chat.estuary.core.FormattedText
 import chat.estuary.core.EventResponse
 import chat.estuary.scheduled.ScheduledMessage
+import chat.estuary.core.MediaKind
 import chat.estuary.core.MessageBody
 import chat.estuary.core.UndecryptableReason
 import chat.estuary.core.SendState
@@ -241,7 +244,7 @@ import chat.estuary.ui.email.MailReactionSheet
 import chat.estuary.ui.email.MailSenderHost
 import chat.estuary.ui.email.MailToSend
 import chat.estuary.ui.email.RecipientsBar
-import chat.estuary.ui.email.mailLinksOf
+import chat.estuary.ui.email.chatLinksOf
 import chat.estuary.ui.email.mailPeopleText
 import chat.estuary.ui.email.mailUser
 import chat.estuary.ui.email.recipientsText
@@ -486,12 +489,8 @@ private fun TimelineContent(
             MatrixLinkHandler { link ->
                 when (link) {
                     is MatrixLink.User -> profile = Triple(link.userId, null, null)
-                    is MatrixLink.Room -> openMatrixRoom(app, chat.accountId, link.address(), null)
-                    is MatrixLink.Event -> if (link.room == chat.id) {
-                        app.pendingFocus.value = chat to link.eventId
-                    } else {
-                        openMatrixRoom(app, chat.accountId, link.address(), link.eventId)
-                    }
+                    is MatrixLink.Event if link.room == chat.id -> app.pendingFocus.value = chat to link.eventId
+                    else -> app.appScope.launch { DeepLinks.openMatrix(app, link.toUrl(), chat.accountId) }
                 }
                 true
             }
@@ -1032,7 +1031,7 @@ private fun TimelineContent(
             LocalOpenPerson provides openPerson,
             LocalOpenLocation provides openLocation,
             LocalMakeRoomBelow provides makeRoomBelow,
-            LocalUriHandler provides mailLinksOf(chat),
+            LocalUriHandler provides chatLinksOf(chat),
         ) {
             TimelineList(
                 rows,
@@ -1715,6 +1714,7 @@ private fun TimelineList(
                 }
             }
         }
+        EdgeScrollbar(listState, reverseLayout = true, remember(padding) { ScaffoldPadding(padding, top = 8.dp, bottom = 8.dp) })
         AnimatedVisibility(
             visible = awayFromLatest,
             enter = fadeIn() + scaleIn(),
@@ -2024,23 +2024,36 @@ private fun MessageBubble(
                                     }
                                 })
                             }
-                            if (bigEmoji > 0 && emoji != null) {
-                                LargeEmojiText(emoji.text, bigEmoji)
+                            val showTime = appearance.messageTimes == MessageTimes.InBubbles
+                            // Without a time below, the sign would have a line for itself: it goes at
+                            // the end of the text.
+                            val unverified = event.unverified
+                            val signInLine = unverified != null && !showTime && event.content.hasText()
+                            val sign: (@Composable () -> Unit)? = if (unverified != null && signInLine) {
+                                { UnverifiedSign(unverifiedText(unverified), LocalContentColor.current.copy(alpha = 0.7f)) }
                             } else {
-                                BubbleBody(
-                                    event.content,
-                                    event.senderName ?: event.senderId,
-                                    accountId,
-                                    onOpenMedia,
-                                    onVote = { onVote(event, it) },
-                                    onEndPoll = { onEndPoll(event) },
-                                    onAddPollAnswer = { onAddPollAnswer(event, it) },
-                                    onRespondToEvent = { onRespondToEvent(event, it) },
-                                    received = !event.isOwn,
-                                    onOpenLocation = LocalOpenLocation.current?.let { open -> { open(event) } },
-                                    eventId = event.eventId,
-                                    deletion = event.deletion,
-                                )
+                                null
+                            }
+                            if (bigEmoji > 0 && emoji != null) {
+                                val large = @Composable { LargeEmojiText(emoji.text, bigEmoji) }
+                                if (sign != null) WithLineEnd({ Box(Modifier.footerPill()) { sign() } }, { null }, large) else large()
+                            } else {
+                                CompositionLocalProvider(LocalLineEndSign provides sign) {
+                                    BubbleBody(
+                                        event.content,
+                                        event.senderName ?: event.senderId,
+                                        accountId,
+                                        onOpenMedia,
+                                        onVote = { onVote(event, it) },
+                                        onEndPoll = { onEndPoll(event) },
+                                        onAddPollAnswer = { onAddPollAnswer(event, it) },
+                                        onRespondToEvent = { onRespondToEvent(event, it) },
+                                        received = !event.isOwn,
+                                        onOpenLocation = LocalOpenLocation.current?.let { open -> { open(event) } },
+                                        eventId = event.eventId,
+                                        deletion = event.deletion,
+                                    )
+                                }
                             }
                             val bubbleExtras = LocalBubbleExtras.current
                             if (bubbleExtras != null) LinkPreviewCard(event, bubbleExtras.chat)
@@ -2070,11 +2083,11 @@ private fun MessageBubble(
                                 event.isEdited,
                                 event.sendState,
                                 own,
-                                showTime = appearance.messageTimes == MessageTimes.InBubbles,
+                                showTime = showTime,
                                 // No bubble around large emoji: the time gets a small one of its own.
                                 pill = bigEmoji > 0,
                                 views = event.views,
-                                unverified = event.unverified,
+                                unverified = unverified.takeIf { !signInLine },
                             )
                     }
                     }
@@ -2307,6 +2320,20 @@ private fun BubbleBody(
     }
 }
 
+/** Shows as text, or with a text below it, which a sign can stand at the end of. */
+private fun EventContent.hasText(): Boolean = when (val body = (this as? EventContent.Message)?.body) {
+    is MessageBody.Text, is MessageBody.Emote, is MessageBody.Notice -> true
+    // The ones MediaContent shows a caption for.
+    is MessageBody.Media -> body.caption.isNotBlank() && body.kind != MediaKind.STICKER && body.media?.viewOnce != true
+    else -> false
+}
+
+/** The small background of what's said below a message without a bubble. */
+@Composable
+private fun Modifier.footerPill(): Modifier = this
+    .background(MaterialTheme.colorScheme.surfaceContainer.copy(alpha = 0.85f), CircleShape)
+    .padding(horizontal = 6.dp, vertical = 1.dp)
+
 @Composable
 private fun ColumnScope.BubbleFooter(
     timestampMs: ULong,
@@ -2331,15 +2358,7 @@ private fun ColumnScope.BubbleFooter(
         modifier = Modifier
             .align(Alignment.End)
             .padding(top = 2.dp)
-            .then(
-                if (pill) {
-                    Modifier
-                        .background(MaterialTheme.colorScheme.surfaceContainer.copy(alpha = 0.85f), CircleShape)
-                        .padding(horizontal = 6.dp, vertical = 1.dp)
-                } else {
-                    Modifier
-                },
-            ),
+            .then(if (pill) Modifier.footerPill() else Modifier),
     ) {
         if (unverified != null) UnverifiedSign(unverifiedText(unverified), muted)
         if (views != null) {
@@ -2713,11 +2732,29 @@ private fun Composer(
             },
         )
     }
-    // Matrix: "#" suggests the account's rooms and spaces, ":" custom emoji (ComposerReferences.kt).
-    val references = rememberReferenceSuggestions(beforeCursor, accountId, enabled = !whatsApp && features.mentions, packs = stickers)
+    // "#" suggests rooms and spaces (and, unless that's off, the other accounts' chats, to link
+    // to), ":" emoji (ComposerReferences.kt).
+    val references = rememberReferenceSuggestions(
+        beforeCursor,
+        accountId,
+        enabled = network == NetworkKind.MATRIX && features.mentions,
+        packs = stickers,
+        linkOthers = !onlyAdmins && LocalApp.current.prefs.prefs.collectAsStateWithLifecycle().value.linkOtherChats,
+    )
+    val linker = rememberChatLinker()
     val pickReference: (ReferencePick) -> Unit = { pick ->
-        editor.replaceTextRange(TextRange(pick.start, beforeCursor.length), pick.replacement)
-        pick.mention?.let { mentions += it }
+        val typed = beforeCursor.substring(pick.start)
+        if (pick.link != null) {
+            linker.link(pick.link) { link ->
+                // Still there, unless it was changed while the link was fetched.
+                if (editor.toText().startsWith(typed, pick.start)) {
+                    editor.replaceTextRange(TextRange(pick.start, pick.start + typed.length), "$link ")
+                }
+            }
+        } else {
+            editor.replaceTextRange(TextRange(pick.start, beforeCursor.length), pick.replacement)
+            pick.mention?.let { mentions += it }
+        }
     }
     // "/…" at the start: the commands it may be.
     val commandQuery = beforeCursor.takeIf { it.startsWith("/") && it.none(Char::isWhitespace) }?.substring(1)
@@ -2740,9 +2777,11 @@ private fun Composer(
         }
         else -> referencePicks(references, beforeCursor).map { pick -> pick?.let { { pickReference(it) } } }
     }
-    var highlighted by remember(beforeCursor) { mutableIntStateOf(0) }
-    val highlight = highlighted.coerceIn(0, (picks.size - 1).coerceAtLeast(0))
-    val shownHighlight = highlight.takeIf { LocalApp.current.platform.hardwareKeyboard }
+    var highlighted by remember(beforeCursor) { mutableStateOf<Int?>(null) }
+    // Links to other chats wait to be chosen: "#" there is mostly just that, and Enter sends.
+    val onlyLinks = commandMatches.isEmpty() && mentionQuery == null && references.onlyLinks
+    val highlight = highlighted?.coerceIn(0, (picks.size - 1).coerceAtLeast(0)) ?: if (onlyLinks) -1 else 0
+    val shownHighlight = highlight.takeIf { it >= 0 && LocalApp.current.platform.hardwareKeyboard }
     var showHelp by remember { mutableStateOf(false) }
     if (showHelp) CommandHelpDialog(network, onDismiss = { showHelp = false })
     val services = LocalApp.current
@@ -3015,7 +3054,7 @@ private fun Composer(
                 highlighted = shownHighlight,
             )
         }
-        ReferenceSuggestionList(references, beforeCursor, accountId, onPick = pickReference, highlighted = shownHighlight)
+        ReferenceSuggestionList(references, beforeCursor, accountId, onPick = pickReference, highlighted = shownHighlight, linking = linker.linking)
         // A highlighted message that can't be replied to shows the same bar, as "selected".
         val barEvent = replyTo ?: target
         AnimatedVisibility(visible = barEvent != null) {
@@ -3094,14 +3133,15 @@ private fun Composer(
                                 .focusRequester(focus)
                                 .suggestionKeys(
                                     count = picks.size,
-                                    onMove = { step -> highlighted = (highlight + step).mod(picks.size) },
+                                    onMove = { step -> highlighted = if (highlight < 0 && step < 0) picks.lastIndex else (highlight + step).mod(picks.size) },
+                                    chosen = highlight >= 0,
                                     // A command typed out in full: Enter runs it.
                                     onPick = { enter ->
                                         val command = commandMatches.getOrNull(highlight)
                                         if (enter && enterSends && command != null && command.runsAlone && text.trim().equals("/" + command.command, ignoreCase = true)) {
                                             send()
                                         } else {
-                                            picks.getOrNull(highlight)?.invoke()
+                                            picks.getOrNull(highlight.coerceAtLeast(0))?.invoke()
                                         }
                                     },
                                 )

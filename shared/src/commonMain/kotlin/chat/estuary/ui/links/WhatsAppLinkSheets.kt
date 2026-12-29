@@ -1,13 +1,11 @@
 package chat.estuary.ui.links
 
-import chat.estuary.ui.timeline.MessageText
 import chat.estuary.app.LocalApp
 import androidx.compose.runtime.getValue
 import androidx.compose.runtime.setValue
 import chat.estuary.resources.*
 import chat.estuary.ui.common.AppPopup
 import androidx.compose.foundation.clickable
-import androidx.compose.foundation.layout.Arrangement
 import androidx.compose.foundation.layout.Column
 import androidx.compose.foundation.layout.Row
 import androidx.compose.foundation.layout.Spacer
@@ -16,9 +14,11 @@ import androidx.compose.foundation.layout.height
 import androidx.compose.foundation.layout.navigationBarsPadding
 import androidx.compose.foundation.layout.padding
 import androidx.compose.foundation.layout.width
-import androidx.compose.foundation.rememberScrollState
-import androidx.compose.foundation.verticalScroll
+import androidx.compose.foundation.selection.toggleable
 import androidx.compose.material3.Button
+import androidx.compose.material3.Checkbox
+import androidx.compose.material3.ListItem
+import androidx.compose.material3.ListItemDefaults
 import androidx.compose.material3.CircularProgressIndicator
 import androidx.compose.material3.ExperimentalMaterial3Api
 import androidx.compose.material3.MaterialTheme
@@ -28,29 +28,44 @@ import androidx.compose.runtime.Composable
 import androidx.compose.runtime.LaunchedEffect
 import androidx.compose.runtime.mutableStateOf
 import androidx.compose.runtime.remember
-import androidx.compose.runtime.rememberCoroutineScope
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
+import androidx.compose.ui.graphics.Color
+import androidx.compose.ui.semantics.Role
+import androidx.compose.ui.text.style.TextAlign
 import androidx.compose.ui.text.style.TextOverflow
 import androidx.compose.ui.unit.dp
 import androidx.lifecycle.compose.collectAsStateWithLifecycle
+import chat.estuary.app.AppServices
 import chat.estuary.core.Account
+import chat.estuary.core.ChatRef
+import chat.estuary.core.CoreException
+import chat.estuary.core.CoreState
 import chat.estuary.core.NetworkKind
-import chat.estuary.core.WhatsAppInvite
+import chat.estuary.core.Membership
+import chat.estuary.core.RoomAccess
 import chat.estuary.core.userMessage
 import chat.estuary.links.DeepLinks
 import chat.estuary.links.LinkPrompt
+import chat.estuary.links.WhatsAppLink
+import chat.estuary.prefs.LinkRoute
+import chat.estuary.ui.common.title
+import chat.estuary.ui.timeline.LinkReference
+import chat.estuary.ui.timeline.LinkReferences
+import chat.estuary.ui.timeline.MatrixLink
+import chat.estuary.ui.timeline.parseMatrixLink
 import chat.estuary.prefs.WhatsAppCallOption
 import chat.estuary.prefs.whatsAppCallsInEstuary
+import chat.estuary.ui.chatinfo.RoomDetails
+import chat.estuary.ui.chatinfo.RoomFacts
+import chat.estuary.ui.chatinfo.facts
 import chat.estuary.ui.common.SheetDialog
 import androidx.compose.material3.Icon
 import org.jetbrains.compose.resources.painterResource
 import chat.estuary.notifications.ChatTarget
 import chat.estuary.ui.common.AccountAvatar
-import chat.estuary.ui.common.InitialsAvatar
 import chat.estuary.ui.common.accountName
 import kotlinx.coroutines.launch
-import org.jetbrains.compose.resources.pluralStringResource
 import org.jetbrains.compose.resources.stringResource
 
 /** The questions WhatsApp links ask ([DeepLinks.prompt]): which account, and whether to join a group. */
@@ -59,6 +74,7 @@ fun LinkPrompts() {
     val prompt by DeepLinks.prompt.collectAsStateWithLifecycle()
     when (val current = prompt) {
         is LinkPrompt.PickAccount -> AccountSheet(current)
+        is LinkPrompt.Room -> RoomSheet(current)
         is LinkPrompt.Invite -> InviteSheet(current)
         is LinkPrompt.StickerPack -> chat.estuary.ui.timeline.AddStickerPackSheet(
             current.accountId,
@@ -142,9 +158,19 @@ private fun AccountSheet(prompt: LinkPrompt.PickAccount) {
                 overflow = TextOverflow.Ellipsis,
                 modifier = Modifier.padding(horizontal = 24.dp).padding(bottom = 8.dp),
             )
+            // For a Matrix room: which of the accounts are in it.
+            var inRoom by remember(prompt) { mutableStateOf(emptySet<String>()) }
+            LaunchedEffect(prompt) {
+                if (prompt.network == NetworkKind.MATRIX) inRoom = accountsIn(app, prompt.raw, prompt.accounts)
+            }
+            var always by remember(prompt) { mutableStateOf(false) }
             prompt.accounts.forEach { account ->
-                AccountRow(account) {
+                AccountRow(account, note = if (account.id in inRoom) stringResource(Res.string.link_account_in_room) else null) {
                     DeepLinks.dismissPrompt(prompt)
+                    if (always) {
+                        val route = LinkRoute(prompt.from, prompt.network)
+                        app.prefs.update { it.copy(linkAccounts = it.linkAccounts + (route to account.id)) }
+                    }
                     app.appScope.launch {
                         val whatsApp = prompt.whatsApp
                         if (whatsApp != null) {
@@ -155,12 +181,45 @@ private fun AccountSheet(prompt: LinkPrompt.PickAccount) {
                     }
                 }
             }
+            val accounts = (app.core.state.collectAsStateWithLifecycle().value as? CoreState.Running)?.accounts.orEmpty()
+            val from = accounts.firstOrNull { it.id == prompt.from }
+            val network = stringResource(prompt.network.title)
+            ListItem(
+                leadingContent = { Checkbox(checked = always, onCheckedChange = null) },
+                supportingContent = {
+                    Text(
+                        if (from != null) {
+                            stringResource(Res.string.link_dont_ask_from_account, network, accountName(from), stringResource(from.network.title))
+                        } else {
+                            stringResource(Res.string.link_dont_ask_from_apps, network)
+                        },
+                    )
+                },
+                colors = ListItemDefaults.colors(containerColor = Color.Transparent),
+                modifier = Modifier.toggleable(value = always, role = Role.Checkbox) { always = it }.padding(horizontal = 8.dp),
+            ) { Text(stringResource(Res.string.link_dont_ask)) }
         }
     }
 }
 
+/** Which of [accounts] are in the room Matrix [link] leads to, as far as this device knows. */
+private suspend fun accountsIn(app: AppServices, link: String, accounts: List<Account>): Set<String> {
+    val room = when (val target = parseMatrixLink(link)) {
+        is MatrixLink.Room -> target.target
+        is MatrixLink.Event -> target.room
+        else -> return emptySet()
+    }
+    return accounts.filter { account ->
+        try {
+            app.core.get().matrixRoomReference(account.id, room, null, emptyList(), askServer = false).isJoined
+        } catch (_: CoreException) {
+            false
+        }
+    }.map { it.id }.toSet()
+}
+
 @Composable
-private fun AccountRow(account: Account, onClick: () -> Unit) {
+private fun AccountRow(account: Account, note: String?, onClick: () -> Unit) {
     Row(
         verticalAlignment = Alignment.CenterVertically,
         modifier = Modifier
@@ -176,117 +235,145 @@ private fun AccountRow(account: Account, onClick: () -> Unit) {
             if (name != account.userId) {
                 Text(account.userId, style = MaterialTheme.typography.bodyMedium, color = MaterialTheme.colorScheme.onSurfaceVariant)
             }
+            note?.let { Text(it, style = MaterialTheme.typography.labelMedium, color = MaterialTheme.colorScheme.primary) }
         }
     }
 }
 
-/** What a group invite's sheet shows while it loads, once loaded, or when the link fails. */
-private sealed interface InviteState {
-    data object Loading : InviteState
-    data class Loaded(val invite: WhatsAppInvite) : InviteState
-    data class Failed(val message: String) : InviteState
+/** What the sheet of a room or group shows while it loads, once loaded, or when that fails. */
+private sealed interface Look {
+    data object Loading : Look
+    data class Loaded(val facts: RoomFacts, val joined: ChatRef? = null) : Look
+    data class Failed(val message: String) : Look
 }
 
-@OptIn(ExperimentalMaterial3Api::class)
+/** Where a Matrix link leads, when the user isn't in that room yet: joining is up to them. */
+@Composable
+private fun RoomSheet(prompt: LinkPrompt.Room) {
+    val app = LocalApp.current
+    var look by remember(prompt) { mutableStateOf<Look>(Look.Loading) }
+    val (room, via) = when (val link = prompt.link) {
+        is MatrixLink.Room -> link.target to link.via
+        is MatrixLink.Event -> link.room to link.via
+        is MatrixLink.User -> link.userId to emptyList()
+    }
+    LaunchedEffect(prompt) {
+        look = try {
+            Look.Loaded(app.core.get().matrixRoomPreview(prompt.accountId, room, via).facts())
+        } catch (e: CoreException) {
+            Look.Failed(e.userMessage())
+        }
+    }
+    LookSheet(
+        look,
+        title = room,
+        onJoin = { DeepLinks.joinRoom(app, prompt.accountId, prompt.link) },
+        onOpen = { app.appScope.launch { DeepLinks.joinRoom(app, prompt.accountId, prompt.link) } },
+        onDismiss = { DeepLinks.dismissPrompt(prompt) },
+    ) { message ->
+        Text(message, color = MaterialTheme.colorScheme.onSurfaceVariant, textAlign = TextAlign.Center)
+        Spacer(Modifier.height(8.dp))
+        Text(stringResource(Res.string.room_unknown), style = MaterialTheme.typography.bodyMedium, textAlign = TextAlign.Center)
+        Spacer(Modifier.height(16.dp))
+        // Its server may still let the user in.
+        Button(
+            onClick = {
+                DeepLinks.dismissPrompt(prompt)
+                app.appScope.launch { DeepLinks.joinRoom(app, prompt.accountId, prompt.link) }
+            },
+            modifier = Modifier.fillMaxWidth(),
+        ) { Text(stringResource(Res.string.space_join)) }
+        TextButton(onClick = { DeepLinks.dismissPrompt(prompt) }, modifier = Modifier.fillMaxWidth()) {
+            Text(stringResource(Res.string.action_cancel))
+        }
+    }
+}
+
 @Composable
 private fun InviteSheet(prompt: LinkPrompt.Invite) {
     val app = LocalApp.current
-    val scope = rememberCoroutineScope()
-    var state by remember(prompt) { mutableStateOf<InviteState>(InviteState.Loading) }
-    var joining by remember(prompt) { mutableStateOf(false) }
+    var look by remember(prompt) { mutableStateOf<Look>(Look.Loading) }
     LaunchedEffect(prompt) {
-        state = try {
-            InviteState.Loaded(app.core.get().whatsappInvitePreview(prompt.accountId, prompt.link))
-        } catch (e: Exception) {
-            InviteState.Failed(e.userMessage())
+        look = try {
+            val invite = app.core.get().whatsappInvitePreview(prompt.accountId, prompt.link)
+            // From now on the link shows with its name.
+            LinkReferences.remember(WhatsAppLink.Invite(prompt.link), LinkReference(invite.name, avatarUrl = null, prompt.accountId))
+            Look.Loaded(
+                RoomFacts(
+                    chat = invite.joined ?: ChatRef(prompt.accountId, NetworkKind.WHATS_APP, prompt.link),
+                    name = invite.name,
+                    about = invite.description,
+                    members = invite.memberCount?.toInt(),
+                    isSpace = invite.isCommunity,
+                    access = if (invite.needsApproval) RoomAccess.ASK else RoomAccess.UNKNOWN,
+                    membership = if (invite.joined != null) Membership.JOINED else Membership.NOT_JOINED,
+                ),
+                invite.joined,
+            )
+        } catch (e: CoreException) {
+            Look.Failed(e.userMessage())
         }
     }
     val dismiss = { DeepLinks.dismissPrompt(prompt) }
-    AppPopup(onDismissRequest = dismiss) {
-        Column(
-            horizontalAlignment = Alignment.CenterHorizontally,
-            modifier = Modifier
-                .fillMaxWidth()
-                .verticalScroll(rememberScrollState())
-                .padding(horizontal = 24.dp)
-                .padding(bottom = 16.dp)
-                .navigationBarsPadding(),
-        ) {
-            when (val current = state) {
-                InviteState.Loading -> {
-                    CircularProgressIndicator(Modifier.padding(32.dp))
-                }
-                is InviteState.Failed -> {
-                    Text(stringResource(Res.string.wa_invite_title), style = MaterialTheme.typography.titleLarge)
-                    Spacer(Modifier.height(8.dp))
-                    Text(current.message, color = MaterialTheme.colorScheme.error)
-                    Spacer(Modifier.height(16.dp))
-                    TextButton(onClick = {
-                        dismiss()
-                        app.platform.openInBrowser(prompt.link)
-                    }) { Text(stringResource(Res.string.wa_link_open_browser)) }
-                }
-                is InviteState.Loaded -> {
-                    val invite = current.invite
-                    InitialsAvatar(name = invite.name, id = prompt.link, size = 72.dp, network = NetworkKind.WHATS_APP)
-                    Spacer(Modifier.height(12.dp))
-                    Text(invite.name, style = MaterialTheme.typography.headlineSmall)
-                    val kind = stringResource(if (invite.isCommunity) Res.string.wa_invite_community else Res.string.wa_invite_group)
-                    val members = invite.memberCount?.toInt()
-                    Text(
-                        if (members != null) {
-                            pluralStringResource(Res.plurals.wa_invite_kind_members, members, kind, members)
-                        } else {
-                            kind
-                        },
-                        color = MaterialTheme.colorScheme.onSurfaceVariant,
-                    )
-                    invite.description?.let {
-                        Spacer(Modifier.height(12.dp))
-                        MessageText(it, html = null, style = MaterialTheme.typography.bodyMedium, maxLines = 8)
+    val loaded = look as? Look.Loaded
+    LookSheet(
+        look,
+        title = stringResource(Res.string.wa_invite_title),
+        onJoin = { DeepLinks.joinInvite(app, prompt.accountId, prompt.link, isCommunity = loaded?.facts?.isSpace == true) },
+        onOpen = {
+            loaded?.joined?.let { app.requestOpenChat(ChatTarget(it, loaded.facts.name, isDirect = false, isSpace = loaded.facts.isSpace)) }
+        },
+        onDismiss = dismiss,
+    ) { message ->
+        Text(message, color = MaterialTheme.colorScheme.error)
+        Spacer(Modifier.height(16.dp))
+        TextButton(onClick = {
+            dismiss()
+            app.platform.openInBrowser(prompt.link)
+        }) { Text(stringResource(Res.string.wa_link_open_browser)) }
+    }
+}
+
+/**
+ * [look] in a sheet, named [title] until it's loaded. [onJoin] goes on if the sheet is closed
+ * meanwhile. [failed]: what to show under the title when nothing could be loaded.
+ */
+@Composable
+private fun LookSheet(
+    look: Look,
+    title: String,
+    onJoin: suspend () -> Unit,
+    onOpen: () -> Unit,
+    onDismiss: () -> Unit,
+    failed: @Composable (message: String) -> Unit,
+) {
+    val app = LocalApp.current
+    var joining by remember { mutableStateOf(false) }
+    AppPopup(onDismissRequest = onDismiss, scrollable = true) {
+        when (look) {
+            is Look.Loaded -> RoomDetails(
+                look.facts,
+                joining = joining,
+                onJoin = {
+                    joining = true
+                    app.appScope.launch {
+                        onJoin()
+                        onDismiss()
                     }
-                    if (invite.needsApproval && invite.joined == null) {
-                        Spacer(Modifier.height(12.dp))
-                        Text(
-                            stringResource(Res.string.wa_invite_approval),
-                            style = MaterialTheme.typography.bodySmall,
-                            color = MaterialTheme.colorScheme.onSurfaceVariant,
-                        )
-                    }
-                    Spacer(Modifier.height(20.dp))
-                    Column(verticalArrangement = Arrangement.spacedBy(4.dp), modifier = Modifier.fillMaxWidth()) {
-                        val joined = invite.joined
-                        Button(
-                            enabled = !joining,
-                            onClick = {
-                                if (joined != null) {
-                                    dismiss()
-                                    app.requestOpenChat(ChatTarget(joined, invite.name, isDirect = false))
-                                } else {
-                                    joining = true
-                                    scope.launch {
-                                        DeepLinks.joinInvite(app, prompt.accountId, prompt.link)
-                                        dismiss()
-                                    }
-                                }
-                            },
-                            modifier = Modifier.fillMaxWidth(),
-                        ) {
-                            Text(
-                                stringResource(
-                                    when {
-                                        joined != null -> Res.string.wa_invite_open
-                                        invite.needsApproval -> Res.string.wa_invite_ask
-                                        else -> Res.string.wa_invite_join
-                                    },
-                                ),
-                            )
-                        }
-                        TextButton(onClick = dismiss, modifier = Modifier.fillMaxWidth()) {
-                            Text(stringResource(Res.string.action_cancel))
-                        }
-                    }
-                }
+                },
+                onOpen = {
+                    onDismiss()
+                    onOpen()
+                },
+                onDismiss = onDismiss,
+            )
+            else -> Column(
+                horizontalAlignment = Alignment.CenterHorizontally,
+                modifier = Modifier.fillMaxWidth().padding(horizontal = 24.dp).padding(bottom = 16.dp).navigationBarsPadding(),
+            ) {
+                Text(title, style = MaterialTheme.typography.titleLarge, textAlign = TextAlign.Center)
+                Spacer(Modifier.height(8.dp))
+                if (look is Look.Failed) failed(look.message) else CircularProgressIndicator(Modifier.padding(32.dp))
             }
         }
     }

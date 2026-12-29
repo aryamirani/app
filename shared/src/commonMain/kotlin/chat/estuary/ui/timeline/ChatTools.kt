@@ -1,5 +1,6 @@
 package chat.estuary.ui.timeline
 
+import chat.estuary.ui.common.ListColumn
 import chat.estuary.platform.elapsedRealtimeMillis
 import chat.estuary.platform.rememberMediaPicker
 import androidx.compose.runtime.getValue
@@ -25,7 +26,6 @@ import androidx.compose.foundation.layout.height
 import androidx.compose.foundation.layout.heightIn
 import androidx.compose.foundation.layout.padding
 import androidx.compose.foundation.layout.widthIn
-import androidx.compose.foundation.lazy.LazyColumn
 import androidx.compose.foundation.lazy.grid.GridCells
 import androidx.compose.foundation.lazy.grid.LazyVerticalGrid
 import androidx.compose.foundation.lazy.grid.items
@@ -318,7 +318,7 @@ fun ChatSearchResults(hits: List<MessageSearchHit>?, searching: Boolean, onOpen:
             hits.isEmpty() -> Box(Modifier.fillMaxSize().padding(24.dp), contentAlignment = Alignment.TopCenter) {
                 Text(stringResource(Res.string.search_none), color = MaterialTheme.colorScheme.onSurfaceVariant)
             }
-            else -> LazyColumn(contentPadding = PaddingValues(vertical = 8.dp)) {
+            else -> ListColumn(contentPadding = PaddingValues(vertical = 8.dp)) {
                 items(hits, key = { it.eventId }) { hit ->
                     Column(
                         Modifier.fillMaxWidth().clickable { onOpen(hit) }.padding(horizontal = 16.dp, vertical = 10.dp),
@@ -478,21 +478,6 @@ fun replyPrivately(app: AppServices, chat: ChatRef, event: TimelineEvent) {
             val direct = app.core.get().openDirectChat(chat.accountId, event.senderId)
             app.putPrivateReply(direct.chat, PrivateReply(chat, event))
             app.requestOpenChat(ChatTarget(direct.chat, direct.name, direct.isDirect))
-        } catch (e: CoreException) {
-            kotlinx.coroutines.withContext(kotlinx.coroutines.Dispatchers.Main) {
-                app.platform.toast(e.userMessage(), long = true)
-            }
-        }
-    }
-}
-
-/** Opens (joining if needed) a Matrix room from a link, at message [eventId] if given. */
-fun openMatrixRoom(app: AppServices, accountId: String, target: String, eventId: String?) {
-    app.appScope.launch {
-        try {
-            val room = app.core.get().startChat(accountId, target)
-            app.requestOpenChat(ChatTarget(room.chat, room.name, room.isDirect))
-            if (eventId != null) app.pendingFocus.value = room.chat to eventId
         } catch (e: CoreException) {
             kotlinx.coroutines.withContext(kotlinx.coroutines.Dispatchers.Main) {
                 app.platform.toast(e.userMessage(), long = true)

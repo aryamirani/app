@@ -31,6 +31,8 @@ use crate::{
     testing::{PASSWORD, Server, State, Trouble, mail},
 };
 
+mod microsoft;
+
 const ME: &str = "me@example.org";
 const WAIT: Duration = Duration::from_secs(15);
 
@@ -610,6 +612,40 @@ async fn new_mail_is_told_once_and_only_when_it_matters() {
     let told = timeout(WAIT, incoming.next()).await.unwrap().unwrap();
     assert_eq!(told.event_id, "2");
     assert!(!told.is_mention);
+}
+
+#[tokio::test]
+async fn new_mail_doesnt_wait_for_the_first_reading() {
+    let server = Server::usual().await;
+    for n in 0..120 {
+        let id = n.to_string();
+        server.deliver("INBOX", &from_ravi(&id, &format!("Mail {n}"), &[], "Hello"));
+    }
+    server.state().fetches_left = Some(1);
+    let device = Device::new(&server).await;
+    let mut incoming = device.network.incoming();
+    device.chats("the newest", |chats| chats.len() == 50).await;
+    server.deliver("INBOX", &from_ravi("new", "Lunch", &[], "Hungry?"));
+    on(&server, "the device knows of it", |state| {
+        let idle = state.commands.iter().filter(|command| *command == "IDLE");
+        idle.count() >= 2
+    })
+    .await;
+    tokio::time::sleep(Duration::from_millis(100)).await;
+    // What was under way, and the new one; the oldest still have to wait.
+    server.state().fetches_left = Some(2);
+    let told = timeout(WAIT, incoming.next()).await.unwrap().unwrap();
+    assert_eq!(told.event_id, "new");
+    let now = device
+        .chats("lunch", |c| c.iter().any(|c| c.name == "Lunch"))
+        .await;
+    assert_eq!(now.len(), 101);
+    server.state().fetches_left = None;
+    device.chats("all", |chats| chats.len() == 121).await;
+    device.synced(&server).await;
+    server.deliver("INBOX", &from_ravi("next", "Tea", &[], "Later?"));
+    let told = timeout(WAIT, incoming.next()).await.unwrap().unwrap();
+    assert_eq!(told.event_id, "next");
 }
 
 #[tokio::test]

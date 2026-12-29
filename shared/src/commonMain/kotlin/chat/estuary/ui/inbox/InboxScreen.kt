@@ -1,5 +1,6 @@
 package chat.estuary.ui.inbox
 
+import chat.estuary.ui.common.ListColumn
 import chat.estuary.platform.epochMillis
 import androidx.compose.runtime.getValue
 import androidx.compose.runtime.setValue
@@ -43,7 +44,6 @@ import androidx.compose.foundation.layout.fillMaxSize
 import androidx.compose.foundation.layout.fillMaxWidth
 import androidx.compose.foundation.layout.padding
 import androidx.compose.foundation.layout.size
-import androidx.compose.foundation.lazy.LazyColumn
 import androidx.compose.foundation.lazy.LazyRow
 import androidx.compose.foundation.lazy.items
 import androidx.compose.foundation.lazy.rememberLazyListState
@@ -119,6 +119,7 @@ import chat.estuary.core.CoreException
 import chat.estuary.core.ChatList
 import chat.estuary.core.InboxQuery
 import chat.estuary.core.inboxFlow
+import chat.estuary.core.isAtMicrosoft
 import androidx.compose.material3.PlainTooltip
 import androidx.compose.material3.TooltipAnchorPosition
 import androidx.compose.material3.TooltipBox
@@ -411,7 +412,7 @@ fun ChatsTab(
                         ?.takeIf { it.network == NetworkKind.WHATS_APP }
                     val showStatuses = statusAccount != null && state.filters.isEmpty() && state.list == null && appPrefs.whatsAppStatus
                     val statuses = rememberStatuses(enabled = showStatuses)
-                    LazyColumn(
+                    ListColumn(
                         state = listState,
                         contentPadding = remember(padding, bottomClearance) {
                             ScaffoldPadding(padding, top = 4.dp, bottom = bottomClearance, withTop = false)
@@ -902,10 +903,11 @@ private fun ConnectionBanner(account: Account?, showAccount: Boolean, onSignInAg
     val signedOut = connection is ConnectionState.SignedOut
     val again = when (account.network) {
         NetworkKind.WHATS_APP -> Res.string.settings_relink
-        NetworkKind.EMAIL -> Res.string.email_new_password
+        NetworkKind.EMAIL -> if (account.isAtMicrosoft) Res.string.email_change_title else Res.string.email_new_password
         NetworkKind.MATRIX -> null
     }.takeIf { signedOut }
     val text = when {
+        signedOut && account.isAtMicrosoft -> stringResource(Res.string.email_microsoft_signed_out_banner, account.userId)
         signedOut && account.network == NetworkKind.EMAIL -> stringResource(Res.string.email_signed_out_banner, account.userId)
         showAccount -> stringResource(Res.string.connection_of_account, networkName(account.network), account.userId, status)
         else -> status

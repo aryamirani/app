@@ -11,9 +11,7 @@ import androidx.compose.foundation.layout.height
 import androidx.compose.foundation.layout.imePadding
 import androidx.compose.foundation.layout.padding
 import androidx.compose.foundation.layout.size
-import androidx.compose.foundation.rememberScrollState
 import androidx.compose.foundation.text.KeyboardOptions
-import androidx.compose.foundation.verticalScroll
 import androidx.compose.material.icons.Icons
 import androidx.compose.material.icons.automirrored.filled.ArrowBack
 import androidx.compose.material3.Button
@@ -29,6 +27,7 @@ import androidx.compose.material3.Text
 import androidx.compose.material3.TopAppBar
 import androidx.compose.runtime.Composable
 import androidx.compose.runtime.LaunchedEffect
+import chat.estuary.ui.common.ScrollColumn
 import chat.estuary.resources.*
 import chat.estuary.ui.chatinfo.PeoplePicker
 import chat.estuary.core.PersonResult
@@ -38,6 +37,8 @@ import androidx.compose.runtime.mutableStateOf
 import androidx.compose.runtime.saveable.rememberSaveable
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
+import androidx.compose.foundation.selection.toggleable
+import androidx.compose.ui.semantics.Role
 import androidx.compose.ui.text.input.KeyboardCapitalization
 import androidx.compose.ui.unit.dp
 import androidx.lifecycle.ViewModel
@@ -117,6 +118,9 @@ fun CreateRoomScreen(
     var name by rememberSaveable { mutableStateOf("") }
     var topic by rememberSaveable { mutableStateOf("") }
     var isPublic by rememberSaveable { mutableStateOf(false) }
+    // Until it's chosen: on, but not where anyone can join and read anyway.
+    var encryption by rememberSaveable { mutableStateOf<Boolean?>(null) }
+    val encrypted = encryption ?: !isPublic
     var address by rememberSaveable { mutableStateOf("") }
     val invite = remember { mutableStateListOf<PersonResult>() }
     val account = accounts.firstOrNull { it.id == accountId } ?: accounts.firstOrNull()
@@ -146,14 +150,10 @@ fun CreateRoomScreen(
             )
         },
     ) { padding ->
-        Column(
+        ScrollColumn(
             verticalArrangement = Arrangement.spacedBy(16.dp),
-            modifier = Modifier
-                .fillMaxSize()
-                .padding(padding)
-                .imePadding()
-                .verticalScroll(rememberScrollState())
-                .padding(vertical = 8.dp),
+            modifier = Modifier.fillMaxSize().padding(padding).imePadding(),
+            inside = Modifier.padding(vertical = 8.dp),
         ) {
             if (accounts.size > 1) {
                 AccountPicker(accounts, account, onSelect = { accountId = it.id })
@@ -178,17 +178,11 @@ fun CreateRoomScreen(
                         keyboardOptions = KeyboardOptions(capitalization = KeyboardCapitalization.Sentences),
                         modifier = Modifier.fillMaxWidth(),
                     )
-                    Row(verticalAlignment = Alignment.CenterVertically) {
-                        Column(Modifier.weight(1f)) {
-                            Text(stringResource(Res.string.create_public), style = MaterialTheme.typography.titleMedium)
-                            Text(
-                                stringResource(if (isPublic) Res.string.create_public_on else Res.string.create_public_off),
-                                style = MaterialTheme.typography.bodyMedium,
-                                color = MaterialTheme.colorScheme.onSurfaceVariant,
-                            )
-                        }
-                        Switch(checked = isPublic, onCheckedChange = { isPublic = it })
-                    }
+                    Choice(
+                        stringResource(Res.string.create_public),
+                        stringResource(if (isPublic) Res.string.create_public_on else Res.string.create_public_off),
+                        isPublic,
+                    ) { isPublic = it }
                     if (isPublic) {
                         OutlinedTextField(
                             value = address,
@@ -199,6 +193,14 @@ fun CreateRoomScreen(
                             singleLine = true,
                             modifier = Modifier.fillMaxWidth(),
                         )
+                    }
+                    // A space has no messages.
+                    if (!isSpace) {
+                        Choice(
+                            stringResource(Res.string.create_encrypted),
+                            stringResource(if (encrypted) Res.string.create_encrypted_on else Res.string.create_encrypted_off),
+                            encrypted,
+                        ) { encryption = it }
                     }
                 }
                 if (!(isSpace && !matrix) && account != null) {
@@ -227,6 +229,7 @@ fun CreateRoomScreen(
                                 isSpace = isSpace,
                                 invite = invite.map { it.address },
                                 parent = parent?.id,
+                                encrypted = encrypted,
                             ),
                         )
                     },
@@ -240,5 +243,20 @@ fun CreateRoomScreen(
                 }
             }
         }
+    }
+}
+
+@Composable
+private fun Choice(title: String, hint: String, checked: Boolean, onChange: (Boolean) -> Unit) {
+    Row(
+        verticalAlignment = Alignment.CenterVertically,
+        horizontalArrangement = Arrangement.spacedBy(12.dp),
+        modifier = Modifier.toggleable(checked, role = Role.Switch, onValueChange = onChange),
+    ) {
+        Column(Modifier.weight(1f)) {
+            Text(title, style = MaterialTheme.typography.titleMedium)
+            Text(hint, style = MaterialTheme.typography.bodyMedium, color = MaterialTheme.colorScheme.onSurfaceVariant)
+        }
+        Switch(checked = checked, onCheckedChange = null)
     }
 }

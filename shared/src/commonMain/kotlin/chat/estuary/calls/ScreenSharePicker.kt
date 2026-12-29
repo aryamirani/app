@@ -1,9 +1,9 @@
 package chat.estuary.calls
 
+import chat.estuary.ui.common.ListColumn
 import androidx.compose.foundation.clickable
 import androidx.compose.foundation.layout.heightIn
 import androidx.compose.foundation.layout.padding
-import androidx.compose.foundation.lazy.LazyColumn
 import androidx.compose.foundation.lazy.items
 import androidx.compose.material3.AlertDialog
 import androidx.compose.material3.Icon
@@ -40,7 +40,7 @@ fun ScreenSharePicker(sources: List<ScreenShareSource>, onPick: (ScreenShareSour
         onDismissRequest = onDismiss,
         title = { Text(stringResource(Res.string.call_share_pick_title)) },
         text = {
-            LazyColumn(Modifier.heightIn(max = 420.dp)) {
+            ListColumn(Modifier.heightIn(max = 420.dp)) {
                 items(screens.size) { i ->
                     val source = screens[i]
                     Source(

@@ -1,5 +1,6 @@
 package chat.estuary.ui.search
 
+import chat.estuary.ui.common.ListColumn
 import chat.estuary.app.AppServices
 import chat.estuary.app.LocalApp
 import androidx.compose.runtime.getValue
@@ -26,7 +27,6 @@ import androidx.compose.foundation.layout.size
 import androidx.compose.foundation.layout.statusBars
 import androidx.compose.foundation.layout.width
 import androidx.compose.foundation.layout.windowInsetsPadding
-import androidx.compose.foundation.lazy.LazyColumn
 import androidx.compose.foundation.lazy.itemsIndexed
 import androidx.compose.foundation.border
 import androidx.compose.runtime.mutableIntStateOf
@@ -445,7 +445,7 @@ private fun SearchResults(
         onLoadMore = onLoadMore,
         threshold = 5,
     )
-    LazyColumn(
+    ListColumn(
         state = listState,
         contentPadding = PaddingValues(bottom = bottomClearance + 16.dp),
         modifier = Modifier.fillMaxSize(),

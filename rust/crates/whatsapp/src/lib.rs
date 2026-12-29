@@ -67,7 +67,7 @@ use std::{
         Arc, Mutex as StdMutex, MutexGuard, PoisonError, RwLock, Weak,
         atomic::{AtomicBool, AtomicU64, Ordering},
     },
-    time::Duration,
+    time::{Duration, Instant},
 };
 
 use async_trait::async_trait;
@@ -163,6 +163,8 @@ const META_LINKED_AT: &str = "linked_at";
 const META_MUTES_SYNCED: &str = "mutes_synced";
 /// Set once contact names stored by 0.1 were repaired (see `repair_names_once`).
 const META_NAMES_REPAIRED: &str = "names_repaired";
+/// Set once the wrong numbers up to 0.11.0 were corrected (see `corrected_number`).
+const META_NUMBERS_CORRECTED: &str = "numbers_corrected";
 
 const UNLINKED: &str = "WhatsApp unlinked this device. Relink it to keep receiving messages.";
 
@@ -288,6 +290,7 @@ pub struct WhatsAppNetwork {
     /// Our own identity id, once linked.
     own_id: StdMutex<Option<String>>,
     community_groups: StdMutex<community::Listings>,
+    group_people: StdMutex<GroupPeople>,
     /// Groups whose name we already tried to fetch in this session.
     named_groups: StdMutex<HashSet<String>>,
     /// The work done after connecting is running ([`Self::after_connect`]).
@@ -328,7 +331,7 @@ pub struct WhatsAppNetwork {
 }
 
 /// A group's members, and when they were fetched.
-type FetchedMembers = (std::time::Instant, Arc<Vec<GroupMember>>);
+type FetchedMembers = (Instant, Arc<Vec<GroupMember>>);
 
 /// A group member as the group lists them, with their identity id and name (address book or push
 /// name), if known.
@@ -412,6 +415,7 @@ impl WhatsAppNetwork {
             signing_out: AtomicBool::new(false),
             own_id: StdMutex::new(None),
             community_groups: StdMutex::default(),
+            group_people: StdMutex::default(),
             named_groups: StdMutex::new(HashSet::new()),
             after_connect_running: AtomicBool::new(false),
             sending_receipts: Mutex::new(()),
@@ -2021,6 +2025,13 @@ impl WhatsAppNetwork {
             if this.due(META_GROUPS_SYNCED_MS).await && this.sync_groups().await {
                 this.ran(META_GROUPS_SYNCED_MS).await;
             }
+            let uncorrected = matches!(this.store.meta(META_NUMBERS_CORRECTED).await, Ok(None));
+            if uncorrected || this.due(META_PEOPLE_SYNCED_MS).await {
+                this.correct_numbers().await;
+                if uncorrected && let Err(e) = this.store.set_meta(META_NUMBERS_CORRECTED, "1".to_owned()).await {
+                    warn!("cannot note that WhatsApp numbers were corrected: {e}");
+                }
+            }
             if this.due(META_PEOPLE_SYNCED_MS).await {
                 this.split_merged_people().await;
                 // With nobody to look up yet (just linked, history still to come), not a run.
@@ -2091,6 +2102,9 @@ impl WhatsAppNetwork {
                     Vec::new()
                 }
             };
+        if !details.is_empty() {
+            *locked(&self.group_people) = GroupPeople::listed(&details, Instant::now());
+        }
         // Group member lists pair people's phone numbers with their LIDs: link them, so
         // senders known only by LID get their address-book names.
         let people: Vec<Vec<String>> = details
@@ -2232,6 +2246,49 @@ impl WhatsAppNetwork {
             Err(e) => warn!("cannot link WhatsApp identities: {e}"),
         }
         anyone
+    }
+
+    /// Gives a person stored under a number that WhatsApp doesn't know as theirs their right one,
+    /// and returns it: a chat started by number used to keep the number as typed, even where
+    /// WhatsApp had corrected it, and nothing can be sent to that one.
+    async fn corrected_number(&self, id: &str) -> Result<Option<String>, CoreError> {
+        let (Some(client), Ok(jid)) = (self.client_opt(), id.parse::<Jid>()) else {
+            return Ok(None);
+        };
+        if !jid.is_pn() || !matches!(client.get_lid_pn_entry(&jid).await, Ok(None)) {
+            return Ok(None);
+        }
+        let forms = self.store.forms_of(id).await?;
+        let Some(lid) = forms.iter().find(|form| messages::is_lid_wire(form)) else {
+            return Ok(None);
+        };
+        let Ok(lid) = lid.parse::<Jid>() else {
+            return Ok(None);
+        };
+        let Ok(Some(entry)) = client.get_lid_pn_entry(&lid).await else {
+            return Ok(None);
+        };
+        let right = Jid::pn(&*entry.phone_number).to_string();
+        let moved = right != id && self.store.correct_number(id.to_owned(), right.clone()).await?;
+        Ok(moved.then_some(right))
+    }
+
+    /// [`Self::corrected_number`] of everyone the user has a chat with.
+    async fn correct_numbers(&self) {
+        let Ok(ids) = self.store.numbered_chats().await else {
+            return;
+        };
+        let mut corrected = 0;
+        for id in ids {
+            match self.corrected_number(&id).await {
+                Ok(Some(_)) => corrected += 1,
+                Ok(None) => {}
+                Err(e) => warn!("cannot correct a WhatsApp chat's number: {e}"),
+            }
+        }
+        if corrected > 0 {
+            info!(chats = corrected, "corrected WhatsApp chats' numbers");
+        }
     }
 
     /// Splits people merged into one (an identity with several LIDs, which 0.8.0 made on group
@@ -2419,7 +2476,7 @@ impl WhatsAppNetwork {
             })
             .collect();
         let members = Arc::new(members);
-        locked(&self.group_members).insert(key, (std::time::Instant::now(), members.clone()));
+        locked(&self.group_members).insert(key, (Instant::now(), members.clone()));
         Ok(members)
     }
 
@@ -4244,27 +4301,16 @@ impl Network for WhatsAppNetwork {
         let client = self.client()?;
         let mut forms = self.store.forms_of(user_id).await.unwrap_or_default();
         forms.push(user_id.to_owned());
+        let kept = locked(&self.group_people).with(&forms, Instant::now());
+        if let Some(found) = kept {
+            return Ok(found);
+        }
         let groups = participating_groups(&client)
             .await
             .map_err(|e| CoreError::network(format!("cannot load your groups: {e}")))?;
-        let mut found: Vec<String> = groups
-            .iter()
-            .filter(|group| !group.is_parent_group)
-            .filter(|group| {
-                group.participants.iter().any(|member| {
-                    [
-                        Some(&member.jid),
-                        member.phone_number.as_ref(),
-                        member.lid.as_ref(),
-                    ]
-                    .into_iter()
-                    .flatten()
-                    .any(|jid| forms.contains(&jid.to_non_ad().to_string()))
-                })
-            })
-            .map(|group| group.id.to_non_ad().to_string())
-            .collect();
-        found.sort();
+        let listed = GroupPeople::listed(&groups, Instant::now());
+        let found = listed.with(&forms, Instant::now()).unwrap_or_default();
+        *locked(&self.group_people) = listed;
         Ok(found)
     }
 
@@ -4745,27 +4791,43 @@ impl Network for WhatsAppNetwork {
         if let Some((username, key)) = convert::parse_username(address) {
             return self.start_chat_by_username(&username, key.as_deref()).await;
         }
-        let digits = convert::parse_phone_number(address).ok_or_else(|| {
-            CoreError::invalid_argument("enter a phone number with its country code")
-        })?;
-        let jid = Jid::pn(digits.as_str());
-        if client.pn().is_some_and(|own| own.user == jid.user) {
-            return Err(CoreError::invalid_argument("that's your own number"));
+        let own = client.pn();
+        let numbers = convert::numbers_meant(address, own.as_ref().map(|own| &*own.user));
+        let Some(first) = numbers.first().map(|digits| Jid::pn(digits.as_str())) else {
+            return Err(CoreError::invalid_argument("enter a phone number with its country code"));
+        };
+        let mut found = None;
+        for jid in numbers.iter().map(|digits| Jid::pn(digits.as_str())) {
+            if self.is_own(&jid) {
+                return Err(CoreError::invalid_argument("that's your own number"));
+            }
+            let results = client
+                .contacts()
+                .is_on_whatsapp(std::slice::from_ref(&jid))
+                .await
+                .map_err(|e| {
+                    CoreError::network(format!("cannot look up {}: {e}", phone_label(&jid)))
+                })?;
+            found = results.into_iter().find(|r| r.is_registered);
+            if found.is_some() {
+                break;
+            }
         }
-        let results = client
-            .contacts()
-            .is_on_whatsapp(std::slice::from_ref(&jid))
-            .await
-            .map_err(|e| {
-                CoreError::network(format!("cannot look up {}: {e}", phone_label(&jid)))
-            })?;
-        let Some(found) = results.into_iter().find(|r| r.is_registered) else {
+        let Some(found) = found else {
             return Err(CoreError::not_found(format!(
                 "{} isn't on WhatsApp",
-                phone_label(&jid)
+                phone_label(&first)
             )));
         };
-        let id = self.identity(&jid, found.lid.as_ref()).await?;
+        if self.is_own(&found.jid) {
+            return Err(CoreError::invalid_argument("that's your own number"));
+        }
+        // By the number WhatsApp answers with, which may not be the one asked about: it corrects
+        // some (a missing country code, Brazil's extra 9), and only its own can be written to.
+        let id = self
+            .identity(&found.jid, found.lid.as_ref().or(found.pn_jid.as_ref()))
+            .await?;
+        let id = self.corrected_number(&id).await?.unwrap_or(id);
         self.store.ensure_chat(&id, false).await?;
         let row = self
             .store
@@ -4918,9 +4980,13 @@ impl Network for WhatsAppNetwork {
             .map(|i| i.trim())
             .filter(|i| !i.is_empty())
         {
-            let digits = convert::parse_phone_number(invitee).ok_or_else(|| {
-                CoreError::invalid_argument(format!("{invitee} isn't a phone number"))
-            })?;
+            let own = client.pn();
+            let digits = convert::numbers_meant(invitee, own.as_ref().map(|own| &*own.user))
+                .into_iter()
+                .next()
+                .ok_or_else(|| {
+                    CoreError::invalid_argument(format!("{invitee} isn't a phone number"))
+                })?;
             participants.push(GroupParticipantOptions::new(Jid::pn(digits.as_str())));
         }
         let jid = if let Some(parent) = new.parent.as_deref() {
@@ -5148,6 +5214,7 @@ fn bare_summary(account_id: &Arc<str>, jid: &str, name: &str) -> ChatSummary {
         invite: None,
         is_channel: false,
         avatar_name: None,
+        is_space: true,
     }
 }
 
@@ -5194,6 +5261,61 @@ const HISTORY_PAGE: i32 = 50;
 pub(crate) fn message_id(id: &str) -> Result<whatsapp_rust::MessageId, CoreError> {
     whatsapp_rust::MessageId::new(id)
         .map_err(|e| CoreError::invalid_argument(format!("bad message id: {e}")))
+}
+
+/// Who is in which of our groups, as last listed: WhatsApp isn't asked for all groups and their
+/// members each time someone's profile shows the groups both are in.
+#[derive(Default)]
+struct GroupPeople {
+    /// Each group's id, and its members by every form they are known by, hashed (big groups have
+    /// thousands).
+    groups: Vec<(String, HashSet<u64>)>,
+    until: Option<Instant>,
+}
+
+impl GroupPeople {
+    const KEPT: Duration = Duration::from_secs(60 * 60);
+
+    fn listed(groups: &[whatsapp_rust::GroupMetadata], now: Instant) -> Self {
+        let mut groups: Vec<_> = groups
+            .iter()
+            .filter(|group| !group.is_parent_group)
+            .map(|group| {
+                let people = group
+                    .participants
+                    .iter()
+                    .flat_map(|member| {
+                        [Some(&member.jid), member.phone_number.as_ref(), member.lid.as_ref()]
+                    })
+                    .flatten()
+                    .map(|jid| Self::hashed(&jid.to_non_ad().to_string()))
+                    .collect();
+                (group.id.to_non_ad().to_string(), people)
+            })
+            .collect();
+        groups.sort_by(|a, b| a.0.cmp(&b.0));
+        Self { groups, until: Some(now + Self::KEPT) }
+    }
+
+    /// The groups with whoever is known by any of `forms`; `None` if they should be listed again.
+    fn with(&self, forms: &[String], now: Instant) -> Option<Vec<String>> {
+        self.until.filter(|until| now < *until)?;
+        let forms: Vec<u64> = forms.iter().map(|form| Self::hashed(form)).collect();
+        Some(
+            self.groups
+                .iter()
+                .filter(|(_, people)| forms.iter().any(|form| people.contains(form)))
+                .map(|(id, _)| id.clone())
+                .collect(),
+        )
+    }
+
+    fn hashed(jid: &str) -> u64 {
+        use std::hash::{DefaultHasher, Hash, Hasher};
+        let mut hasher = DefaultHasher::new();
+        jid.hash(&mut hasher);
+        hasher.finish()
+    }
 }
 
 /// The groups we're in, with their members: WhatsApp's list of them, then their details in one
@@ -5282,6 +5404,7 @@ fn chat_summary_named(
         invite: None,
         is_channel: row.is_channel,
         avatar_name: None,
+        is_space: false,
     }
 }
 
@@ -5564,6 +5687,20 @@ mod tests {
         assert_eq!(bodies(&network, BOB).await, [row("mine", "me", text("no"))]);
         receive(&network, (BOB, "me", "u"), EditAttribute::SenderRevoke, revoke("mine"), None).await;
         assert_eq!(bodies(&network, BOB).await, [row("mine", "me", StoredBody::Revoked { by: None })]);
+    }
+
+    #[test]
+    fn who_is_in_which_group_is_kept_for_a_while() {
+        let now = Instant::now();
+        let people = |jids: &[&str]| jids.iter().map(|jid| GroupPeople::hashed(jid)).collect();
+        let kept = GroupPeople {
+            groups: vec![(GROUP.into(), people(&[BOB, "1@lid"])), ("2@g.us".into(), people(&["3@lid"]))],
+            until: Some(now + GroupPeople::KEPT),
+        };
+        assert_eq!(kept.with(&["1@lid".into()], now), Some(vec![GROUP.to_owned()]));
+        assert_eq!(kept.with(&[MALLORY.into()], now), Some(Vec::new()));
+        assert_eq!(kept.with(&[BOB.into()], now + GroupPeople::KEPT), None);
+        assert_eq!(GroupPeople::default().with(&[BOB.into()], now), None);
     }
 
     #[tokio::test]

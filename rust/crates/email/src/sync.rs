@@ -4,8 +4,11 @@
 //! something to do, reads the folders and tells the server what the user changed. Sending has a
 //! task of its own (`outbox.rs`), so a long first sync doesn't hold up a reply.
 //!
-//! Folders are read newest mail first, a batch at a time. What's stored already isn't fetched
-//! again, so a sync that was cut off goes on where it stopped.
+//! Folders are read newest mail first, in small steps, and new mail and what the user does go
+//! between them. What's stored already isn't fetched again, so a sync that was cut off goes on
+//! where it stopped.
+//!
+//! A Microsoft mailbox is read another way (`graph_sync.rs`), which shares what's on [`Mailbox`].
 
 use std::{
     collections::{BTreeMap, HashSet},
@@ -32,6 +35,8 @@ use tracing::{debug, info, warn};
 
 use crate::{
     bulk,
+    graph::Graph,
+    graph_sync,
     imap::{Folders, Imap, Role, Waited, uid_set},
     parse::{self, Mail},
     settings::{Failure, Login},
@@ -42,10 +47,11 @@ use crate::{
 /// How long to wait for news before asking again: servers end the waiting after half an hour,
 /// and mobile networks forget connections that are silent for long.
 const LONGEST_WAIT: Duration = Duration::from_secs(10 * 60);
-/// How often to look for new mail on servers that can't tell.
-const ASK_EVERY: Duration = Duration::from_secs(2 * 60);
+/// How often to look for new mail on servers that can't tell. On phones, asking costs battery.
+pub(crate) const ASK_EVERY: Duration =
+    Duration::from_secs(if cfg!(target_os = "android") { 120 } else { 60 });
 /// How often all folders are read, for what was done in other apps.
-const READ_ALL_EVERY: Duration = Duration::from_secs(15 * 60);
+pub(crate) const READ_ALL_EVERY: Duration = Duration::from_secs(15 * 60);
 /// A connection not used for this long is closed: servers and networks drop it anyway.
 const KEEP_CONNECTION: Duration = Duration::from_secs(3 * 60);
 
@@ -62,7 +68,7 @@ const BATCH_BYTES: u64 = 2 * 1024 * 1024;
 /// UIDs in one command: servers limit how long a line can be.
 const SET: usize = 200;
 
-const DAY_MS: i64 = 24 * 60 * 60 * 1000;
+pub(crate) const DAY_MS: i64 = 24 * 60 * 60 * 1000;
 /// Wrong passwords in a row before the account counts as signed out: servers have bad moments.
 const SIGN_IN_TRIES: u32 = 3;
 
@@ -92,6 +98,8 @@ pub(crate) struct Mailbox {
     pub(crate) removed: broadcast::Sender<RemovedMessage>,
     pub(crate) stars: broadcast::Sender<StarChange>,
     pub(crate) wake: Wake,
+    /// For a Microsoft mailbox: its way there, instead of IMAP and SMTP.
+    pub(crate) graph: Option<Graph>,
     /// Mails whose structure is being fetched, as folder and UID. One still in here when a
     /// connection was lost over it is fetched in a simpler way.
     delicate: Mutex<HashSet<(Role, u32)>>,
@@ -104,6 +112,7 @@ impl Mailbox {
         dir: PathBuf,
         login: Login,
         account: Account,
+        graph: Option<Graph>,
     ) -> Self {
         Self {
             store,
@@ -115,6 +124,7 @@ impl Mailbox {
             removed: broadcast::channel(256).0,
             stars: broadcast::channel(256).0,
             wake: Wake::default(),
+            graph,
             delicate: Mutex::default(),
         }
     }
@@ -127,7 +137,15 @@ impl Mailbox {
         });
     }
 
-    fn changed(&self, threads: &[String]) {
+    /// The server lets the user in.
+    pub(crate) async fn is_connected(&self) -> Result<(), Failure> {
+        self.set_connection(ConnectionState::Connected);
+        self.store.write(store::hurry_outbox).await?;
+        self.wake.outbox.notify_one();
+        Ok(())
+    }
+
+    pub(crate) fn changed(&self, threads: &[String]) {
         if threads.len() > 20 {
             self.store.changed("");
         } else {
@@ -155,8 +173,94 @@ impl Mailbox {
         Ok(())
     }
 
+    pub(crate) async fn save_folders(&self, folders: Folders) -> Result<(), Failure> {
+        self.store
+            .write(move |conn| store::save_folders(conn, &folders))
+            .await?;
+        Ok(())
+    }
+
+    /// Stores mails found in folder `role`.
+    pub(crate) async fn keep(&self, role: Role, found: Vec<Found>) -> Result<(), Failure> {
+        let stored = self
+            .store
+            .write(move |conn| {
+                found
+                    .iter()
+                    .map(|found| {
+                        let (uid, flags, mail) = (found.uid, found.flags, &found.mail);
+                        // The same mail can be in a folder twice (sent to the user and to a list
+                        // they're on).
+                        let stored = match store::place_known(conn, role, uid, flags, &mail.id)? {
+                            Some(known) => known,
+                            None => {
+                                store::insert_mail(conn, role, uid, flags, found.arrived_ms, mail)?
+                            }
+                        };
+                        Ok((stored, found.is_news))
+                    })
+                    .collect()
+            })
+            .await?;
+        self.tell(role, stored).await
+    }
+
+    /// Tells the app about mails that were stored, or that folder `role` turned out to have too,
+    /// and whether each is news.
+    pub(crate) async fn tell(
+        &self,
+        role: Role,
+        stored: Vec<(store::Stored, bool)>,
+    ) -> Result<(), Failure> {
+        let mut threads: Vec<String> = stored.iter().map(|(mail, _)| mail.thread.clone()).collect();
+        threads.dedup();
+        self.changed(&threads);
+        if role != Role::Inbox {
+            return Ok(());
+        }
+        for (mail, is_news) in stored {
+            if !is_news || mail.from_me {
+                continue;
+            }
+            let viewer = self.viewer.clone();
+            let incoming = self
+                .store
+                .read(move |conn| view::incoming(conn, &viewer, mail.message))
+                .await?;
+            // Old mail that turns up (moved here from another mailbox) isn't news.
+            let recent = |message: &IncomingMessage| {
+                i64::try_from(message.timestamp_ms).unwrap_or(i64::MAX) > now_ms() - DAY_MS
+            };
+            if let Some(message) = incoming.filter(recent) {
+                let _ = self.incoming.send(message);
+            }
+        }
+        Ok(())
+    }
+
+    /// All folders have been read: mails that are in none of them are gone.
+    pub(crate) async fn forget_gone(&self) -> Result<(), Failure> {
+        let gone = self
+            .store
+            .write(|conn| {
+                store::delete_empty_threads(conn, now_ms() - DAY_MS)?;
+                store::delete_gone(conn)
+            })
+            .await?;
+        let threads: Vec<String> = gone.iter().map(|(thread, _)| thread.clone()).collect();
+        self.changed(&threads);
+        for (thread, event_id) in gone {
+            let _ = self.removed.send(RemovedMessage {
+                chat: self.viewer.chat(&thread),
+                event_id,
+            });
+        }
+        crate::outbox::sweep(self).await;
+        Ok(())
+    }
+
     /// Tells the app's list of starred messages what changed.
-    async fn tell_stars(&self) -> Result<(), Failure> {
+    pub(crate) async fn tell_stars(&self) -> Result<(), Failure> {
         loop {
             let viewer = self.viewer.clone();
             let changes = self
@@ -191,14 +295,14 @@ pub(crate) async fn run(mailbox: Arc<Mailbox>) {
     let mut refused = 0u32;
     loop {
         let now = login.borrow_and_update().clone();
-        let mut session = Session::new(&mailbox, now);
+        let mut connected = false;
         let end = tokio::select! {
-            end = session.run() => end,
+            end = stay_connected(&mailbox, now, &mut connected) => end.map_err(Some),
             // Other settings, or the network changed: start over.
             _ = login.changed() => Err(None),
             () = mailbox.wake.restart.notified() => Err(None),
         };
-        if session.connected {
+        if connected {
             failures = 0;
             refused = 0;
         }
@@ -243,6 +347,71 @@ pub(crate) async fn run(mailbox: Arc<Mailbox>) {
     }
 }
 
+/// Everything between connecting and losing the connection. `connected`: it got that far.
+async fn stay_connected(
+    mailbox: &Arc<Mailbox>,
+    login: Arc<Login>,
+    connected: &mut bool,
+) -> Result<Never, Failure> {
+    match &mailbox.graph {
+        Some(graph) => {
+            graph_sync::Session::new(mailbox, graph, &login)
+                .run(connected)
+                .await
+        }
+        None => Session::new(mailbox, login).run(connected).await,
+    }
+}
+
+/// A server that can be told what the user changed.
+pub(crate) trait Remote {
+    async fn tell_change(&mut self, change: Change, items: &[Pending]) -> Result<(), Failure>;
+}
+
+/// Tells the server what the user changed.
+pub(crate) async fn tell_changes(
+    mailbox: &Mailbox,
+    server: &mut impl Remote,
+) -> Result<(), Failure> {
+    let pending = mailbox.store.read(store::pending).await?;
+    let of = |change: Change| -> Vec<Pending> {
+        pending
+            .iter()
+            .filter(|item| item.change == change)
+            .cloned()
+            .collect()
+    };
+    // A mail deleted as well goes last: it can't be reached any more after that.
+    for change in [
+        Change::Seen(true),
+        Change::Seen(false),
+        Change::Flagged(true),
+        Change::Flagged(false),
+        Change::Inbox(true),
+        Change::Inbox(false),
+        Change::Trash,
+    ] {
+        let items = of(change);
+        if items.is_empty() {
+            continue;
+        }
+        let refused = match server.tell_change(change, &items).await {
+            Ok(()) => false,
+            Err(Failure::Refused(reason)) => {
+                warn!("the mail server refuses a change: {reason}");
+                true
+            }
+            Err(failure) => return Err(failure),
+        };
+        let threads = mailbox
+            .store
+            .write(move |conn| store::settle(conn, &items, refused))
+            .await?;
+        mailbox.changed(&threads);
+    }
+    Ok(())
+}
+
 /// Waits for news in the inbox on a connection of its own, until that ends.
 async fn watch_inbox(mailbox: Arc<Mailbox>, login: Arc<Login>, inbox: String) -> Failure {
     async fn watch(mailbox: &Mailbox, login: &Login, inbox: &str) -> Result<(), Failure> {
@@ -271,7 +440,7 @@ async fn watch_inbox(mailbox: Arc<Mailbox>, login: Arc<Login>, inbox: String) ->
     }
 }
 
-enum Never {}
+pub(crate) enum Never {}
 
 /// The time between connecting and losing the connection.
 struct Session<'a> {
@@ -279,7 +448,6 @@ struct Session<'a> {
     login: Arc<Login>,
     /// The connection to work with, and when it was last used.
     imap: Option<(Imap, Instant)>,
-    connected: bool,
     /// Folders that mail was moved to and that haven't been read since: until then mail seems
     /// gone that isn't.
     unread: HashSet<Role>,
@@ -290,10 +458,40 @@ struct Reading {
     role: Role,
     /// How the folder will have been once all is read.
     state: FolderState,
-    /// The mails to fetch, the newest last.
+    /// The mails to ask about, the newest last.
     missing: Vec<u32>,
-    /// Read before, so new mail in it is news.
-    is_news: bool,
+    /// Of the mails asked about, the ones to fetch, the next last.
+    heads: Vec<Head>,
+    /// Mail from this UID on came since the folder was read, or began to be: it's news.
+    news_from: Option<u32>,
+}
+
+impl Reading {
+    fn is_done(&self) -> bool {
+        self.missing.is_empty() && self.heads.is_empty()
+    }
+
+    fn is_news(&self, uid: u32) -> bool {
+        self.news_from.is_some_and(|from| uid >= from)
+    }
+
+    fn found(&self, head: Head, mut mail: Mail) -> Found {
+        mail.signs.wanted = head.is_wanted;
+        Found {
+            is_news: self.is_news(head.uid),
+            ..head.found(mail)
+        }
+    }
+}
+
+/// A mail found in a folder.
+pub(crate) struct Found {
+    pub(crate) uid: u32,
+    pub(crate) flags: Flags,
+    pub(crate) arrived_ms: Option<i64>,
+    /// It arrived just now, rather than being read for the first time.
+    pub(crate) is_news: bool,
+    pub(crate) mail: Mail,
 }
 
 /// The first thing fetched of a mail.
@@ -306,9 +504,9 @@ pub(crate) fn head_items() -> String {
 
 /// What is known of a mail before it's fetched.
 pub(crate) struct Head {
-    pub(crate) uid: u32,
-    pub(crate) flags: Flags,
-    pub(crate) arrived_ms: Option<i64>,
+    uid: u32,
+    flags: Flags,
+    arrived_ms: Option<i64>,
     size: u32,
     is_bulk: bool,
     /// See [`bulk::Signs::wanted`].
@@ -329,6 +527,16 @@ impl Head {
             is_wanted: false,
         };
         Some((head, mail))
+    }
+
+    pub(crate) fn found(self, mail: Mail) -> Found {
+        Found {
+            uid: self.uid,
+            flags: self.flags,
+            arrived_ms: self.arrived_ms,
+            is_news: false,
+            mail,
+        }
     }
 
     /// Small enough to be fetched with everything in it.
@@ -470,7 +678,6 @@ impl<'a> Session<'a> {
             mailbox,
             login,
             imap: None,
-            connected: false,
             unread: HashSet::new(),
         }
     }
@@ -495,28 +702,22 @@ impl<'a> Session<'a> {
         Ok(&mut self.imap.insert((imap, Instant::now())).0)
     }
 
-    async fn run(&mut self) -> Result<Never, Option<Failure>> {
-        self.stay_connected().await.map_err(Some)
-    }
-
-    async fn stay_connected(&mut self) -> Result<Never, Failure> {
+    async fn run(mut self, connected: &mut bool) -> Result<Never, Failure> {
         let folders = self.imap().await?.folders().await?;
         let inbox = folders
             .name(Role::Inbox)
             .map(str::to_owned)
             .ok_or_else(|| Failure::Refused("the mailbox has no inbox".to_owned()))?;
-        self.save_folders(folders).await?;
-        self.connected = true;
-        self.mailbox.set_connection(ConnectionState::Connected);
-        self.store().write(store::hurry_outbox).await?;
-        self.mailbox.wake.outbox.notify_one();
+        self.mailbox.save_folders(folders).await?;
+        *connected = true;
+        self.mailbox.is_connected().await?;
 
         let (ended, mut watching) = oneshot::channel();
         let watch = watch_inbox(self.mailbox.clone(), self.login.clone(), inbox);
         let _watching = runtime::spawn_guarded(async move {
             let _ = ended.send(watch.await);
         });
-        self.tell_changes().await?;
+        tell_changes(self.mailbox, &mut self).await?;
         self.read_all().await?;
         let mut next_all = Instant::now() + READ_ALL_EVERY;
         loop {
@@ -535,13 +736,15 @@ impl<'a> Session<'a> {
                 () = self.mailbox.wake.inbox.notified() => {
                     self.read_folder(Role::Inbox).await?;
                 }
-                () = self.mailbox.wake.changes.notified() => self.tell_changes().await?,
+                () = self.mailbox.wake.changes.notified() => {
+                    tell_changes(self.mailbox, &mut self).await?;
+                }
                 () = self.mailbox.wake.all.notified() => self.read_all().await?,
                 () = tokio::time::sleep_until(next_all) => {
                     next_all = Instant::now() + READ_ALL_EVERY;
                     // The user may have made, renamed or deleted some.
                     let folders = self.imap().await?.folders().await?;
-                    self.save_folders(folders).await?;
+                    self.mailbox.save_folders(folders).await?;
                     self.read_all().await?;
                 }
                 () = tokio::time::sleep_until(idle_until), if self.imap.is_some() => {
@@ -551,13 +754,6 @@ impl<'a> Session<'a> {
                 }
             }
         }
-    }
-
-    async fn save_folders(&self, folders: Folders) -> Result<(), Failure> {
-        self.store()
-            .write(move |conn| store::save_folders(conn, &folders))
-            .await?;
-        Ok(())
     }
 
     // --- Reading -------------------------------------------------------------------------------
@@ -574,56 +770,70 @@ impl<'a> Session<'a> {
         if !self.unread.is_empty() {
             return Ok(());
         }
-        let gone = self
-            .store()
-            .write(|conn| {
-                store::delete_empty_threads(conn, now_ms() - DAY_MS)?;
-                store::delete_gone(conn)
-            })
-            .await?;
-        let threads: Vec<String> = gone.iter().map(|(thread, _)| thread.clone()).collect();
-        self.mailbox.changed(&threads);
-        for (thread, event_id) in gone {
-            let _ = self.mailbox.removed.send(RemovedMessage {
-                chat: self.mailbox.viewer.chat(&thread),
-                event_id,
-            });
-        }
-        crate::outbox::sweep(self.mailbox).await;
-        Ok(())
+        self.mailbox.forget_gone().await
     }
 
-    /// Reads what's new in a folder, seeing to anything more urgent between batches.
+    /// Reads what's new in a folder, seeing to anything more urgent between steps.
     async fn read_folder(&mut self, role: Role) -> Result<(), Failure> {
         use futures_util::FutureExt;
         self.unread.remove(&role);
         let Some(mut reading) = self.start(role).await? else {
             return Ok(());
         };
-        while !reading.missing.is_empty() {
+        while !reading.is_done() {
             self.read_some(&mut reading).await?;
-            if self
-                .mailbox
-                .wake
-                .changes
-                .notified()
-                .now_or_never()
-                .is_some()
-            {
-                self.tell_changes().await?;
+            let wake = &self.mailbox.wake;
+            let changed = wake.changes.notified().now_or_never().is_some();
+            let has_news = wake.inbox.notified().now_or_never().is_some();
+            if changed {
+                tell_changes(self.mailbox, self).await?;
             }
-            if role != Role::Inbox && self.mailbox.wake.inbox.notified().now_or_never().is_some() {
+            if has_news && role == Role::Inbox {
+                self.read_newer(&mut reading).await?;
+            } else if has_news {
                 self.read_quietly(Role::Inbox).await?;
             }
         }
         self.finish(reading).await
     }
 
+    /// New mail in a folder that's still being read: reading all of a mailbox for the first time
+    /// takes minutes, which this mail shouldn't wait.
+    async fn read_newer(&mut self, reading: &mut Reading) -> Result<(), Failure> {
+        let imap = self.imap().await?;
+        let now = imap.select(&reading.state.name).await?;
+        if now.uid_validity != reading.state.uid_validity {
+            // All numbers are void: that's for the next time it's read.
+            return Ok(());
+        }
+        let from = reading.state.uid_next.max(1);
+        let mut missing = imap.search(&format!("UID {from}:*")).await?;
+        // "*" is the newest mail, even if it's older than what's asked for.
+        missing.retain(|uid| *uid >= from);
+        let Some(newest) = missing.last().copied() else {
+            return Ok(());
+        };
+        let count = u32::try_from(missing.len()).unwrap_or(u32::MAX);
+        let mut newer = Reading {
+            role: reading.role,
+            state: reading.state.clone(),
+            missing,
+            heads: Vec::new(),
+            news_from: Some(from),
+        };
+        while !newer.is_done() {
+            self.read_some(&mut newer).await?;
+        }
+        reading.state.uid_next = newest.saturating_add(1);
+        reading.state.mails = reading.state.mails.saturating_add(count);
+        Ok(())
+    }
+
     /// [`Self::read_folder`], doing nothing else on the way.
     async fn read_quietly(&mut self, role: Role) -> Result<(), Failure> {
         self.unread.remove(&role);
         if let Some(mut reading) = self.start(role).await? {
-            while !reading.missing.is_empty() {
+            while !reading.is_done() {
                 self.read_some(&mut reading).await?;
             }
             self.finish(reading).await?;
@@ -676,7 +886,7 @@ impl<'a> Session<'a> {
             .store()
             .read(move |conn| store::known_uids(conn, role))
             .await?;
-        let span = known.first().zip(known.last());
+        let span = known.first().copied().zip(known.last().copied());
         let imap = self.imap().await?;
         let mut missing = if reaches_back {
             let query = if wanted == 0 {
@@ -758,11 +968,18 @@ impl<'a> Session<'a> {
             new = missing.len(),
             "reading a mail folder"
         );
+        // A first reading that was cut off goes on: what came since then is news.
+        let news_from = if is_first {
+            span.map(|(_, last)| last.saturating_add(1))
+        } else {
+            (!reaches_back).then_some(0)
+        };
         Ok(Some(Reading {
             role,
             state,
             missing,
-            is_news: !is_first && !reaches_back,
+            heads: Vec::new(),
+            news_from,
         }))
     }
 
@@ -773,14 +990,64 @@ impl<'a> Session<'a> {
         Ok(())
     }
 
-    /// Fetches the newest of the mails still missing.
+    /// Goes on with a folder by a step or two on the wire, the newest mail first.
     async fn read_some(&mut self, reading: &mut Reading) -> Result<(), Failure> {
+        let mailbox = self.mailbox;
+        let imap = self.imap().await?;
+        imap.go_to(&reading.state.name).await?;
+        let Some(next) = reading.heads.last() else {
+            return self.read_heads(reading).await;
+        };
+        if !next.is_small() {
+            if let Some(head) = reading.heads.pop()
+                && let Some(mail) = fetch_parts(imap, mailbox, reading.role, &head).await?
+            {
+                let found = vec![reading.found(head, mail)];
+                mailbox.keep(reading.role, found).await?;
+            }
+            return Ok(());
+        }
+        let mut bytes = 0;
+        let count = reading
+            .heads
+            .iter()
+            .rev()
+            .take_while(|head| {
+                bytes += u64::from(head.size);
+                head.is_small() && bytes <= BATCH_BYTES
+            })
+            .count();
+        let together = reading
+            .heads
+            .split_off(reading.heads.len().saturating_sub(count.max(1)));
+        let set = uid_set(together.iter().map(|head| head.uid));
+        let answers = imap.fetch(&set, "(UID BODY.PEEK[])").await?;
+        let mails = parsed(move || {
+            let mut heads: BTreeMap<u32, Head> =
+                together.into_iter().map(|head| (head.uid, head)).collect();
+            answers
+                .iter()
+                .filter_map(|fetch| {
+                    let head = heads.remove(&fetch.uid?)?;
+                    Some((head, parse::read(fetch.body()?, None)?))
+                })
+                .collect::<Vec<_>>()
+        })
+        .await?;
+        let found = mails
+            .into_iter()
+            .map(|(head, mail)| reading.found(head, mail))
+            .collect();
+        self.mailbox.keep(reading.role, found).await
+    }
+
+    /// Asks about the newest of the mails still missing in the open folder, to know which to fetch.
+    async fn read_heads(&mut self, reading: &mut Reading) -> Result<(), Failure> {
         let role = reading.role;
         let batch = reading
             .missing
             .split_off(reading.missing.len().saturating_sub(BATCH));
         let imap = self.imap().await?;
-        imap.go_to(&reading.state.name).await?;
         let answers = imap.fetch(&uid_set(batch), &head_items()).await?;
         let heads: Vec<(Head, Mail)> =
             parsed(move || answers.iter().filter_map(Head::read).collect()).await?;
@@ -791,52 +1058,22 @@ impl<'a> Session<'a> {
                 let (mut placed, mut unknown) = (Vec::new(), Vec::new());
                 for (head, mail) in heads {
                     match store::place_known(conn, role, head.uid, head.flags, &mail.id)? {
-                        Some(stored) => placed.push(stored),
+                        Some(stored) => placed.push((stored, head.uid)),
                         None => unknown.push(head),
                     }
                 }
                 Ok((placed, unknown))
             })
             .await?;
-        self.tell(reading, placed).await?;
-
+        let placed = placed
+            .into_iter()
+            .map(|(stored, uid)| (stored, reading.is_news(uid)))
+            .collect();
+        self.mailbox.tell(role, placed).await?;
         self.ask_gmail(&mut unknown).await?;
-        let (mut small, big): (Vec<Head>, Vec<Head>) =
-            unknown.into_iter().partition(Head::is_small);
-        small.sort_by_key(|head| std::cmp::Reverse(head.uid));
-        while !small.is_empty() {
-            let mut bytes = 0;
-            let count = small
-                .iter()
-                .take_while(|head| {
-                    bytes += u64::from(head.size);
-                    bytes <= BATCH_BYTES
-                })
-                .count();
-            let together: Vec<Head> = small.drain(..count.max(1)).collect();
-            let imap = self.imap().await?;
-            let set = uid_set(together.iter().map(|head| head.uid));
-            let answers = imap.fetch(&set, "(UID BODY.PEEK[])").await?;
-            let mails = parsed(move || {
-                let mut heads: BTreeMap<u32, Head> =
-                    together.into_iter().map(|head| (head.uid, head)).collect();
-                answers
-                    .iter()
-                    .filter_map(|fetch| {
-                        let head = heads.remove(&fetch.uid?)?;
-                        Some((head, parse::read(fetch.body()?, None)?))
-                    })
-                    .collect::<Vec<_>>()
-            })
-            .await?;
-            self.keep(reading, mails).await?;
-        }
-        for head in big {
-            let mailbox = self.mailbox.clone();
-            if let Some(mail) = fetch_parts(self.imap().await?, &mailbox, role, &head).await? {
-                self.keep(reading, vec![(head, mail)]).await?;
-            }
-        }
+        // The small ones go first, many at a time.
+        unknown.sort_by_key(|head| (head.is_small(), head.uid));
+        reading.heads = unknown;
         Ok(())
     }
 
@@ -868,106 +1105,40 @@ impl<'a> Session<'a> {
         Ok(())
     }
 
-    /// Stores fetched mails.
-    async fn keep(&self, reading: &Reading, mut mails: Vec<(Head, Mail)>) -> Result<(), Failure> {
-        let role = reading.role;
-        for (head, mail) in &mut mails {
-            mail.signs.wanted = head.is_wanted;
-        }
-        let stored = self
-            .store()
-            .write(move |conn| {
-                let mut stored = Vec::with_capacity(mails.len());
-                for (head, mail) in &mails {
-                    // The same mail can be in a folder twice (sent to the user and to a list
-                    // they're on).
-                    let known = store::place_known(conn, role, head.uid, head.flags, &mail.id)?;
-                    stored.push(match known {
-                        Some(known) => known,
-                        None => store::insert_mail(
-                            conn,
-                            role,
-                            head.uid,
-                            head.flags,
-                            head.arrived_ms,
-                            mail,
-                        )?,
-                    });
-                }
-                Ok(stored)
-            })
-            .await?;
-        self.tell(reading, stored).await
-    }
-
-    /// Tells the app about mails that were stored or found in another folder.
-    async fn tell(&self, reading: &Reading, stored: Vec<store::Stored>) -> Result<(), Failure> {
-        let mut threads: Vec<String> = stored.iter().map(|mail| mail.thread.clone()).collect();
-        threads.dedup();
-        self.mailbox.changed(&threads);
-        if reading.role != Role::Inbox || !reading.is_news {
-            return Ok(());
-        }
-        for mail in stored.into_iter().filter(|mail| !mail.from_me) {
-            let viewer = self.mailbox.viewer.clone();
-            let incoming = self
-                .store()
-                .read(move |conn| view::incoming(conn, &viewer, mail.message))
-                .await?;
-            // Old mail that turns up (moved here from another mailbox) isn't news.
-            let recent = |message: &IncomingMessage| {
-                i64::try_from(message.timestamp_ms).unwrap_or(i64::MAX) > now_ms() - DAY_MS
-            };
-            if let Some(message) = incoming.filter(recent) {
-                let _ = self.mailbox.incoming.send(message);
-            }
-        }
-        Ok(())
-    }
-
     // --- Telling the server --------------------------------------------------------------------
 
-    /// Tells the server what the user changed.
-    async fn tell_changes(&mut self) -> Result<(), Failure> {
-        let pending = self.store().read(store::pending).await?;
-        let of = |change: Change| -> Vec<Pending> {
-            pending
-                .iter()
-                .filter(|item| item.change == change)
-                .cloned()
-                .collect()
-        };
-        // A mail deleted as well goes last: it can't be reached any more after that.
-        for change in [
-            Change::Seen(true),
-            Change::Seen(false),
-            Change::Flagged(true),
-            Change::Flagged(false),
-            Change::Inbox(true),
-            Change::Inbox(false),
-            Change::Trash,
-        ] {
-            let items = of(change);
-            if items.is_empty() {
-                continue;
-            }
-            let refused = match self.tell_change(change, &items).await {
-                Ok(()) => false,
-                Err(Failure::Refused(reason)) => {
-                    warn!("the mail server refuses a change: {reason}");
-                    true
-                }
-                Err(failure) => return Err(failure),
-            };
-            let threads = self
-                .store()
-                .write(move |conn| store::settle(conn, &items, refused))
-                .await?;
-            self.mailbox.changed(&threads);
+    async fn move_all(&mut self, from: Role, uids: &[u32], to: &str) -> Result<(), Failure> {
+        let from = self.folder_named(from).await?;
+        let imap = self.imap().await?;
+        imap.go_to(&from).await?;
+        for uids in uids.chunks(SET) {
+            imap.move_to(&uid_set(uids.iter().copied()), to).await?;
         }
         Ok(())
     }
 
+    /// The server's name of a folder known here by its purpose.
+    async fn folder_named(&self, role: Role) -> Result<String, Failure> {
+        self.store()
+            .read(move |conn| store::folder(conn, role))
+            .await?
+            .map(|folder| folder.name)
+            .ok_or_else(|| Failure::Refused(format!("there's no {role} folder")))
+    }
+
+    /// [`Self::folder_named`], creating the folder if the mailbox has none.
+    async fn folder_for(&mut self, role: Role) -> Result<String, Failure> {
+        if let Ok(name) = self.folder_named(role).await {
+            return Ok(name);
+        }
+        let imap = self.imap().await?;
+        let folders = create_folder(imap, role).await?;
+        self.mailbox.save_folders(folders).await?;
+        self.folder_named(role).await
+    }
+}
+
+impl Remote for Session<'_> {
     async fn tell_change(&mut self, change: Change, items: &[Pending]) -> Result<(), Failure> {
         let mut places: BTreeMap<Role, Vec<u32>> = BTreeMap::new();
         for (role, uid) in items.iter().flat_map(|item| &item.places) {
@@ -1036,36 +1207,6 @@ impl<'a> Session<'a> {
             }
         }
         Ok(())
-    }
-
-    async fn move_all(&mut self, from: Role, uids: &[u32], to: &str) -> Result<(), Failure> {
-        let from = self.folder_named(from).await?;
-        let imap = self.imap().await?;
-        imap.go_to(&from).await?;
-        for uids in uids.chunks(SET) {
-            imap.move_to(&uid_set(uids.iter().copied()), to).await?;
-        }
-        Ok(())
-    }
-
-    /// The server's name of a folder known here by its purpose.
-    async fn folder_named(&self, role: Role) -> Result<String, Failure> {
-        self.store()
-            .read(move |conn| store::folder(conn, role))
-            .await?
-            .map(|folder| folder.name)
-            .ok_or_else(|| Failure::Refused(format!("there's no {role} folder")))
-    }
-
-    /// [`Self::folder_named`], creating the folder if the mailbox has none.
-    async fn folder_for(&mut self, role: Role) -> Result<String, Failure> {
-        if let Ok(name) = self.folder_named(role).await {
-            return Ok(name);
-        }
-        let imap = self.imap().await?;
-        let folders = create_folder(imap, role).await?;
-        self.save_folders(folders).await?;
-        self.folder_named(role).await
     }
 }
 

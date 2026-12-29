@@ -72,7 +72,7 @@ object ClaudePlugin {
         }
     }
 
-    private const val HOMEPAGE = "https://estuary.devs.surf"
+    private const val HOMEPAGE = "https://estuary.chat"
     private val SEMVER = Regex("""\d+\.\d+\.\d+([-+].*)?""")
     private val prettyJson = Json { prettyPrint = true }
 }

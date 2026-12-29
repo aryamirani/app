@@ -1,5 +1,7 @@
 package chat.estuary.ui.create
 
+import chat.estuary.app.LocalApp
+import chat.estuary.ui.common.ListColumn
 import androidx.compose.runtime.getValue
 import androidx.compose.foundation.clickable
 import androidx.compose.foundation.layout.Column
@@ -12,7 +14,6 @@ import androidx.compose.foundation.layout.imePadding
 import androidx.compose.foundation.layout.padding
 import androidx.compose.foundation.layout.size
 import androidx.compose.foundation.layout.width
-import androidx.compose.foundation.lazy.LazyColumn
 import androidx.compose.foundation.lazy.items
 import androidx.compose.foundation.text.KeyboardOptions
 import androidx.compose.material.icons.Icons
@@ -55,6 +56,7 @@ import chat.estuary.core.NetworkKind
 import chat.estuary.core.PersonResult
 import chat.estuary.core.inboxFlow
 import chat.estuary.core.userMessage
+import chat.estuary.links.DeepLinks
 import chat.estuary.resources.*
 import chat.estuary.ui.common.InitialsAvatar
 import chat.estuary.ui.common.coreViewModel
@@ -194,6 +196,7 @@ fun NewChatScreen(
     onNewMail: (Account, EmailPerson) -> Unit,
     modifier: Modifier = Modifier,
 ) {
+    val app = LocalApp.current
     val viewModel = coreViewModel { NewChatViewModel(it) }
     val query by viewModel.query.collectAsStateWithLifecycle()
     val accounts by viewModel.accounts.collectAsStateWithLifecycle()
@@ -235,7 +238,7 @@ fun NewChatScreen(
                     .focusRequester(focus),
             )
             val direct = viewModel.directAddresses(query, accounts)
-            LazyColumn(contentPadding = PaddingValues(bottom = 24.dp), modifier = Modifier.fillMaxSize()) {
+            ListColumn(contentPadding = PaddingValues(bottom = 24.dp), modifier = Modifier.fillMaxSize()) {
                 if (query.isBlank()) {
                     item(key = "hint") {
                         val hint = stringResource(Res.string.new_chat_hint)
@@ -258,7 +261,7 @@ fun NewChatScreen(
                         onClick = {
                             if (target.account.network == NetworkKind.EMAIL) {
                                 onNewMail(target.account, EmailPerson(target.address))
-                            } else {
+                            } else if (!DeepLinks.openRoom(app, target.account.id, target.address)) {
                                 viewModel.start(target.account.id, target.address)
                             }
                         },

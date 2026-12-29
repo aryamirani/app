@@ -1,5 +1,6 @@
 package chat.estuary.ui.timeline
 
+import chat.estuary.ui.common.ListColumn
 import chat.estuary.ui.email.MailToSend
 import chat.estuary.core.FormattedText
 import androidx.compose.runtime.LaunchedEffect
@@ -28,7 +29,6 @@ import androidx.compose.foundation.layout.padding
 import androidx.compose.foundation.layout.size
 import androidx.compose.foundation.layout.statusBarsPadding
 import androidx.compose.foundation.layout.width
-import androidx.compose.foundation.lazy.LazyColumn
 import androidx.compose.foundation.lazy.items
 import androidx.compose.foundation.lazy.itemsIndexed
 import androidx.compose.foundation.rememberScrollState
@@ -180,7 +180,7 @@ fun PinnedListDialog(pinned: List<PinnedMessage>, onJump: (String) -> Unit, onUn
         onDismissRequest = onDismiss,
         title = { Text(stringResource(Res.string.pinned_all)) },
         text = {
-            LazyColumn(Modifier.heightIn(max = 420.dp)) {
+            ListColumn(Modifier.heightIn(max = 420.dp)) {
                 items(pinned.asReversed(), key = { it.eventId }) { p ->
                     Row(verticalAlignment = Alignment.CenterVertically, modifier = Modifier.fillMaxWidth()) {
                         Text(
@@ -215,7 +215,7 @@ fun EditHistoryDialog(versions: List<EditVersion>, onDismiss: () -> Unit) {
         onDismissRequest = onDismiss,
         title = { Text(stringResource(Res.string.message_history)) },
         text = {
-            LazyColumn(Modifier.heightIn(max = 480.dp)) {
+            ListColumn(Modifier.heightIn(max = 480.dp)) {
                 items(versions.asReversed()) { version ->
                     Column(Modifier.padding(vertical = 8.dp)) {
                         Text(
@@ -367,7 +367,7 @@ fun MentionSuggestions(
     ) {
         val list = rememberLazyListState()
         LaunchedEffect(highlighted) { highlighted?.let { list.animateScrollToItem(it) } }
-        LazyColumn(Modifier.heightIn(max = 220.dp), state = list) {
+        ListColumn(Modifier.heightIn(max = 220.dp), state = list) {
             if (everyone != null) {
                 item(key = "everyone") {
                     Row(
@@ -570,7 +570,7 @@ fun ForwardDialog(
                     singleLine = true,
                     modifier = Modifier.fillMaxWidth().padding(vertical = 8.dp),
                 )
-                LazyColumn(Modifier.heightIn(max = if (choosing) 220.dp else 400.dp)) {
+                ListColumn(Modifier.heightIn(max = if (choosing) 220.dp else 400.dp)) {
                     items(page?.chats.orEmpty().filter { it.invite == null }, key = { "${it.chat.accountId}/${it.chat.id}" }) { chat ->
                         val selected = chosen.any { it.chat == chat.chat }
                         Row(
@@ -630,7 +630,7 @@ fun ForwardDialog(
                         }
                     }
                     if (choosing) {
-                        LazyColumn(Modifier.heightIn(max = 220.dp)) {
+                        ListColumn(Modifier.heightIn(max = 220.dp)) {
                             itemsIndexed(events) { i, event ->
                                 val body = (event.content as? EventContent.Message)?.body
                                 val preview = event.plainText()

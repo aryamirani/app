@@ -40,12 +40,13 @@ pub enum EmailProvider {
     /// Yahoo and AOL: an app password.
     Yahoo,
     Fastmail,
-    /// Outlook.com, Hotmail and Microsoft 365: passwords no longer work there.
+    /// Outlook.com, Hotmail and Microsoft 365: no passwords, signing in happens in the browser.
     Microsoft,
     Other,
 }
 
-/// How to reach a mailbox: where mail is read (IMAP) and sent (SMTP), and as whom.
+/// How to reach a mailbox: where mail is read (IMAP) and sent (SMTP), and as whom. At Microsoft:
+/// where its mail API is, and where people sign in.
 #[derive(
     Debug, Clone, PartialEq, Eq, serde::Serialize, serde::Deserialize, estuary_ffi::Record,
 )]

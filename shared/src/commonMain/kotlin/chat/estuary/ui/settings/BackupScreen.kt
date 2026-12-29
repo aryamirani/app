@@ -1,6 +1,7 @@
 package chat.estuary.ui.settings
 
 import androidx.compose.runtime.getValue
+import chat.estuary.ui.common.ScrollColumn
 import chat.estuary.ui.common.PasswordField
 import chat.estuary.backup.AppBackup
 import chat.estuary.app.LocalApp
@@ -15,8 +16,6 @@ import androidx.compose.foundation.layout.Arrangement
 import androidx.compose.foundation.layout.Column
 import androidx.compose.foundation.layout.fillMaxWidth
 import androidx.compose.foundation.layout.padding
-import androidx.compose.foundation.rememberScrollState
-import androidx.compose.foundation.verticalScroll
 import androidx.compose.material.icons.Icons
 import androidx.compose.material.icons.automirrored.filled.ArrowBack
 import androidx.compose.material3.Button
@@ -95,9 +94,10 @@ fun BackupScreen(onBack: () -> Unit) {
         },
         snackbarHost = { SnackbarHost(snackbar) },
     ) { padding ->
-        Column(
+        ScrollColumn(
             verticalArrangement = Arrangement.spacedBy(12.dp),
-            modifier = Modifier.padding(padding).padding(horizontal = 24.dp, vertical = 8.dp).verticalScroll(rememberScrollState()),
+            modifier = Modifier.padding(padding),
+            inside = Modifier.padding(horizontal = 24.dp, vertical = 8.dp),
         ) {
             Text(stringResource(Res.string.backup_intro), style = MaterialTheme.typography.bodyMedium)
             Button(

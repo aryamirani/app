@@ -1,5 +1,7 @@
 package chat.estuary.ui.chatinfo
 
+import chat.estuary.ui.common.ScrollColumn
+import chat.estuary.ui.common.ListColumn
 import chat.estuary.widgets.WidgetsInfoSection
 import chat.estuary.widgets.widgetRequests
 import chat.estuary.platform.epochMillis
@@ -34,10 +36,7 @@ import androidx.compose.foundation.layout.fillMaxWidth
 import androidx.compose.foundation.layout.height
 import androidx.compose.foundation.layout.padding
 import androidx.compose.foundation.layout.size
-import androidx.compose.foundation.lazy.LazyColumn
-import androidx.compose.foundation.rememberScrollState
 import androidx.compose.foundation.shape.RoundedCornerShape
-import androidx.compose.foundation.verticalScroll
 import androidx.compose.material.icons.Icons
 import androidx.compose.material.icons.automirrored.filled.ArrowBack
 import androidx.compose.material.icons.automirrored.filled.List
@@ -87,6 +86,7 @@ import chat.estuary.core.MemberState
 import chat.estuary.core.NetworkKind
 import chat.estuary.core.features
 import chat.estuary.core.NotificationLevel
+import chat.estuary.core.UserTrust
 import chat.estuary.ui.common.InitialsAvatar
 import chat.estuary.ui.common.SavingRing
 import chat.estuary.ui.common.SavingSwitch
@@ -94,7 +94,7 @@ import chat.estuary.ui.common.coreViewModel
 import chat.estuary.ui.common.dimmedWhile
 import chat.estuary.ui.matrix.LeaveSpaceDialog
 import chat.estuary.ui.theme.LocalAppearance
-import chat.estuary.ui.matrix.PeerVerificationRow
+import chat.estuary.ui.matrix.TrustBadge
 import chat.estuary.ui.email.MoveChatToBinRow
 import chat.estuary.ui.email.SenderPriorityRow
 import kotlinx.coroutines.launch
@@ -203,7 +203,7 @@ fun ChatInfoScreen(chat: ChatRef, nav: ChatInfoNavigation, modifier: Modifier = 
         if (details == null) {
             // Who or what it is shows from the last time; its settings only once they're read.
             Column(horizontalAlignment = Alignment.CenterHorizontally, modifier = Modifier.fillMaxSize().padding(padding)) {
-                viewModel.last?.let { Header(state, it, avatarName = it.name, onChangeAvatar = null) }
+                viewModel.last?.let { Header(state, it, avatarName = it.name, onChangeAvatar = null, person = null) }
                 Box(Modifier.fillMaxWidth().weight(1f).padding(24.dp), contentAlignment = Alignment.Center) {
                     if (state.error != null) Text(state.error!!, textAlign = TextAlign.Center) else CircularProgressIndicator()
                 }
@@ -213,13 +213,15 @@ fun ChatInfoScreen(chat: ChatRef, nav: ChatInfoNavigation, modifier: Modifier = 
         val whatsApp = chat.network == NetworkKind.WHATS_APP
         val matrix = chat.network == NetworkKind.MATRIX
         val email = chat.network == NetworkKind.EMAIL
-        LazyColumn(contentPadding = PaddingValues(bottom = 24.dp), modifier = Modifier.padding(padding)) {
+        val person = details.peerId?.takeIf { details.isDirect && !email }?.let { rememberPerson(chat, it) }
+        ListColumn(contentPadding = PaddingValues(bottom = 24.dp), modifier = Modifier.padding(padding)) {
             item {
                 Header(
                     state,
                     details,
                     // Named after its subject; its picture is after who it's with, as in the chat list.
                     avatarName = state.members?.firstOrNull { email && !it.isOwn }?.name ?: details.name,
+                    person = person,
                     onChangeAvatar = if (details.can.changeAvatar) {
                         { pickAvatar() }
                     } else {
@@ -286,13 +288,9 @@ fun ChatInfoScreen(chat: ChatRef, nav: ChatInfoNavigation, modifier: Modifier = 
                     }
                 }
             }
-            val peer = details.peerId
-            if (details.isDirect && matrix && peer != null) {
-                item {
-                    Card(null) {
-                        PeerVerificationRow(chat.accountId, peer) { nav.verifyUser(chat.accountId, peer, details.name) }
-                    }
-                }
+            if (person != null) {
+                item { PersonCard(person, details.name) { nav.verifyUser(chat.accountId, person.userId, details.name) } }
+                item { CommonChatsCard(person) }
             }
             // Matrix rooms' widgets: each opens in the chat.
             if (!details.isSpace && matrix) {
@@ -611,6 +609,8 @@ private fun Header(
     state: ChatInfoState,
     details: ChatDetails,
     avatarName: String,
+    /** The other person of a direct chat. */
+    person: Person?,
     onChangeAvatar: (() -> Unit)?,
     onEditTopic: (() -> Unit)? = null,
     onRemoveAvatar: (() -> Unit)? = null,
@@ -658,7 +658,8 @@ private fun Header(
         )
         if (savesName || savesTopic) SavingRing(Modifier.padding(vertical = 6.dp))
         val subtitle = when {
-            details.isDirect -> details.peerId
+            person != null -> person.address
+            details.isDirect -> details.peerId?.takeIf { details.chat.network != NetworkKind.WHATS_APP }
             else -> peopleCount(details)
         }
         if (subtitle != null) {
@@ -667,8 +668,24 @@ private fun Header(
         details.canonicalAlias?.let {
             Text(it, style = MaterialTheme.typography.bodyMedium, color = MaterialTheme.colorScheme.primary)
         }
-        details.peerUsername?.let {
+        person?.known?.username?.let {
             Text("@$it", style = MaterialTheme.typography.bodyMedium, color = MaterialTheme.colorScheme.primary)
+        }
+        person?.trust?.takeIf { it != UserTrust.YOURSELF }?.let { TrustBadge(it, Modifier.padding(top = 4.dp)) }
+        person?.known?.about?.takeIf { it != details.topic }?.let {
+            MessageText(
+                it,
+                html = null,
+                style = MaterialTheme.typography.bodyMedium.copy(textAlign = TextAlign.Center),
+                modifier = Modifier.padding(top = 8.dp),
+            )
+        }
+        person?.known?.business?.let { business ->
+            Surface(
+                shape = RoundedCornerShape(12.dp),
+                color = MaterialTheme.colorScheme.surfaceContainerHigh,
+                modifier = Modifier.fillMaxWidth().padding(top = 12.dp),
+            ) { BusinessLines(business, Modifier.padding(12.dp)) }
         }
         details.topic?.let { topic ->
             var expanded by remember { mutableStateOf(false) }
@@ -738,7 +755,7 @@ fun WhatsAppPermissionsScreen(chat: ChatRef, onBack: () -> Unit, modifier: Modif
             Box(Modifier.fillMaxSize().padding(padding), contentAlignment = Alignment.Center) { androidx.compose.material3.CircularProgressIndicator() }
             return@Scaffold
         }
-        Column(Modifier.padding(padding).verticalScroll(androidx.compose.foundation.rememberScrollState())) {
+        ScrollColumn(Modifier.padding(padding)) {
             WhatsAppSettings(state, details, viewModel)
         }
     }
@@ -884,7 +901,7 @@ fun ChoiceDialog(title: String, options: List<String>, selected: Int, onDismiss:
         onDismissRequest = onDismiss,
         title = { Text(title) },
         text = {
-            Column(Modifier.verticalScroll(rememberScrollState())) {
+            ScrollColumn {
                 options.forEachIndexed { i, label ->
                     androidx.compose.foundation.layout.Row(
                         verticalAlignment = Alignment.CenterVertically,

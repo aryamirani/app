@@ -27,10 +27,11 @@ import chat.estuary.ui.timeline.rememberStandaloneChatState
 
 /**
  * One chat in a window of its own, beside Estuary's (the chat's top bar opens it). Its threads
- * open in the same window; Escape goes back from one. Locked with the app.
+ * open in the same window; Escape goes back from one. Links to other chats open in the main window
+ * ([showMain]). Locked with the app.
  */
 @Composable
-internal fun ChatWindow(app: DesktopApp, target: ChatTarget, icon: Painter, onClose: () -> Unit) {
+internal fun ChatWindow(app: DesktopApp, target: ChatTarget, icon: Painter, onClose: () -> Unit, showMain: () -> Unit) {
     val chat = rememberStandaloneChatState()
     Window(
         onCloseRequest = onClose,
@@ -54,7 +55,7 @@ internal fun ChatWindow(app: DesktopApp, target: ChatTarget, icon: Painter, onCl
                 ToastHost(app.platform.toasts) {
                     PasscodeLockHost(app.appLock) {
                         Surface(Modifier.fillMaxSize(), color = MaterialTheme.colorScheme.background) {
-                            StandaloneChat(target, chat)
+                            DesktopLinks(app, toFront = showMain) { StandaloneChat(target, chat) }
                         }
                     }
                 }

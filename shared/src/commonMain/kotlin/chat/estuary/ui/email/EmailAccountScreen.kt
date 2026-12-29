@@ -5,8 +5,6 @@ import androidx.compose.foundation.layout.Box
 import androidx.compose.foundation.layout.Column
 import androidx.compose.foundation.layout.fillMaxSize
 import androidx.compose.foundation.layout.padding
-import androidx.compose.foundation.rememberScrollState
-import androidx.compose.foundation.verticalScroll
 import androidx.compose.material.icons.Icons
 import androidx.compose.material.icons.automirrored.filled.ArrowBack
 import androidx.compose.material.icons.filled.Lock
@@ -32,9 +30,11 @@ import androidx.compose.runtime.setValue
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.unit.dp
+import chat.estuary.ui.common.ScrollColumn
 import chat.estuary.app.LocalApp
 import chat.estuary.core.CoreException
 import chat.estuary.core.EmailAccountSettings
+import chat.estuary.core.EmailProvider
 import chat.estuary.core.EmailServer
 import chat.estuary.core.userMessage
 import chat.estuary.resources.*
@@ -115,14 +115,12 @@ fun EmailAccountScreen(accountId: String, onBack: () -> Unit, onSignIn: () -> Un
             Box(Modifier.fillMaxSize().padding(padding), contentAlignment = Alignment.Center) { CircularProgressIndicator() }
             return@Scaffold
         }
-        Column(
+        ScrollColumn(
             verticalArrangement = Arrangement.spacedBy(8.dp),
-            modifier = Modifier
-                .fillMaxSize()
-                .padding(padding)
-                .verticalScroll(rememberScrollState())
-                .padding(horizontal = 16.dp, vertical = 8.dp),
+            modifier = Modifier.fillMaxSize().padding(padding),
+            inside = Modifier.padding(horizontal = 16.dp, vertical = 8.dp),
         ) {
+            val isMicrosoft = current.settings.provider == EmailProvider.MICROSOFT
             val changed = name.trim() != current.senderName.orEmpty()
             val saveName = { change { app.core.get().setOwnProfile(accountId, name.trim(), null, null) } }
             Column(Modifier.foundSetting(stringResource(Res.string.email_sender_name))) {
@@ -143,14 +141,19 @@ fun EmailAccountScreen(accountId: String, onBack: () -> Unit, onSignIn: () -> Un
                     ) { choosingDays = true }
                 }
                 Box(Modifier.foundSetting(stringResource(Res.string.email_change_password))) {
-                    InfoRow(Icons.Default.Lock, stringResource(Res.string.email_change_password), enabled = !busy, onClick = onSignIn)
+                    val again = if (isMicrosoft) Res.string.email_change_title else Res.string.email_change_password
+                    InfoRow(Icons.Default.Lock, stringResource(again), enabled = !busy, onClick = onSignIn)
                 }
             }
             SectionTitle(stringResource(Res.string.email_servers))
             SettingsCard {
                 InfoRow(title = stringResource(Res.string.email_username), subtitle = current.settings.username)
-                InfoRow(title = stringResource(Res.string.email_incoming), subtitle = serverText(current.settings.incoming))
-                InfoRow(title = stringResource(Res.string.email_outgoing), subtitle = serverText(current.settings.outgoing))
+                if (isMicrosoft) {
+                    InfoRow(title = stringResource(Res.string.email_server), subtitle = serverText(current.settings.incoming))
+                } else {
+                    InfoRow(title = stringResource(Res.string.email_incoming), subtitle = serverText(current.settings.incoming))
+                    InfoRow(title = stringResource(Res.string.email_outgoing), subtitle = serverText(current.settings.outgoing))
+                }
             }
             Text(
                 stringResource(Res.string.email_not_encrypted_account),

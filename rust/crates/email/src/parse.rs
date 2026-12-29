@@ -419,12 +419,12 @@ pub(crate) fn wanted_texts(leaves: &[Leaf], bulk: bool) -> Vec<&Leaf> {
         .collect()
 }
 
-/// A mail of only the parts fetched, with the header of the whole one.
-pub(crate) fn assemble(header: &[u8], texts: &[(&Leaf, &[u8])]) -> Vec<u8> {
-    const BOUNDARY: &str = "=_estuary_parts_5b1f0c";
-    let mut mail = Vec::with_capacity(header.len() + 1024);
+/// The header of a mail (or of the whole one that `raw` is), without what it says about how the
+/// content is written.
+pub(crate) fn header_alone(raw: &[u8]) -> Vec<u8> {
+    let mut mail = Vec::with_capacity(1024);
     let mut skipping = false;
-    for line in header.split_inclusive(|b| *b == b'\n') {
+    for line in raw.split_inclusive(|b| *b == b'\n') {
         if line.trim_ascii().is_empty() {
             break;
         }
@@ -439,6 +439,13 @@ pub(crate) fn assemble(header: &[u8], texts: &[(&Leaf, &[u8])]) -> Vec<u8> {
     if !mail.is_empty() && !mail.ends_with(b"\n") {
         mail.extend_from_slice(b"\r\n");
     }
+    mail
+}
+
+/// A mail of only the parts fetched, with the header of the whole one.
+pub(crate) fn assemble(header: &[u8], texts: &[(&Leaf, &[u8])]) -> Vec<u8> {
+    const BOUNDARY: &str = "=_estuary_parts_5b1f0c";
+    let mut mail = header_alone(header);
     mail.extend_from_slice(
         format!(
             "MIME-Version: 1.0\r\nContent-Type: multipart/mixed; boundary=\"{BOUNDARY}\"\r\n\r\n"
@@ -802,6 +809,42 @@ pub(crate) fn file(raw: &[u8], section: &str) -> Option<Vec<u8>> {
     find(MessageParser::new().parse(raw)?.root_part(), section)
 }
 
+/// What's in a mail that was written here.
+pub(crate) struct Content {
+    pub(crate) text: String,
+    pub(crate) html: Option<String>,
+    /// Name, kind and data.
+    pub(crate) files: Vec<(String, String, Vec<u8>)>,
+}
+
+pub(crate) fn content(raw: &[u8]) -> Option<Content> {
+    let mut parts = Vec::new();
+    leaves(
+        MessageParser::new().parse(raw)?.root_part(),
+        "",
+        None,
+        &mut parts,
+    );
+    let text = |mimetype: &str| {
+        let part = parts
+            .iter()
+            .find(|part| part.is_text() && part.mimetype == mimetype)?;
+        Some(String::from_utf8_lossy(&file(raw, &part.section)?).into_owned())
+    };
+    Some(Content {
+        text: text("text/plain").unwrap_or_default(),
+        html: text("text/html"),
+        files: parts
+            .iter()
+            .filter(|part| part.attached)
+            .filter_map(|part| {
+                let name = part.name.clone().unwrap_or_default();
+                Some((name, part.mimetype.clone(), file(raw, &part.section)?))
+            })
+            .collect(),
+    })
+}
+
 /// A mail's pictures by their Content-ID, as data URLs.
 pub(crate) type OwnPictures = Vec<(String, String)>;
 
@@ -853,7 +896,7 @@ pub(crate) fn picture_url(mimetype: &str, data: &[u8]) -> Option<String> {
     .then(|| format!("data:{mimetype};base64,{}", base64(data)))
 }
 
-fn base64(data: &[u8]) -> String {
+pub(crate) fn base64(data: &[u8]) -> String {
     const LETTERS: &[u8; 64] = b"ABCDEFGHIJKLMNOPQRSTUVWXYZabcdefghijklmnopqrstuvwxyz0123456789+/";
     let mut out = String::with_capacity(data.len().div_ceil(3) * 4);
     for chunk in data.chunks(3) {

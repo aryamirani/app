@@ -1,5 +1,6 @@
 package chat.estuary.ui.chatinfo
 
+import chat.estuary.ui.common.ListColumn
 import androidx.compose.runtime.getValue
 import androidx.compose.runtime.setValue
 import chat.estuary.app.LocalApp
@@ -16,7 +17,6 @@ import androidx.compose.foundation.layout.fillMaxWidth
 import androidx.compose.foundation.layout.heightIn
 import androidx.compose.foundation.layout.padding
 import androidx.compose.foundation.layout.width
-import androidx.compose.foundation.lazy.LazyColumn
 import androidx.compose.foundation.lazy.items
 import androidx.compose.foundation.shape.RoundedCornerShape
 import androidx.compose.material.icons.Icons
@@ -63,6 +63,8 @@ import chat.estuary.core.childrenFlow
 import chat.estuary.core.inboxFlow
 import chat.estuary.core.spacesFlow
 import chat.estuary.core.userMessage
+import chat.estuary.notifications.ChatTarget
+import chat.estuary.notifications.target
 import chat.estuary.ui.common.InitialsAvatar
 import kotlinx.coroutines.flow.emitAll
 import kotlinx.coroutines.flow.flow
@@ -132,6 +134,42 @@ fun SpaceRoomsScreen(space: ChatRef, onBack: () -> Unit, onCreateRoom: () -> Uni
         }
     }
 
+    fun join(child: SpaceChild) {
+        busy = true
+        scope.launch {
+            try {
+                val view = app.core.get().openSpace(space)
+                val chat = try {
+                    view.join(child.chat.id)
+                } finally {
+                    view.close()
+                }
+                app.requestOpenChat(chat.target().copy(isSpace = child.isSpace))
+            } catch (e: CoreException) {
+                snackbar.showSnackbar(e.userMessage())
+            } finally {
+                busy = false
+            }
+        }
+    }
+
+    var lookingAt by remember { mutableStateOf<SpaceChild?>(null) }
+    lookingAt?.let { child ->
+        val close = { lookingAt = null }
+        RoomDetailsSheet(
+            child.facts(),
+            onJoin = {
+                close()
+                join(child)
+            },
+            onOpen = {
+                close()
+                app.requestOpenChat(ChatTarget(child.chat, child.name, isDirect = false, isSpace = child.isSpace))
+            },
+            onDismiss = close,
+        )
+    }
+
     Scaffold(
         modifier = modifier,
         topBar = {
@@ -156,7 +194,7 @@ fun SpaceRoomsScreen(space: ChatRef, onBack: () -> Unit, onCreateRoom: () -> Uni
             Box(Modifier.fillMaxSize().padding(padding), contentAlignment = Alignment.Center) { CircularProgressIndicator() }
             return@Scaffold
         }
-        LazyColumn(contentPadding = PaddingValues(bottom = 96.dp), modifier = Modifier.padding(padding)) {
+        ListColumn(contentPadding = PaddingValues(bottom = 96.dp), modifier = Modifier.padding(padding)) {
             if (canManage) {
                 item {
                     InfoRow(Icons.Default.Add, stringResource(if (whatsApp) Res.string.space_new_group else Res.string.space_new_room)) { onCreateRoom() }
@@ -176,6 +214,7 @@ fun SpaceRoomsScreen(space: ChatRef, onBack: () -> Unit, onCreateRoom: () -> Uni
                     child = child,
                     canManage = canManage,
                     matrix = !whatsApp,
+                    onClick = { lookingAt = child },
                     onSuggested = { change(ChatChange.Suggested(child.chat.id, !child.suggested)) },
                     onRemove = { removing = child },
                 )
@@ -211,11 +250,18 @@ fun SpaceRoomsScreen(space: ChatRef, onBack: () -> Unit, onCreateRoom: () -> Uni
 }
 
 @Composable
-private fun ChildRow(child: SpaceChild, canManage: Boolean, matrix: Boolean, onSuggested: () -> Unit, onRemove: () -> Unit) {
+private fun ChildRow(
+    child: SpaceChild,
+    canManage: Boolean,
+    matrix: Boolean,
+    onClick: () -> Unit,
+    onSuggested: () -> Unit,
+    onRemove: () -> Unit,
+) {
     var menu by remember { mutableStateOf(false) }
     Row(
         verticalAlignment = Alignment.CenterVertically,
-        modifier = Modifier.fillMaxWidth().padding(start = 16.dp, end = 4.dp, top = 8.dp, bottom = 8.dp),
+        modifier = Modifier.fillMaxWidth().clickable(onClick = onClick).padding(start = 16.dp, end = 4.dp, top = 8.dp, bottom = 8.dp),
     ) {
         InitialsAvatar(
             child.name,
@@ -309,7 +355,7 @@ private fun AddRoomsDialog(space: ChatRef, exclude: Set<String>, onDismiss: () -
                     singleLine = true,
                     modifier = Modifier.fillMaxWidth().padding(bottom = 8.dp),
                 )
-                LazyColumn(Modifier.heightIn(max = 360.dp)) {
+                ListColumn(Modifier.heightIn(max = 360.dp)) {
                     items(options, key = { it.first }) { (id, name) ->
                         val selected = id in chosen
                         Row(

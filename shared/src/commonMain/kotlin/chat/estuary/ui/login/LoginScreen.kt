@@ -157,36 +157,7 @@ private fun SignInStep(state: LoginUiState, viewModel: LoginViewModel) {
 
         if (homeserver.supportsOauth) {
             if (state.busy == LoginBusy.WaitingForBrowser) {
-                Column(verticalArrangement = Arrangement.spacedBy(8.dp)) {
-                    Row(verticalAlignment = Alignment.CenterVertically) {
-                        CircularProgressIndicator(Modifier.size(20.dp), strokeWidth = 2.dp)
-                        Spacer(Modifier.size(12.dp))
-                        Text(stringResource(Res.string.login_waiting_for_browser))
-                    }
-                    // No browser could be opened: the link, to open in one by hand.
-                    state.signInUrl?.let { url ->
-                        val platform = LocalApp.current.platform
-                        Text(
-                            stringResource(Res.string.login_no_browser),
-                            style = MaterialTheme.typography.bodyMedium,
-                            color = MaterialTheme.colorScheme.onSurfaceVariant,
-                        )
-                        SelectionContainer {
-                            Text(url, style = MaterialTheme.typography.bodySmall, maxLines = 4, overflow = TextOverflow.Ellipsis)
-                        }
-                        FilledTonalButton(onClick = { platform.copyText(url) }) {
-                            Text(stringResource(Res.string.login_copy_link))
-                        }
-                    }
-                    Row {
-                        TextButton(onClick = viewModel::signInWithBrowser) {
-                            Text(stringResource(Res.string.login_open_browser_again))
-                        }
-                        TextButton(onClick = viewModel::cancelBrowser) {
-                            Text(stringResource(Res.string.action_cancel))
-                        }
-                    }
-                }
+                WaitingForBrowser(state.signInUrl, onOpenAgain = viewModel::signInWithBrowser, onCancel = viewModel::cancelBrowser)
             } else {
                 BusyButton(
                     text = stringResource(Res.string.login_continue_in_browser),
@@ -217,6 +188,39 @@ private fun SignInStep(state: LoginUiState, viewModel: LoginViewModel) {
 
         if (homeserver.supportsPassword) {
             PasswordForm(state, viewModel, enabled = idle || state.busy == LoginBusy.SigningIn)
+        }
+    }
+}
+
+/**
+ * While the user signs in on a page in their browser. [url]: its link, to open by hand when no
+ * browser could be opened.
+ */
+@Composable
+internal fun WaitingForBrowser(url: String?, onOpenAgain: () -> Unit, onCancel: () -> Unit) {
+    Column(verticalArrangement = Arrangement.spacedBy(8.dp)) {
+        Row(verticalAlignment = Alignment.CenterVertically) {
+            CircularProgressIndicator(Modifier.size(20.dp), strokeWidth = 2.dp)
+            Spacer(Modifier.size(12.dp))
+            Text(stringResource(Res.string.login_waiting_for_browser))
+        }
+        if (url != null) {
+            val platform = LocalApp.current.platform
+            Text(
+                stringResource(Res.string.login_no_browser),
+                style = MaterialTheme.typography.bodyMedium,
+                color = MaterialTheme.colorScheme.onSurfaceVariant,
+            )
+            SelectionContainer {
+                Text(url, style = MaterialTheme.typography.bodySmall, maxLines = 4, overflow = TextOverflow.Ellipsis)
+            }
+            FilledTonalButton(onClick = { platform.copyText(url) }) {
+                Text(stringResource(Res.string.login_copy_link))
+            }
+        }
+        Row {
+            TextButton(onClick = onOpenAgain) { Text(stringResource(Res.string.login_open_browser_again)) }
+            TextButton(onClick = onCancel) { Text(stringResource(Res.string.action_cancel)) }
         }
     }
 }

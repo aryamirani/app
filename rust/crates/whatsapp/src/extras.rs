@@ -453,7 +453,7 @@ impl WhatsAppNetwork {
         let about = info
             .and_then(|info| info.status)
             .filter(|s| !s.trim().is_empty());
-        let is_blocked = client.blocking().is_blocked(&jid).await.unwrap_or(false);
+        let is_blocked = client.blocking().is_blocked(&jid).await.ok();
         let business = if is_business {
             match client.get_business_profile(&jid).await {
                 Ok(profile) => profile.map(business_info),

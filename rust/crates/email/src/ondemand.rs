@@ -19,13 +19,14 @@ use tokio::{
 
 use crate::{
     dark::Theme,
+    graph::{Graph, Trouble},
     html,
     imap::{Imap, Role, uid_set},
     outgoing,
-    parse::{self, Coding},
+    parse::{self, Attachment, Coding},
     settings::Failure,
     store::{self, MessageRow},
-    sync::{self, Mailbox, parsed, section_path},
+    sync::{self, Found, Mailbox, parsed, section_path},
     view::{self, FileRef},
 };
 
@@ -37,6 +38,8 @@ const KEEP: Duration = Duration::from_secs(60);
 const WHOLE: u32 = 3 * 1024 * 1024;
 /// The most of one part fetched for that when they are bigger.
 const PART: u32 = 2 * 1024 * 1024;
+/// The biggest mail read whole for one of its files.
+const BIGGEST: usize = 64 * 1024 * 1024;
 /// Older mails of a thread fetched at a time.
 const OLDER: usize = 10;
 
@@ -91,7 +94,7 @@ async fn find_mails(
     mailbox: &Mailbox,
     folders: &[(Role, String)],
     wanted: &[String],
-) -> Result<Vec<(Role, sync::Head, parse::Mail)>, Failure> {
+) -> Result<Vec<(Role, Found)>, Failure> {
     let mut found = Vec::new();
     let mut left = wanted.to_vec();
     for (role, folder) in folders {
@@ -113,9 +116,52 @@ async fn find_mails(
         let answers = imap.fetch(&uid_set(here), &sync::head_items()).await?;
         for (head, _) in answers.iter().filter_map(sync::Head::read) {
             if let Some(mail) = sync::fetch_mail(imap, mailbox, *role, &head).await? {
-                found.push((*role, head, mail));
+                found.push((*role, head.found(mail)));
             }
         }
+    }
+    Ok(found)
+}
+
+/// The mails with the ids `wanted` in a Microsoft mailbox, from the folders read here.
+async fn find_at_microsoft(
+    graph: &Graph,
+    mailbox: &Mailbox,
+    folders: &[(Role, String)],
+    wanted: &[String],
+) -> Result<Vec<(Role, Found)>, Failure> {
+    let mut found = Vec::new();
+    for id in wanted {
+        let copies = match graph.find(id).await {
+            Ok(copies) => copies,
+            // Not an id it can look for.
+            Err(Trouble::Gone | Trouble::Other(Failure::Refused(_))) => continue,
+            Err(other) => return Err(other.into()),
+        };
+        let here = copies.into_iter().find_map(|item| {
+            let parent = item.parent_folder_id.as_ref()?;
+            let (role, _) = folders.iter().find(|(_, name)| name == parent)?;
+            (!item.is_draft()).then_some((*role, item))
+        });
+        let Some((role, item)) = here else { continue };
+        let mail = match graph.mail(&item.id).await {
+            Ok(Some(mail)) => mail,
+            Ok(None) | Err(Trouble::Gone | Trouble::Other(Failure::Refused(_))) => continue,
+            Err(other) => return Err(other.into()),
+        };
+        let remote = item.id.clone();
+        let uid = mailbox
+            .store
+            .write(move |conn| store::number_of(conn, &remote))
+            .await?;
+        let found_here = Found {
+            uid,
+            flags: item.flags(),
+            arrived_ms: item.received_ms(),
+            is_news: false,
+            mail,
+        };
+        found.push((role, found_here));
     }
     Ok(found)
 }
@@ -206,6 +252,68 @@ impl OnDemand {
         result?.ok_or_else(missing)
     }
 
+    /// A mail in a Microsoft mailbox as it was sent, up to `most` bytes, whether that's all of it,
+    /// and the id it was found under.
+    async fn mime(
+        &self,
+        graph: &Graph,
+        message: i64,
+        most: usize,
+    ) -> Result<(Vec<u8>, bool, String), CoreError> {
+        for id in self.ids(message).await? {
+            match graph.mime(&id, most).await {
+                Err(Trouble::Gone) => {}
+                result => {
+                    let (raw, is_whole) = result?;
+                    return Ok((raw, is_whole, id));
+                }
+            }
+        }
+        Err(missing())
+    }
+
+    /// What Microsoft calls a mail: each copy of it.
+    async fn ids(&self, message: i64) -> Result<Vec<String>, CoreError> {
+        self.mailbox
+            .store
+            .read(move |conn| store::remote_ids_of(conn, message))
+            .await
+    }
+
+    /// A file of a mail in a Microsoft mailbox.
+    async fn file_at_microsoft(
+        &self,
+        graph: &Graph,
+        message: i64,
+        file: Attachment,
+    ) -> Result<Vec<u8>, CoreError> {
+        if let Some(file) = Graph::file_id(&file.section) {
+            for mail in self.ids(message).await? {
+                match graph.file(&mail, file).await {
+                    Err(Trouble::Gone) => {}
+                    result => return Ok(result?),
+                }
+            }
+            return Err(missing());
+        }
+        // Its place is from when the mail was read whole, or written here. Microsoft puts mails
+        // together anew each time, so that place isn't certain.
+        let (raw, ..) = self.mime(graph, message, BIGGEST).await?;
+        parsed(move || {
+            let mail = parse::read(&raw, None)?;
+            let named = |other: &&Attachment| other.name == file.name;
+            let same = mail
+                .attachments
+                .iter()
+                .filter(named)
+                .find(|other| other.section == file.section)
+                .or_else(|| mail.attachments.iter().find(named))?;
+            parse::file(&raw, &same.section)
+        })
+        .await?
+        .ok_or_else(missing)
+    }
+
     /// The file of a mail that isn't in Sent yet.
     async fn unsent(&self, message_id: &str) -> Option<Vec<u8>> {
         let file = outgoing::file_of(&self.mailbox.dir, message_id)?;
@@ -223,12 +331,15 @@ impl OnDemand {
                 .ok_or_else(missing);
         }
         let row = self.mail(&wanted.mail).await?;
-        let coding = row
+        let file = row
             .attachments
-            .iter()
+            .into_iter()
             .find(|file| file.section == section)
-            .map(|file| file.coding)
             .ok_or_else(missing)?;
+        if let Some(graph) = &self.mailbox.graph {
+            return self.file_at_microsoft(graph, row.id, file).await;
+        }
+        let coding = file.coding;
         let fetch = self
             .fetch(row.id, &format!("(UID BODY.PEEK[{section}])"))
             .await?;
@@ -253,9 +364,10 @@ impl OnDemand {
     pub(crate) async fn source(self: &Arc<Self>, event_id: &str) -> Result<String, CoreError> {
         const MOST: usize = 256 * 1024;
         let row = self.mail(event_id).await?;
-        let raw = match self.unsent(&row.message_id).await {
-            Some(raw) => raw,
-            None => {
+        let raw = match (self.unsent(&row.message_id).await, &self.mailbox.graph) {
+            (Some(raw), _) => raw,
+            (None, Some(graph)) => self.mime(graph, row.id, MOST).await?.0,
+            (None, None) => {
                 let item = format!("(UID BODY.PEEK[]<0.{MOST}>)");
                 let fetch = self.fetch(row.id, &item).await?;
                 fetch.body().ok_or_else(missing)?.to_vec()
@@ -325,8 +437,51 @@ impl OnDemand {
         .ok_or_else(|| CoreError::not_found("this mail can't be read"))
     }
 
+    /// [`Self::for_original`] in a Microsoft mailbox.
+    async fn original_at_microsoft(
+        &self,
+        graph: &Graph,
+        message: i64,
+    ) -> Result<Original, CoreError> {
+        let most = usize::try_from(WHOLE).unwrap_or(usize::MAX);
+        let (raw, is_whole, id) = self.mime(graph, message, most).await?;
+        if is_whole {
+            return Ok((raw, Vec::new()));
+        }
+        // The text comes first, and pictures after files may be missing.
+        let (raw, html) = parsed(move || {
+            let html = parse::original(&raw).and_then(|(text, _)| text.ok());
+            (raw, html.unwrap_or_default())
+        })
+        .await?;
+        let mut pictures = Vec::new();
+        for file in graph.files(&id).await? {
+            let is_shown = file.id.as_ref().is_some_and(|id| {
+                let named = [id.clone(), id.replace('@', "%40")];
+                named
+                    .iter()
+                    .any(|name| html.contains(&format!("cid:{name}")))
+            });
+            let (Some(cid), Some(section)) = (&file.id, Graph::file_id(&file.section)) else {
+                continue;
+            };
+            if is_shown
+                && file.mimetype.starts_with("image/")
+                && file.size <= u64::from(PART)
+                && let Ok(data) = graph.file(&id, section).await
+                && let Some(url) = parse::picture_url(&file.mimetype, &data)
+            {
+                pictures.push((cid.clone(), url));
+            }
+        }
+        Ok((raw, pictures))
+    }
+
     /// Enough of a mail for [`parse::original`], and pictures that aren't in that.
     async fn for_original(self: &Arc<Self>, message: i64) -> Result<Original, CoreError> {
+        if let Some(graph) = &self.mailbox.graph {
+            return self.original_at_microsoft(graph, message).await;
+        }
         let size = self.fetch(message, "(UID RFC822.SIZE)").await?.size;
         if size.is_some_and(|size| size <= WHOLE) {
             let fetch = self.fetch(message, "(UID BODY.PEEK[])").await?;
@@ -427,19 +582,28 @@ impl OnDemand {
             folders.extend(folder.map(|folder| (role, folder.name)));
         }
         let thread = thread.to_owned();
-        let mut lease = self.lease(false).await?;
-        let mut result = find_mails(&mut lease.imap, &self.mailbox, &folders, &wanted).await;
-        if lease.was_dead(&result) {
-            drop(lease);
-            lease = self.lease(true).await?;
-            result = find_mails(&mut lease.imap, &self.mailbox, &folders, &wanted).await;
-        }
-        self.done(lease, &result);
-        let found = result?;
+        let found = if let Some(graph) = &self.mailbox.graph {
+            find_at_microsoft(graph, &self.mailbox, &folders, &wanted).await?
+        } else {
+            let mut lease = self.lease(false).await?;
+            let mut result = find_mails(&mut lease.imap, &self.mailbox, &folders, &wanted).await;
+            if lease.was_dead(&result) {
+                drop(lease);
+                lease = self.lease(true).await?;
+                result = find_mails(&mut lease.imap, &self.mailbox, &folders, &wanted).await;
+            }
+            self.done(lease, &result);
+            result?
+        };
         tried().extend(wanted);
         if found.is_empty() {
             return Ok(());
         }
+        self.keep_older(thread, found).await
+    }
+
+    /// Stores older mails of `thread`.
+    async fn keep_older(&self, thread: String, found: Vec<(Role, Found)>) -> Result<(), CoreError> {
         let of = thread.clone();
         self.mailbox
             .store
@@ -448,20 +612,13 @@ impl OnDemand {
                     conn.query_row("SELECT base FROM threads WHERE id = ?1", [&of], |row| {
                         row.get(0)
                     })?;
-                for (role, head, mail) in &found {
+                for (role, found) in &found {
+                    let (uid, flags, mail) = (found.uid, found.flags, &found.mail);
                     // One about something else has a chat of its own, which isn't being read now.
                     if parse::base_subject(&mail.subject) == base
-                        && store::place_known(conn, *role, head.uid, head.flags, &mail.id)?
-                            .is_none()
+                        && store::place_known(conn, *role, uid, flags, &mail.id)?.is_none()
                     {
-                        store::insert_mail(
-                            conn,
-                            *role,
-                            head.uid,
-                            head.flags,
-                            head.arrived_ms,
-                            mail,
-                        )?;
+                        store::insert_mail(conn, *role, uid, flags, found.arrived_ms, mail)?;
                     }
                 }
                 Ok(())

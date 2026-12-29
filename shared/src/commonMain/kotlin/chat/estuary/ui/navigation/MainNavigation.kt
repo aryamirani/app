@@ -1,5 +1,7 @@
 package chat.estuary.ui.navigation
 
+import chat.estuary.notifications.target
+import chat.estuary.notifications.ChatTarget
 import chat.estuary.ui.common.Shortcut
 import chat.estuary.ui.common.FocusRegions
 import androidx.compose.runtime.CompositionLocalProvider
@@ -233,7 +235,17 @@ class NavViewModel(private val startRoute: Route, then: Route? = null) : ViewMod
         backStack.add(startRoute)
     }
 
-    fun openChat(chat: ChatSummary) = openChat(Route.Chat(chat.chat, chat.name, chat.isDirect))
+    fun openChat(chat: ChatSummary) = open(chat.target())
+
+    /** A space or community as one, with its rooms; anything else as a chat. */
+    fun open(target: ChatTarget) =
+        if (target.isSpace) openSpace(target.chat, target.name) else openChat(Route.Chat(target.chat, target.name, target.isDirect))
+
+    /** A space from outside the chat lists (joined by a link, just created, …), on the list it was opened from. */
+    fun openSpace(space: ChatRef, name: String) {
+        while (backStack.size > 1 && !backStack.last().isChatList) backStack.removeAt(backStack.lastIndex)
+        if ((backStack.last() as? Route.Space)?.space != space) backStack.add(Route.Space(space, name))
+    }
 
     /** Opening another chat replaces the open one instead of stacking chats. */
     fun openChat(route: Route.Chat) {
@@ -360,7 +372,7 @@ fun MainNavigation(modifier: Modifier = Modifier) {
         app.openChatRequests.filterNotNull().collect { target ->
             if (app.consumeOpenChat(target)) {
                 app.activeShare.value = null
-                nav.openChat(Route.Chat(target.chat, target.name, target.isDirect))
+                nav.open(target)
             }
         }
     }
@@ -497,6 +509,7 @@ fun MainNavigation(modifier: Modifier = Modifier) {
                     onBack = nav::pop,
                     onOpenInfo = { nav.push(Route.ChatInfo(route.space)) },
                     onOpenChatInfo = nav::openChatInfo,
+                    onOpenSpaceChat = { nav.openChat(Route.Chat(route.space, route.name, isDirect = false)) },
                 )
             }
             entry<Route.SpaceRooms>(metadata = pane) { route ->
@@ -533,8 +546,7 @@ fun MainNavigation(modifier: Modifier = Modifier) {
                     onBack = nav::pop,
                     onCreated = { created ->
                         if (route.isSpace) {
-                            nav.pop()
-                            nav.push(Route.Space(created.chat, created.name))
+                            nav.openSpace(created.chat, created.name)
                         } else {
                             nav.openChat(created)
                         }
@@ -545,10 +557,7 @@ fun MainNavigation(modifier: Modifier = Modifier) {
                 RoomDirectoryScreen(
                     onBack = nav::pop,
                     onOpenChat = nav::openChat,
-                    onOpenSpace = { space, name ->
-                        nav.pop()
-                        nav.push(Route.Space(space, name))
-                    },
+                    onOpenSpace = nav::openSpace,
                 )
             }
             entry<Route.ScanQr>(metadata = pane) {

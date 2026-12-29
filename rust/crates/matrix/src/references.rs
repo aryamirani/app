@@ -8,6 +8,7 @@ use matrix_sdk::{
         EventId, OwnedRoomOrAliasId, OwnedServerName, RoomAliasId, RoomId, RoomOrAliasId, UserId,
         api::error::ErrorKind,
         profile::{AvatarUrl, DisplayName},
+        room::{JoinRuleSummary, RoomType},
     },
 };
 use tracing::debug;
@@ -16,7 +17,10 @@ use super::{MatrixNetwork, convert, notify};
 use estuary_base::{
     api::{
         references_extra::MatrixRoomSuggestion,
-        types::{PersonReference, RoomReference},
+        types::{
+            ChatRef, Membership, NetworkKind, PersonReference, RoomAccess, RoomPreview,
+            RoomReference,
+        },
     },
     error::CoreError,
     networks::Network,
@@ -35,12 +39,14 @@ fn client(network: &dyn Network) -> Result<&Client, CoreError> {
 
 /// The room `room` (an ID or alias) as the account knows it, or else as its server describes it
 /// (public rooms); for a link to message `event_id`, also its sender and the start of its text
-/// when the user is in the room. `via`: servers that know the room, from the link.
+/// when the user is in the room. `via`: servers that know the room, from the link. Without
+/// `ask_server`, a room the account doesn't know comes back without a name.
 pub async fn room(
     network: &dyn Network,
     room: &str,
     event_id: Option<&str>,
     via: &[String],
+    ask_server: bool,
 ) -> Result<RoomReference, CoreError> {
     let client = client(network)?;
     let target = OwnedRoomOrAliasId::try_from(room)
@@ -51,6 +57,7 @@ pub async fn room(
     };
     let (mut reference, room) = match known {
         Some(room) => (describe_room(&room).await, Some(room)),
+        None if !ask_server => (unknown_room(&target), None),
         None => {
             let via = via
                 .iter()
@@ -91,6 +98,7 @@ async fn describe_room(room: &Room) -> RoomReference {
         name,
         avatar_url: room.avatar_url().map(|url| url.to_string()),
         is_joined: room.state() == RoomState::Joined,
+        is_space: room.is_space(),
         sender_id: None,
         sender_name: None,
         sender_avatar_url: None,
@@ -114,6 +122,7 @@ async fn preview(
                 .or_else(|| preview.canonical_alias.map(|alias| alias.to_string())),
             avatar_url: preview.avatar_url.map(|url| url.to_string()),
             is_joined: preview.state == Some(RoomState::Joined),
+            is_space: preview.room_type == Some(RoomType::Space),
             sender_id: None,
             sender_name: None,
             sender_avatar_url: None,
@@ -121,17 +130,79 @@ async fn preview(
         },
         Err(e) => {
             debug!("no preview of a linked room: {e}");
-            RoomReference {
-                room_id: <&RoomId>::try_from(target).ok().map(ToString::to_string),
-                name: None,
-                avatar_url: None,
-                is_joined: false,
-                sender_id: None,
-                sender_name: None,
-                sender_avatar_url: None,
-                excerpt: None,
-            }
+            unknown_room(target)
         }
+    }
+}
+
+/// Who `rule` lets in.
+pub(super) fn access(rule: &JoinRuleSummary) -> RoomAccess {
+    match rule {
+        JoinRuleSummary::Public => RoomAccess::Open,
+        JoinRuleSummary::Restricted(_) | JoinRuleSummary::KnockRestricted(_) => {
+            RoomAccess::SpaceMembers
+        }
+        JoinRuleSummary::Knock => RoomAccess::Ask,
+        JoinRuleSummary::Invite | JoinRuleSummary::Private => RoomAccess::InviteOnly,
+        _ => RoomAccess::Unknown,
+    }
+}
+
+/// The room or space `room` (an ID or alias) as its server describes it to people who may join
+/// it. `via`: servers that know the room, from the link.
+pub async fn look_at(
+    network: &dyn Network,
+    room: &str,
+    via: &[String],
+) -> Result<RoomPreview, CoreError> {
+    let client = client(network)?;
+    let target = OwnedRoomOrAliasId::try_from(room)
+        .map_err(|e| CoreError::invalid_argument(format!("not a room ID or alias: {e}")))?;
+    let via = via
+        .iter()
+        .filter_map(|server| OwnedServerName::try_from(server.as_str()).ok())
+        .collect();
+    let preview = client
+        .get_room_preview(&target, via)
+        .await
+        .map_err(|e| super::room_error(&format!("cannot look at {target}"), e))?;
+    let some = |text: Option<String>| text.filter(|text| !text.trim().is_empty());
+    Ok(RoomPreview {
+        chat: ChatRef {
+            account_id: network.id().to_string(),
+            network: NetworkKind::Matrix,
+            id: preview.room_id.to_string(),
+        },
+        name: some(preview.name),
+        alias: preview.canonical_alias.map(|alias| alias.to_string()),
+        topic: some(preview.topic),
+        avatar_url: preview.avatar_url.map(|url| url.to_string()),
+        member_count: preview.num_joined_members,
+        is_space: preview.room_type == Some(RoomType::Space),
+        access: preview
+            .join_rule
+            .as_ref()
+            .map_or(RoomAccess::Unknown, access),
+        membership: match preview.state {
+            Some(RoomState::Joined) => Membership::Joined,
+            Some(RoomState::Invited) => Membership::Invited,
+            _ => Membership::NotJoined,
+        },
+    })
+}
+
+/// A room nothing is known about but its address.
+fn unknown_room(target: &RoomOrAliasId) -> RoomReference {
+    RoomReference {
+        room_id: <&RoomId>::try_from(target).ok().map(ToString::to_string),
+        name: None,
+        avatar_url: None,
+        is_joined: false,
+        is_space: false,
+        sender_id: None,
+        sender_name: None,
+        sender_avatar_url: None,
+        excerpt: None,
     }
 }
 

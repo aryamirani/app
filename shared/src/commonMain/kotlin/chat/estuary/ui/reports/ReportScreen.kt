@@ -40,6 +40,7 @@ import androidx.compose.ui.text.font.FontFamily
 import androidx.compose.ui.unit.dp
 import androidx.compose.ui.unit.sp
 import androidx.lifecycle.compose.collectAsStateWithLifecycle
+import chat.estuary.ui.common.ScrollColumn
 import chat.estuary.app.AppServices
 import chat.estuary.app.LocalApp
 import chat.estuary.core.CoreException
@@ -106,9 +107,10 @@ fun ReportScreen(crash: String?, onBack: () -> Unit) {
             )
         },
     ) { padding ->
-        Column(
+        ScrollColumn(
             verticalArrangement = Arrangement.spacedBy(12.dp),
-            modifier = Modifier.padding(padding).imePadding().verticalScroll(rememberScrollState()).padding(horizontal = 24.dp, vertical = 8.dp),
+            modifier = Modifier.padding(padding).imePadding(),
+            inside = Modifier.padding(horizontal = 24.dp, vertical = 8.dp),
         ) {
             FlowRow(horizontalArrangement = Arrangement.spacedBy(8.dp)) {
                 ReportKind.entries.forEach { option ->

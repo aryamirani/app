@@ -14,7 +14,11 @@ use estuary_base::{
 use futures_util::{FutureExt, future::join_all};
 use tokio::time::timeout;
 
-use crate::{imap, settings::Failure};
+use crate::{
+    imap,
+    microsoft::{MAIL_HOST, SIGN_IN_HOST},
+    settings::Failure,
+};
 
 /// No provider's description is near this big.
 const MAX_BYTES: usize = 256 * 1024;
@@ -93,9 +97,32 @@ fn server(host: &str, port: u16, security: EmailSecurity) -> EmailServer {
     }
 }
 
+/// A mailbox at Microsoft, which is reached over their API: where that is, and where people sign
+/// in (as the servers for reading and for sending).
+pub(crate) fn microsoft_settings(address: &str) -> EmailSettings {
+    EmailSettings {
+        provider: EmailProvider::Microsoft,
+        username: address.to_owned(),
+        incoming: server(MAIL_HOST, 443, EmailSecurity::Tls),
+        outgoing: server(SIGN_IN_HOST, 443, EmailSecurity::Tls),
+    }
+}
+
+/// Schools whose mailboxes are at Microsoft without their domain saying so anywhere, with all
+/// domains below theirs.
+const AT_MICROSOFT: &[&str] = &["iiit.ac.in"];
+
 /// The settings of providers that need a word of explanation in the app, and of a few big ones.
 pub(crate) fn known(address: &str, domain: &str) -> Option<EmailSettings> {
-    use EmailSecurity::{StartTls, Tls};
+    use EmailSecurity::Tls;
+    let is_at = |school: &&str| {
+        domain
+            .strip_suffix(*school)
+            .is_some_and(|rest| rest.is_empty() || rest.ends_with('.'))
+    };
+    if AT_MICROSOFT.iter().any(is_at) {
+        return Some(microsoft_settings(address));
+    }
     let provider = match domain {
         "gmail.com" | "googlemail.com" => EmailProvider::Google,
         "icloud.com" | "me.com" | "mac.com" => EmailProvider::Apple,
@@ -112,9 +139,6 @@ pub(crate) fn known(address: &str, domain: &str) -> Option<EmailSettings> {
         if domain == "aol.com" {
             settings.incoming = server("imap.aol.com", 993, Tls);
             settings.outgoing = server("smtp.aol.com", 465, Tls);
-        }
-        if provider == EmailProvider::Microsoft {
-            settings.outgoing = server("smtp-mail.outlook.com", 587, StartTls);
         }
         settings
     })
@@ -141,10 +165,7 @@ pub(crate) fn provider_settings(provider: EmailProvider, address: &str) -> Optio
             server("imap.fastmail.com", 993, Tls),
             server("smtp.fastmail.com", 465, Tls),
         ),
-        EmailProvider::Microsoft => (
-            server("outlook.office365.com", 993, Tls),
-            server("smtp.office365.com", 587, StartTls),
-        ),
+        EmailProvider::Microsoft => return Some(microsoft_settings(address)),
         EmailProvider::Other => return None,
     };
     Some(EmailSettings {
@@ -198,10 +219,15 @@ pub(crate) async fn find(address: &str) -> Result<Option<EmailSettings>, CoreErr
         .into_iter()
         .flatten()
         .find_map(|xml| parse_description(&xml, &address, &local, &domain));
-    if let Some(settings) = described {
-        return Ok(Some(settings));
-    }
-    Ok(guess(&address, &domain).await)
+    let found = match described {
+        Some(settings) => Some(settings),
+        None => guess(&address, &domain).await,
+    };
+    // Their servers for mail apps no longer take passwords.
+    Ok(found.map(|settings| match settings.provider {
+        EmailProvider::Microsoft => microsoft_settings(&address),
+        _ => settings,
+    }))
 }
 
 async fn description(http: &reqwest::Client, url: &str) -> Option<String> {
@@ -385,6 +411,19 @@ mod tests {
             provider("asha@hotmail.co.uk").map(|p| p.0),
             Some(EmailProvider::Microsoft)
         );
+        for address in [
+            "asha@iiit.ac.in",
+            "asha@students.iiit.ac.in",
+            "asha@Research.IIIT.ac.in",
+        ] {
+            assert_eq!(
+                provider(address),
+                Some((EmailProvider::Microsoft, MAIL_HOST.to_owned())),
+                "{address}"
+            );
+        }
+        assert_eq!(provider("asha@notiiit.ac.in"), None);
+        assert_eq!(provider("asha@iiit.ac.in.example.org"), None);
         assert_eq!(provider("asha@example.org"), None);
     }
 

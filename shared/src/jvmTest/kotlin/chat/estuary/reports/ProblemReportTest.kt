@@ -35,7 +35,7 @@ class ProblemReportTest {
     @Test
     fun anEmailAndAMessageHaveTheSame() {
         val email = report.emailUrl()
-        assertTrue(email.startsWith("mailto:contact@sanyamseac.rf.gd?"))
+        assertTrue(email.startsWith("mailto:help@estuary.chat?"))
         // Mail apps show a plus sign as one: spaces are %20.
         assertFalse('+' in email)
         assertEquals("It & that #1", part(email, "subject"))

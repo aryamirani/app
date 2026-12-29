@@ -1,5 +1,6 @@
 package chat.estuary.ui.create
 
+import chat.estuary.app.LocalApp
 import chat.estuary.platform.AppPermission
 import chat.estuary.platform.rememberPermission
 import androidx.compose.runtime.getValue
@@ -46,6 +47,8 @@ import chat.estuary.core.CoreHolder
 import chat.estuary.core.CoreState
 import chat.estuary.core.NetworkKind
 import chat.estuary.core.userMessage
+import chat.estuary.links.DeepLinks
+import chat.estuary.links.roomLinkOf
 import chat.estuary.resources.*
 import chat.estuary.ui.email.MailLink
 import chat.estuary.ui.email.mailLink
@@ -92,6 +95,10 @@ class ScanQrViewModel(private val holder: CoreHolder) : ViewModel() {
      * Opens the chat a scanned code points to, on the first account of its network. A mail is
      * written on a screen of its own, where another mailbox can be picked.
      */
+    /** Rooms and groups to look at before joining: the account, and the scanned link. */
+    private val _rooms = Channel<Pair<String, String>>(Channel.BUFFERED)
+    val rooms: Flow<Pair<String, String>> = _rooms.receiveAsFlow()
+
     fun onScanned(text: String, unsupported: String, noAccount: String) {
         if (_busy.value || text == last) return
         last = text
@@ -110,6 +117,8 @@ class ScanQrViewModel(private val holder: CoreHolder) : ViewModel() {
                     _messages.send(noAccount)
                 } else if (network == NetworkKind.EMAIL) {
                     if (mail != null) _mails.send(account to mail) else _messages.send(unsupported)
+                } else if (roomLinkOf(text, server = "") != null) {
+                    _rooms.send(account.id to text.trim())
                 } else {
                     _opened.send(holder.get().startChat(account.id, text.trim()))
                 }
@@ -142,6 +151,8 @@ fun ScanQrScreen(
     val request = rememberPermission(AppPermission.Camera) { granted = it }
     LaunchedEffect(Unit) { if (request.granted) granted = true else request.request() }
     LaunchedEffect(viewModel) { viewModel.opened.collect(onOpenChat) }
+    val app = LocalApp.current
+    LaunchedEffect(viewModel) { viewModel.rooms.collect { (account, room) -> DeepLinks.openRoom(app, account, room) } }
     LaunchedEffect(viewModel) { viewModel.mails.collect { (account, link) -> onNewMail(account, link) } }
     LaunchedEffect(viewModel) { viewModel.messages.collect { snackbar.showSnackbar(it) } }
     val unsupported = stringResource(Res.string.scan_unsupported)

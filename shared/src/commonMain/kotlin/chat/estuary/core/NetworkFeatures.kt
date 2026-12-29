@@ -71,3 +71,7 @@ val NetworkKind.features: NetworkFeatures
         NetworkKind.MATRIX, NetworkKind.WHATS_APP -> chatFeatures
         NetworkKind.EMAIL -> emailFeatures
     }
+
+/** A mailbox whose owner signs in on Microsoft's page: it has no password to change. */
+val Account.isAtMicrosoft: Boolean
+    get() = (details as? AccountDetails.Email)?.provider == EmailProvider.MICROSOFT

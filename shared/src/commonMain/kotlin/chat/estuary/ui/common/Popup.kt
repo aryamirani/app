@@ -52,7 +52,8 @@ fun AppPopup(
     scrollable: Boolean = false,
     content: @Composable ColumnScope.() -> Unit,
 ) {
-    val scroll = if (scrollable) Modifier.verticalScroll(rememberScrollState()) else Modifier
+    val state = rememberScrollState()
+    val scroll = if (scrollable) Modifier.verticalScroll(state) else Modifier
     if (LocalApp.current.platform.mouseAndKeyboard) {
         Dialog(onDismissRequest = onDismissRequest, properties = DialogProperties(usePlatformDefaultWidth = false)) {
             val window = LocalWindowInfo.current.containerSize
@@ -64,7 +65,10 @@ fun AppPopup(
                 modifier = modifier.padding(24.dp).widthIn(min = 320.dp, max = 560.dp).heightIn(max = maxHeight),
             ) {
                 // Opened from the keyboard, it answers to it at once (Tab, arrows in menus, Enter).
-                Column(scroll.padding(top = 20.dp, bottom = 12.dp).focusFirstWhenShown(), content = content)
+                Box(propagateMinConstraints = true) {
+                    Column(scroll.padding(top = 20.dp, bottom = 12.dp).focusFirstWhenShown(), content = content)
+                    if (scrollable) EdgeScrollbar(state)
+                }
             }
         }
         return

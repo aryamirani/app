@@ -1,5 +1,6 @@
 package chat.estuary.ui.share
 
+import chat.estuary.ui.common.ListColumn
 import chat.estuary.core.features
 import chat.estuary.core.FormattedText
 import androidx.compose.runtime.rememberCoroutineScope
@@ -22,7 +23,6 @@ import androidx.compose.foundation.layout.fillMaxWidth
 import androidx.compose.foundation.layout.padding
 import androidx.compose.foundation.layout.size
 import androidx.compose.foundation.layout.width
-import androidx.compose.foundation.lazy.LazyColumn
 import androidx.compose.foundation.lazy.items
 import androidx.compose.foundation.rememberScrollState
 import androidx.compose.foundation.shape.RoundedCornerShape
@@ -180,7 +180,7 @@ fun ShareScreen(onBack: () -> Unit, onOpenChat: (ChatSummary) -> Unit, modifier:
                     }
                 }
             }
-            LazyColumn(contentPadding = PaddingValues(bottom = 96.dp), modifier = Modifier.fillMaxSize()) {
+            ListColumn(contentPadding = PaddingValues(bottom = 96.dp), modifier = Modifier.fillMaxSize()) {
                 items(page?.chats.orEmpty().filter(canShareTo), key = { "${it.chat.accountId}/${it.chat.id}" }) { chat ->
                     val selected = chosen.any { it.chat == chat.chat }
                     Row(

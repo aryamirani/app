@@ -1,7 +1,7 @@
 //! An account's sign-in, kept as a sealed file in its folder (as the Matrix session is), and what
 //! can go wrong on the way to a mail server.
 
-use std::path::{Path, PathBuf};
+use std::path::Path;
 
 use estuary_base::{
     api::email::{EmailSecurity, EmailServer, EmailSettings},
@@ -9,7 +9,7 @@ use estuary_base::{
     secrets::StoreKeys,
 };
 use serde::{Deserialize, Serialize};
-use zeroize::Zeroize;
+use zeroize::{Zeroize, Zeroizing};
 
 const LOGIN_FILE: &str = "login.sealed";
 
@@ -64,30 +64,53 @@ pub(crate) struct Login {
     pub(crate) settings: EmailSettings,
     /// How far back mail is kept here; `None`: all of it.
     pub(crate) days: Option<u32>,
+    /// Signed in with Microsoft in the browser (`microsoft.rs`), so there's no password.
+    #[serde(default)]
+    pub(crate) microsoft: bool,
 }
 
 impl Login {
     pub(crate) async fn load(dir: &Path, keys: &StoreKeys) -> Result<Self, CoreError> {
-        let sealed = tokio::fs::read(dir.join(LOGIN_FILE))
-            .await
-            .map_err(|e| CoreError::storage(format!("cannot read the email sign-in: {e}")))?;
-        serde_json::from_slice(&keys.open(&sealed)?)
+        serde_json::from_slice(&load_sealed(dir, LOGIN_FILE, keys).await?)
             .map_err(|e| CoreError::storage(format!("the email sign-in is malformed: {e}")))
     }
 
     pub(crate) async fn save(&self, dir: &Path, keys: &StoreKeys) -> Result<(), CoreError> {
-        let failed =
-            |e: std::io::Error| CoreError::storage(format!("cannot save the email sign-in: {e}"));
         let mut plain = serde_json::to_vec(self).map_err(|e| CoreError::storage(e.to_string()))?;
-        let sealed = keys.seal(&plain);
+        let saved = save_sealed(dir, LOGIN_FILE, keys, &plain).await;
         plain.zeroize();
-        // Whole or not at all: a half-written sign-in would lose the account.
-        let new: PathBuf = dir.join(format!("{LOGIN_FILE}.new"));
-        tokio::fs::write(&new, sealed?).await.map_err(failed)?;
-        tokio::fs::rename(&new, dir.join(LOGIN_FILE))
-            .await
-            .map_err(failed)
+        saved
     }
+}
+
+/// Reads a secret from the account's folder.
+pub(crate) async fn load_sealed(
+    dir: &Path,
+    name: &str,
+    keys: &StoreKeys,
+) -> Result<Zeroizing<Vec<u8>>, CoreError> {
+    let sealed = tokio::fs::read(dir.join(name))
+        .await
+        .map_err(|e| CoreError::storage(format!("cannot read the email sign-in: {e}")))?;
+    keys.open(&sealed)
+}
+
+/// Puts a secret in the account's folder, unreadable to others.
+pub(crate) async fn save_sealed(
+    dir: &Path,
+    name: &str,
+    keys: &StoreKeys,
+    plain: &[u8],
+) -> Result<(), CoreError> {
+    let failed =
+        |e: std::io::Error| CoreError::storage(format!("cannot save the email sign-in: {e}"));
+    let sealed = keys.seal(plain)?;
+    // Whole or not at all: a half-written sign-in would lose the account.
+    let new = dir.join(format!("{name}.new"));
+    tokio::fs::write(&new, sealed).await.map_err(failed)?;
+    tokio::fs::rename(&new, dir.join(name))
+        .await
+        .map_err(failed)
 }
 
 /// Why something with a mail server didn't work.
@@ -183,6 +206,7 @@ mod tests {
                 outgoing: server("smtp.example.org", 465),
             },
             days: Some(90),
+            microsoft: false,
         };
         login.save(&dir, &keys).await.unwrap();
         let bytes = std::fs::read(dir.join(LOGIN_FILE)).unwrap();

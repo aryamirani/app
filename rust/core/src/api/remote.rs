@@ -87,6 +87,8 @@ estuary_base::__uniffi_remote_CallConnection!();
 estuary_base::__uniffi_remote_IceServer!();
 estuary_base::__uniffi_remote_CallParticipant!();
 estuary_base::__uniffi_remote_RoomReference!();
+estuary_base::__uniffi_remote_RoomAccess!();
+estuary_base::__uniffi_remote_RoomPreview!();
 estuary_base::__uniffi_remote_PersonReference!();
 estuary_base::__uniffi_remote_BlockedPerson!();
 estuary_base::__uniffi_remote_StarredMessage!();

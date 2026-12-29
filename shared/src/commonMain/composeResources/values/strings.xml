@@ -152,6 +152,16 @@
     <string name="location_live_phone">Live location (updates on the phone)</string>
     <string name="location_sharing_until">Sharing your location until %1$s</string>
     <string name="space_info">Space info</string>
+    <!-- Opens the messages sent to a Matrix space itself, not to a room in it. -->
+    <string name="space_chat">Space chat</string>
+    <!-- A room, space or group looked at before joining. -->
+    <string name="room_access_open">Anyone can join.</string>
+    <string name="room_access_space_members">Members of the space it’s in can join.</string>
+    <string name="room_access_ask">People have to ask to join, which Estuary can’t do yet. Someone in it can invite you.</string>
+    <string name="room_access_invite_only">Only people who are invited can join.</string>
+    <string name="room_open_space">Open space</string>
+    <string name="room_browse_space">See its rooms</string>
+    <string name="room_unknown">Nothing is known about this room. You can still try to join it.</string>
     <string name="space_add_n">Add %1$d</string>
     <string name="space_rooms_empty">Nothing here yet.</string>
     <string name="space_not_joined">Not joined</string>
@@ -762,6 +772,8 @@
     <string name="profile_contact_name">Name</string>
     <string name="profile_contact_saved">Saved to your contacts</string>
     <string name="profile_security_code">Security code</string>
+    <string name="security_code_hint">Compare it with theirs to check that your chat is end-to-end encrypted</string>
+    <string name="profile_common_all">Show all %1$d</string>
     <string name="security_code_title">Verify security code</string>
     <string name="security_code_text">Compare these numbers with the ones %1$s sees for you (in WhatsApp: your contact, then Encryption). If they match, your messages and calls with them are end-to-end encrypted.</string>
     <string name="profile_business">Business</string>
@@ -847,7 +859,10 @@
     <string name="create_group">New group</string>
     <string name="create_community">New community</string>
     <string name="create_public_on">Anyone can find it in the room directory and join</string>
-    <string name="create_public_off">Only people who are invited can join; messages are end-to-end encrypted</string>
+    <string name="create_public_off">Only people who are invited can join</string>
+    <string name="create_encrypted">End-to-end encryption</string>
+    <string name="create_encrypted_on">Only people in the room can read its messages. It can't be turned off later, and some bots and bridges don't work with it.</string>
+    <string name="create_encrypted_off">The servers in the room can read its messages. You can turn encryption on later.</string>
     <string name="share_hint_matrix">Anyone with a Matrix account can open this to message you.</string>
     <string name="share_hint_whatsapp">Opens a WhatsApp chat with your number.</string>
     <string name="space_more_rooms">Rooms you haven't joined</string>

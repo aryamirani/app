@@ -3,6 +3,7 @@ package chat.estuary.ui.email
 import androidx.compose.animation.AnimatedVisibility
 import androidx.compose.foundation.layout.Arrangement
 import androidx.compose.foundation.layout.Column
+import androidx.compose.foundation.layout.FlowRow
 import androidx.compose.foundation.layout.Row
 import androidx.compose.foundation.layout.fillMaxWidth
 import androidx.compose.foundation.layout.padding
@@ -11,6 +12,7 @@ import androidx.compose.foundation.text.KeyboardActions
 import androidx.compose.foundation.text.KeyboardOptions
 import androidx.compose.material.icons.Icons
 import androidx.compose.material.icons.filled.Lock
+import androidx.compose.material3.CircularProgressIndicator
 import androidx.compose.material3.FilledTonalButton
 import androidx.compose.material3.FilterChip
 import androidx.compose.material3.Icon
@@ -33,11 +35,14 @@ import chat.estuary.core.EmailProvider
 import chat.estuary.core.EmailSecurity
 import chat.estuary.core.NetworkKind
 import chat.estuary.resources.*
+import chat.estuary.ui.chatinfo.InfoRow
 import chat.estuary.ui.common.AppBackHandler
 import chat.estuary.ui.common.AuthScaffold
 import chat.estuary.ui.common.PasswordField
 import chat.estuary.ui.common.coreViewModel
 import chat.estuary.ui.login.BusyButton
+import chat.estuary.ui.login.WaitingForBrowser
+import chat.estuary.ui.settings.SettingsCard
 import org.jetbrains.compose.resources.stringResource
 
 /**
@@ -46,10 +51,14 @@ import org.jetbrains.compose.resources.stringResource
  */
 @Composable
 fun EmailSignInScreen(onBack: () -> Unit, onDone: () -> Unit, modifier: Modifier = Modifier, accountId: String? = null) {
-    val viewModel = coreViewModel(key = "email-sign-in:${accountId.orEmpty()}") { EmailSignInViewModel(it, accountId) }
+    val platform = LocalApp.current.platform
+    val viewModel = coreViewModel(key = "email-sign-in:${accountId.orEmpty()}") { EmailSignInViewModel(it, platform, accountId) }
     val state by viewModel.state.collectAsStateWithLifecycle()
     LaunchedEffect(viewModel) { viewModel.done.collect { onDone() } }
-    AppBackHandler(enabled = accountId == null && state.step == EmailStep.Password) { viewModel.back() }
+    LaunchedEffect(viewModel) {
+        viewModel.openBrowser.collect { if (!platform.openSignInPage(it)) viewModel.onBrowserUnavailable(it) }
+    }
+    AppBackHandler(enabled = accountId == null && state.step != EmailStep.Address) { viewModel.back() }
 
     val again = accountId != null
     AuthScaffold(
@@ -60,7 +69,7 @@ fun EmailSignInScreen(onBack: () -> Unit, onDone: () -> Unit, modifier: Modifier
         },
         subtitle = when {
             again -> state.address + "\n" + stringResource(Res.string.email_change_subtitle)
-            state.step == EmailStep.Password -> state.address
+            state.step != EmailStep.Address -> state.address
             else -> stringResource(Res.string.email_sign_in_subtitle)
         },
         onBack = { if (!viewModel.back()) onBack() },
@@ -68,7 +77,13 @@ fun EmailSignInScreen(onBack: () -> Unit, onDone: () -> Unit, modifier: Modifier
     ) {
         when (state.step) {
             EmailStep.Address -> AddressStep(state, viewModel)
-            EmailStep.Password -> PasswordStep(state, viewModel, again)
+            EmailStep.Provider -> ProviderStep(state, viewModel)
+            EmailStep.SignIn -> when {
+                state.isMicrosoft -> MicrosoftStep(state, viewModel, again)
+                // How this mailbox is signed in to isn't known yet.
+                again && !state.found && state.busy -> CircularProgressIndicator()
+                else -> PasswordStep(state, viewModel, again)
+            }
         }
         state.error?.let { error ->
             Text(error, color = MaterialTheme.colorScheme.error, style = MaterialTheme.typography.bodyMedium)
@@ -125,8 +140,6 @@ private fun PasswordStep(state: EmailSignInState, viewModel: EmailSignInViewMode
     val provider = state.servers.provider
     Column(verticalArrangement = Arrangement.spacedBy(12.dp)) {
         ProviderGuide(provider, state.servers.incoming.host)
-        // Nothing to type: passwords don't work there any more.
-        if (provider == EmailProvider.MICROSOFT) return@Column
         if (!state.found && !state.busy) {
             Text(stringResource(Res.string.email_not_found), style = MaterialTheme.typography.bodyMedium)
         }
@@ -140,7 +153,15 @@ private fun PasswordStep(state: EmailSignInState, viewModel: EmailSignInViewMode
             onDone = { if (ready) viewModel.signIn() },
             modifier = Modifier.fillMaxWidth(),
         )
-        TextButton(onClick = viewModel::toggleServers) { Text(stringResource(Res.string.email_servers_show)) }
+        FlowRow {
+            TextButton(onClick = viewModel::toggleServers) { Text(stringResource(Res.string.email_servers_show)) }
+            // The servers of a work or school can be in front of a mailbox at Microsoft.
+            if (!again && provider == EmailProvider.OTHER) {
+                TextButton(onClick = { viewModel.choose(EmailProvider.MICROSOFT) }, enabled = !state.busy) {
+                    Text(stringResource(Res.string.email_is_microsoft))
+                }
+            }
+        }
         AnimatedVisibility(state.serversShown) {
             ServersFields(state.servers, viewModel::onServersChange, enabled = !state.busy)
         }
@@ -152,6 +173,59 @@ private fun PasswordStep(state: EmailSignInState, viewModel: EmailSignInViewMode
         )
     }
 }
+
+/** For an address that doesn't say where its mailbox is, as those of schools and companies. */
+@Composable
+private fun ProviderStep(state: EmailSignInState, viewModel: EmailSignInViewModel) {
+    Column(verticalArrangement = Arrangement.spacedBy(12.dp)) {
+        Text(stringResource(Res.string.email_provider_question), style = MaterialTheme.typography.titleMedium)
+        Text(
+            stringResource(Res.string.email_provider_hint),
+            style = MaterialTheme.typography.bodyMedium,
+            color = MaterialTheme.colorScheme.onSurfaceVariant,
+        )
+        SettingsCard {
+            listOf(
+                Triple(EmailProvider.MICROSOFT, Res.string.email_provider_microsoft, Res.string.email_provider_microsoft_hint),
+                Triple(EmailProvider.GOOGLE, Res.string.email_provider_google, Res.string.email_provider_google_hint),
+                Triple(EmailProvider.OTHER, Res.string.email_provider_other, Res.string.email_provider_other_hint),
+            ).forEach { (provider, name, hint) ->
+                InfoRow(title = stringResource(name), subtitle = stringResource(hint), enabled = !state.busy) { viewModel.choose(provider) }
+            }
+        }
+    }
+}
+
+/** A mailbox at Microsoft: signing in happens on their page. */
+@Composable
+private fun MicrosoftStep(state: EmailSignInState, viewModel: EmailSignInViewModel, again: Boolean) {
+    Column(verticalArrangement = Arrangement.spacedBy(12.dp)) {
+        Text(stringResource(Res.string.email_microsoft_text), style = MaterialTheme.typography.bodyMedium)
+        if (state.inBrowser) {
+            WaitingForBrowser(state.signInUrl, onOpenAgain = viewModel::signInWithMicrosoft, onCancel = viewModel::cancelBrowser)
+        } else {
+            BusyButton(
+                text = stringResource(Res.string.email_microsoft_sign_in),
+                busy = state.busy,
+                enabled = true,
+                onClick = viewModel::signInWithMicrosoft,
+            )
+        }
+        Guide(
+            stringResource(Res.string.email_microsoft_work_title),
+            listOf(stringResource(Res.string.email_microsoft_work_text)),
+            open = stringResource(Res.string.email_microsoft_work_open) to MICROSOFT_HELP,
+        )
+        if (!again) {
+            TextButton(onClick = { viewModel.choose(EmailProvider.OTHER) }, enabled = !state.busy && !state.inBrowser) {
+                Text(stringResource(Res.string.email_not_microsoft))
+            }
+        }
+    }
+}
+
+/** What a work or school has to do before its people can sign in, and how to ask for it. */
+private const val MICROSOFT_HELP = "https://estuary.chat/microsoft"
 
 /** What signing in takes with [provider], and where to get it. */
 @Composable
@@ -183,11 +257,8 @@ private fun ProviderGuide(provider: EmailProvider, host: String) {
             listOf(stringResource(Res.string.email_fastmail_text)),
             open = stringResource(Res.string.email_fastmail_open) to "https://app.fastmail.com/settings/security",
         )
-        EmailProvider.MICROSOFT -> Guide(
-            stringResource(Res.string.email_microsoft_title),
-            listOf(stringResource(Res.string.email_microsoft_text)),
-        )
-        EmailProvider.OTHER -> Unit
+        // Has a step of its own.
+        EmailProvider.MICROSOFT, EmailProvider.OTHER -> Unit
     }
 }
 

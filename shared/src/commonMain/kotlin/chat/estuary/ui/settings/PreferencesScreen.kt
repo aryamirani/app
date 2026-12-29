@@ -1,5 +1,6 @@
 package chat.estuary.ui.settings
 
+import chat.estuary.ui.common.ScrollColumn
 import chat.estuary.app.LocalApp
 import androidx.compose.runtime.getValue
 import androidx.compose.runtime.setValue
@@ -7,6 +8,7 @@ import org.jetbrains.compose.resources.DrawableResource
 import org.jetbrains.compose.resources.StringResource
 import chat.estuary.resources.*
 import chat.estuary.ui.common.SheetDialog
+import chat.estuary.prefs.ChatLinks
 import chat.estuary.prefs.EnterSends
 import chat.estuary.prefs.WhatsAppCallOption
 import chat.estuary.prefs.whatsAppCallsInEstuary
@@ -23,11 +25,9 @@ import androidx.compose.foundation.layout.fillMaxWidth
 import androidx.compose.foundation.layout.height
 import androidx.compose.foundation.layout.padding
 import androidx.compose.foundation.layout.size
-import androidx.compose.foundation.rememberScrollState
 import androidx.compose.foundation.selection.selectable
 import androidx.compose.foundation.selection.toggleable
 import androidx.compose.foundation.shape.CircleShape
-import androidx.compose.foundation.verticalScroll
 import androidx.compose.material.icons.Icons
 import androidx.compose.material.icons.automirrored.filled.ArrowBack
 import androidx.compose.material.icons.filled.ArrowDropDown
@@ -108,13 +108,10 @@ fun PreferencesScreen(section: PreferenceSection, onBack: () -> Unit) {
             )
         },
     ) { padding ->
-        Column(
+        ScrollColumn(
             verticalArrangement = Arrangement.spacedBy(8.dp),
-            modifier = Modifier
-                .fillMaxSize()
-                .padding(padding)
-                .verticalScroll(rememberScrollState())
-                .padding(horizontal = 16.dp, vertical = 8.dp),
+            modifier = Modifier.fillMaxSize().padding(padding),
+            inside = Modifier.padding(horizontal = 16.dp, vertical = 8.dp),
         ) {
             when (section) {
                 PreferenceSection.Messages -> {
@@ -199,6 +196,29 @@ private fun LinkRows(prefs: AppPrefs, store: AppPrefsStore) {
         },
         onSelect = { choice -> store.update { it.copy(linksShown = choice) } },
     )
+    ChoiceRow(
+        title = stringResource(Res.string.prefs_chat_links),
+        summary = stringResource(Res.string.prefs_chat_links_summary),
+        options = ChatLinks.entries,
+        selected = prefs.chatLinks,
+        label = {
+            stringResource(
+                when (it) {
+                    ChatLinks.Picture -> Res.string.prefs_chat_links_picture
+                    ChatLinks.Name -> Res.string.prefs_chat_links_name
+                    ChatLinks.Address -> Res.string.prefs_chat_links_address
+                },
+            )
+        },
+        onSelect = { choice -> store.update { it.copy(chatLinks = choice) } },
+    )
+    SwitchRow(
+        title = stringResource(Res.string.prefs_link_other_chats),
+        summary = stringResource(Res.string.prefs_link_other_chats_summary),
+        checked = prefs.linkOtherChats,
+        onChange = { on -> store.update { it.copy(linkOtherChats = on) } },
+    )
+    LinkAccountRows(prefs, store)
     SwitchRow(
         title = stringResource(Res.string.prefs_links_in_app),
         summary = stringResource(Res.string.prefs_links_in_app_summary),

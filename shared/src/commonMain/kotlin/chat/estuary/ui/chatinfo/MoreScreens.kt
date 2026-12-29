@@ -1,5 +1,6 @@
 package chat.estuary.ui.chatinfo
 
+import chat.estuary.ui.common.ListColumn
 import androidx.compose.runtime.getValue
 import androidx.compose.runtime.setValue
 import chat.estuary.app.LocalApp
@@ -24,7 +25,6 @@ import androidx.compose.foundation.layout.heightIn
 import androidx.compose.foundation.layout.padding
 import androidx.compose.foundation.layout.size
 import androidx.compose.foundation.layout.width
-import androidx.compose.foundation.lazy.LazyColumn
 import androidx.compose.foundation.lazy.grid.GridCells
 import androidx.compose.foundation.lazy.grid.GridItemSpan
 import androidx.compose.foundation.lazy.grid.LazyVerticalGrid
@@ -260,7 +260,7 @@ fun StarredScreen(chat: ChatRef?, onBack: () -> Unit, onOpen: (StarredMessage) -
         when {
             list == null -> Loading(padding)
             list.isEmpty() -> Empty(stringResource(Res.string.starred_empty), padding)
-            else -> LazyColumn(contentPadding = padding) {
+            else -> ListColumn(contentPadding = padding) {
                 items(list, key = { "${it.chat.accountId}/${it.chat.id}/${it.eventId}" }) { message ->
                     Row(
                         verticalAlignment = Alignment.CenterVertically,
@@ -322,7 +322,7 @@ fun ThreadsScreen(chat: ChatRef, onBack: () -> Unit, onOpenThread: (String) -> U
     }
     LaunchedEffect(Unit) { loadMore() }
     SimpleScaffold(stringResource(Res.string.threads_title), onBack) { padding ->
-        LazyColumn(contentPadding = padding) {
+        ListColumn(contentPadding = padding) {
             items(threads, key = { it.rootEventId }) { thread ->
                 Column(Modifier.fillMaxWidth().clickable { onOpenThread(thread.rootEventId) }.padding(horizontal = 16.dp, vertical = 10.dp)) {
                     Text(thread.rootSenderName ?: "", style = MaterialTheme.typography.labelLarge, maxLines = 1)
@@ -451,7 +451,7 @@ fun PrivacyScreen(accountId: String, network: NetworkKind, onBack: () -> Unit) {
     val list = rememberLazyListState()
     SeekFoundSetting(list, loaded = !loading)
     SimpleScaffold(stringResource(Res.string.privacy_title), onBack) { padding ->
-        LazyColumn(state = list, contentPadding = padding) {
+        ListColumn(state = list, contentPadding = padding) {
             error?.let { reason ->
                 item {
                     Card(null) {
@@ -673,7 +673,7 @@ private fun ExceptDialog(accountId: String, setting: PrivacyKey, onDismiss: () -
                     }
                     val shown = all.filter { (it.name ?: "").contains(query.trim(), ignoreCase = true) || it.userId.contains(query.trim()) }
                     if (shown.isEmpty()) Text(stringResource(Res.string.search_no_results), modifier = Modifier.padding(16.dp))
-                    LazyColumn(Modifier.heightIn(max = 420.dp)) {
+                    ListColumn(Modifier.heightIn(max = 420.dp)) {
                         items(shown, key = { it.userId }) { contact ->
                             val name = contact.name ?: contact.userId.substringBefore('@')
                             val chosen = contact.userId in picked

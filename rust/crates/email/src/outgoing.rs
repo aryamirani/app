@@ -37,9 +37,9 @@ const MAX_REFERENCES: usize = 30;
 /// A file to send, read already.
 #[derive(Debug, Clone)]
 pub(crate) struct File {
-    name: String,
-    mimetype: String,
-    data: Vec<u8>,
+    pub(crate) name: String,
+    pub(crate) mimetype: String,
+    pub(crate) data: Vec<u8>,
 }
 
 /// A mail as the user wrote it.
@@ -308,6 +308,27 @@ pub(crate) fn with_bcc(raw: Vec<u8>, bcc: &[EmailPerson]) -> Vec<u8> {
     let mut copy = header.to_string().into_bytes();
     copy.extend(raw);
     copy
+}
+
+/// Takes a mail that was written here apart: itself without its files, and those.
+pub(crate) fn without_files(raw: &[u8]) -> Option<(Vec<u8>, Vec<File>)> {
+    let content = parse::content(raw)?;
+    let mut mail = parse::header_alone(raw);
+    mail.extend_from_slice(b"MIME-Version: 1.0\r\n");
+    // Its parts begin with fields of their own.
+    mail.extend(match content.html {
+        Some(html) => MultiPart::alternative_plain_html(content.text, html).formatted(),
+        None => SinglePart::plain(content.text).formatted(),
+    });
+    let files = content
+        .files
+        .into_iter()
+        .map(|(name, mimetype, data)| File {
+            name,
+            mimetype,
+            data,
+        });
+    Some((mail, files.collect()))
 }
 
 /// Writes a reaction to `mail`: Gmail shows the emoji at the mail, other apps a short mail.

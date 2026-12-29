@@ -2,6 +2,7 @@
 
 package chat.estuary.ui.settings
 
+import chat.estuary.ui.common.ScrollColumn
 import chat.estuary.platform.hasSystemColors
 import chat.estuary.platform.interfaceScales
 import chat.estuary.platform.systemColorsFromAccent
@@ -23,10 +24,8 @@ import androidx.compose.foundation.layout.fillMaxWidth
 import androidx.compose.foundation.layout.padding
 import androidx.compose.foundation.layout.size
 import androidx.compose.foundation.layout.widthIn
-import androidx.compose.foundation.rememberScrollState
 import androidx.compose.foundation.shape.CircleShape
 import androidx.compose.foundation.shape.RoundedCornerShape
-import androidx.compose.foundation.verticalScroll
 import androidx.compose.material.icons.Icons
 import androidx.compose.material.icons.automirrored.filled.ArrowBack
 import androidx.compose.material.icons.filled.Check
@@ -112,13 +111,10 @@ fun AppearanceScreen(onBack: () -> Unit, modifier: Modifier = Modifier) {
             )
         },
     ) { padding ->
-        Column(
+        ScrollColumn(
             verticalArrangement = Arrangement.spacedBy(12.dp),
-            modifier = Modifier
-                .fillMaxSize()
-                .padding(padding)
-                .verticalScroll(rememberScrollState())
-                .padding(horizontal = 16.dp, vertical = 8.dp),
+            modifier = Modifier.fillMaxSize().padding(padding),
+            inside = Modifier.padding(horizontal = 16.dp, vertical = 8.dp),
         ) {
             Preview(appearance)
 

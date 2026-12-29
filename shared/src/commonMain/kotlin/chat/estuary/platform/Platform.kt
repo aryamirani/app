@@ -3,6 +3,7 @@ package chat.estuary.platform
 import androidx.compose.ui.input.pointer.PointerIcon
 import kotlinx.coroutines.flow.StateFlow
 import chat.estuary.core.OAuthClient
+import chat.estuary.core.SignInWith
 import chat.estuary.notifications.ChatTarget
 import chat.estuary.resources.Res
 import chat.estuary.resources.media_copy_image_failed
@@ -116,12 +117,15 @@ interface Platform {
     suspend fun openSignInPage(url: String): Boolean
 
     /**
-     * Gets ready for the browser's return from a sign-in page and gives the redirect URI to sign
-     * in with; the return goes to [deliver]. Android: the app's custom scheme, which MainActivity
+     * Gets ready for the browser's return from a sign-in page at [with] and gives the redirect URI to
+     * sign in with; the return goes to [deliver]. Android: the app's custom scheme, which MainActivity
      * receives and hands to the core itself. Desktop: a loopback address (RFC 8252 §7.3), listened
      * on until [endSignIn].
      */
-    suspend fun prepareSignInReturn(deliver: (String) -> Unit): String = OAuthClient.REDIRECT_URI
+    suspend fun prepareSignInReturn(with: SignInWith, deliver: (String) -> Unit): String = when (with) {
+        SignInWith.Matrix -> OAuthClient.REDIRECT_URI
+        SignInWith.Microsoft -> OAuthClient.MICROSOFT_REDIRECT_URI
+    }
 
     /** Stops waiting for a sign-in's return (it came back, or the sign-in was abandoned). */
     fun endSignIn() {}

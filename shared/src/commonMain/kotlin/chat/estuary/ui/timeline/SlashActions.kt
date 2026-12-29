@@ -27,7 +27,7 @@ import chat.estuary.core.NetworkKind
 import chat.estuary.core.NewRoom
 import chat.estuary.core.TimelineEvent
 import chat.estuary.core.userMessage
-import chat.estuary.notifications.ChatTarget
+import chat.estuary.notifications.target
 import chat.estuary.ui.settings.signOutLabel
 import kotlinx.coroutines.launch
 import kotlinx.coroutines.withContext
@@ -71,7 +71,7 @@ fun rememberSlashActions(
     fun done() = viewModel.notice(Res.string.command_done.with())
 
     /** Opens [summary]'s chat. */
-    fun open(summary: ChatSummary) = app.requestOpenChat(ChatTarget(summary.chat, summary.name, summary.isDirect))
+    fun open(summary: ChatSummary) = app.requestOpenChat(summary.target())
 
     when (confirming) {
         SlashAction.ClearCache -> SheetDialog(

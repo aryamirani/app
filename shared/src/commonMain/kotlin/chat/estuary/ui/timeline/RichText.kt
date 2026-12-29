@@ -17,6 +17,7 @@ import androidx.compose.ui.platform.LocalUriHandler
 import androidx.compose.ui.text.AnnotatedString
 import androidx.compose.ui.text.LinkAnnotation
 import androidx.lifecycle.compose.collectAsStateWithLifecycle
+import chat.estuary.prefs.ChatLinks
 import chat.estuary.prefs.LinksShown
 import androidx.compose.ui.text.LinkInteractionListener
 import androidx.compose.ui.text.SpanStyle
@@ -36,6 +37,7 @@ import chat.estuary.platform.systemEmojiFont
 import androidx.compose.ui.text.style.TextDecoration
 import androidx.compose.ui.text.style.TextOverflow
 import androidx.compose.ui.text.withLink
+import chat.estuary.core.ChatRef
 import chat.estuary.core.NetworkKind
 import chat.estuary.resources.*
 import org.jetbrains.compose.resources.stringResource
@@ -67,8 +69,7 @@ fun MessageText(
     val uriHandler = LocalUriHandler.current
     val app = LocalApp.current
     val bubbleChat = LocalBubbleExtras.current?.chat
-    // Names and pictures are looked up for the Matrix chat being shown.
-    val chat = bubbleChat?.takeIf { matrixLinks != null && it.network == NetworkKind.MATRIX }
+    val matrixChat = matrixLinks != null && bubbleChat?.network == NetworkKind.MATRIX
     // WhatsApp mentions come named; their pills open the person's profile or the group.
     val whatsAppChat = bubbleChat?.takeIf { it.network == NetworkKind.WHATS_APP }
     val mentionState = remember { WhatsAppMentionState() }
@@ -78,38 +79,62 @@ fun MessageText(
         messageIn = stringResource(Res.string.link_pill_message_in),
         messageFrom = stringResource(Res.string.link_pill_message_from),
         withExcerpt = stringResource(Res.string.link_pill_excerpt),
+        whatsAppGroup = stringResource(Res.string.wa_invite_group),
+        whatsAppChannel = stringResource(Res.string.link_pill_wa_channel),
+        whatsAppCall = stringResource(Res.string.link_pill_wa_call),
+        whatsAppVideoCall = stringResource(Res.string.link_pill_wa_video_call),
+        whatsAppStickers = stringResource(Res.string.link_pill_wa_stickers),
+        whatsAppContact = stringResource(Res.string.link_pill_wa_contact),
     )
     val prefs by app.prefs.prefs.collectAsStateWithLifecycle()
     val linksShown = prefs.linksShown
-    val parsed = remember(text, html, matrixLinks != null, chat != null, whatsAppChat != null, linksShown) {
-        val key = ParsedKey(text, html, pillify = matrixLinks != null, matrixChat = chat != null, whatsApp = whatsAppChat != null, allLinks = linksShown == LinksShown.All)
-        parsedMessages[key] ?: parseLinks(text, html, key.pillify, key.matrixChat, key.whatsApp, key.allLinks).also { parsedMessages.put(key, it) }
+    val chatLinks = prefs.chatLinks
+    val parsed = remember(text, html, bubbleChat != null, matrixChat, whatsAppChat != null, linksShown, chatLinks == ChatLinks.Address) {
+        val key = ParsedKey(
+            text,
+            html,
+            pills = when {
+                bubbleChat == null -> Pills.None
+                chatLinks == ChatLinks.Address || (linksShown == LinksShown.None && !matrixChat) -> Pills.People
+                else -> Pills.All
+            },
+            matrixChat = matrixChat,
+            whatsApp = whatsAppChat != null,
+            allLinks = linksShown == LinksShown.All,
+        )
+        parsedMessages[key] ?: parseLinks(key).also { parsedMessages.put(key, it) }
     }
-    if (chat != null && parsed.sources.isNotEmpty()) {
-        LaunchedEffect(parsed, chat) {
-            parsed.sources.forEach { MatrixReferences.request(app, chat, it.link) }
+    if (bubbleChat != null && parsed.sources.isNotEmpty()) {
+        LaunchedEffect(parsed, bubbleChat) {
+            parsed.sources.forEach { LinkReferences.request(app, bubbleChat, it.link) }
         }
     }
     // Read here, so the pills update when their lookups finish.
-    val known = parsed.sources.map { source -> chat?.let { MatrixReferences.peek(it, source.link) } }
-    val pills = remember(parsed, known, chat, texts) {
-        parsed.mentionPills ?: parsed.sources.mapIndexed { index, source ->
+    val known = parsed.sources.map { source -> bubbleChat?.let { LinkReferences.peek(it, source.link) } }
+    val pills = remember(parsed, known, bubbleChat, texts) {
+        parsed.sources.mapIndexed { index, source ->
             // IDs written out become pills once found; until then (or if never) clickable IDs.
-            if (source.written && known[index]?.name == null) null else pillFor(source, known[index], chat, texts)
+            if (source.written && known[index]?.name == null) null else pillFor(source, known[index], bubbleChat, texts)
         }
     }
     // Quotes: muted text with a bar along their start (Quotes.kt).
     val quoteColor = (if (color != Color.Unspecified) color else LocalContentColor.current).copy(alpha = 0.72f)
     val barColor = linkColor.copy(alpha = 0.6f)
     val openUrl = { url: String -> runCatching { uriHandler.openUri(url) }.let { } }
-    // A web address: a Matrix link in the app, where it can.
+    // People and this chat's own messages here; for other rooms, which account opens them may
+    // have to be asked.
+    val openMatrix = { link: MatrixLink, url: String? ->
+        val here = matrixLinks != null && (bubbleChat == null || opensInChat(bubbleChat, link))
+        if (!here || !matrixLinks.open(link)) openUrl(url ?: link.toUrl())
+    }
     val openAny = { url: String ->
         val link = parseMatrixLink(url)
-        if (link == null || matrixLinks?.open(link) != true) openUrl(url)
+        if (link != null) openMatrix(link, url) else openUrl(url)
     }
     // Estuary's own font has no emoji, so they already come from the emoji font.
     val emojiFont = if (LocalAppearance.current.systemFont) systemEmojiFont else null
-    val annotated = remember(parsed, pills, linkColor, prefix, matrixLinks, whatsAppChat, quoteColor, emojiFont, linksShown) {
+    val pictured = chatLinks == ChatLinks.Picture
+    val annotated = remember(parsed, pills, linkColor, prefix, matrixLinks, whatsAppChat, quoteColor, emojiFont, linksShown, pictured) {
         val styles = LinkStyles(
             web = TextLinkStyles(SpanStyle(color = linkColor, textDecoration = TextDecoration.Underline)),
             id = TextLinkStyles(SpanStyle(color = linkColor, fontWeight = FontWeight.Medium)),
@@ -117,34 +142,33 @@ fun MessageText(
                 SpanStyle(color = linkColor, fontWeight = FontWeight.Medium, background = linkColor.copy(alpha = 0.12f)),
             ),
         )
-        // Matrix links (people, rooms, messages) and WhatsApp mentions open in the app; the rest
-        // in the browser.
         val open: (PillLink, String?) -> Unit = { link, url ->
-            val opened = when (link) {
-                is PillLink.Matrix -> matrixLinks?.open(link.link) == true
-                is PillLink.WhatsApp -> whatsAppChat?.let { chat ->
-                    openWhatsAppMention(app, chat, link.mention, mentionState)
-                    true
-                } == true
+            when (link) {
+                is PillLink.Matrix -> openMatrix(link.link, url)
+                is PillLink.Chat -> url?.let(openUrl)
+                is PillLink.WhatsApp -> if (whatsAppChat != null) {
+                    openWhatsAppMention(app, whatsAppChat, link.mention, mentionState)
+                } else {
+                    url?.let(openUrl)
+                }
             }
-            if (!opened && url != null) openUrl(url)
         }
         val listener = LinkInteractionListener { annotation ->
             (annotation as? LinkAnnotation.Url)?.url?.let(openAny)
         }
         val body = if (parsed.html != null) {
-            renderHtml(parsed.html, parsed.anchors, pills, styles, listener, open)
+            renderHtml(parsed.html, parsed.anchors, pills, styles, pictured, listener, open)
         } else {
-            linkify(text, parsed.tokens, pills, styles, matrixLinks != null, open)
+            linkify(text, parsed.tokens, pills, styles, pictured, writtenIds = matrixLinks != null, open)
         }
         val linked = if (linksShown == LinksShown.None) body.flatMapAnnotations { if (it.item is LinkAnnotation.Url) emptyList() else listOf(it) } else body
         val quoted = linked.withQuotes(quoteColor)
         (if (prefix.isEmpty()) quoted else AnnotatedString(prefix) + quoted).withEmojiFont(emojiFont)
     }
-    val accountId = chat?.accountId ?: whatsAppChat?.accountId
-    val pictures = remember(pills, parsed, accountId) {
+    val accountId = bubbleChat?.accountId
+    val pictures = remember(pills, parsed, accountId, pictured) {
         val emoji = if (accountId != null) emojiPictures(parsed.emoji, accountId) else emptyMap()
-        pillPictures(pills, accountId) + emoji
+        (if (pictured) pillPictures(pills, accountId) else emptyMap()) + emoji
     }
     var layout by remember { mutableStateOf<TextLayoutResult?>(null) }
     var held by remember { mutableStateOf<String?>(null) }
@@ -187,10 +211,19 @@ fun MessageText(
             )
         }
     }
-    if (readMore && remember(annotated) { mayBeLong(annotated) }) ReadMore({ layout }, shown) else shown(maxLines)
+    val whole = @Composable {
+        if (readMore && remember(annotated) { mayBeLong(annotated) }) ReadMore({ layout }, shown) else shown(maxLines)
+    }
+    // Only for a message's own text, which is what can be read on.
+    val sign = LocalLineEndSign.current.takeIf { readMore }
+    if (sign != null) WithLineEnd(sign, { layout }, whole) else whole()
     held?.let { url -> LinkMenu(url, onOpen = { openAny(url) }, onDismiss = { held = null }) }
     if (whatsAppChat != null) WhatsAppMentionSheet(whatsAppChat, mentionState)
 }
+
+/** Whether [link] is about a Matrix [chat] itself: someone, or one of its own messages. */
+private fun opensInChat(chat: ChatRef, link: MatrixLink): Boolean = link is MatrixLink.User ||
+    (link is MatrixLink.Event && (link.room == chat.id || LinkReferences.peek(chat, PillLink.Matrix(link))?.roomId == chat.id))
 
 /**
  * A message's text for a one- or two-line preview: formatted like in the chat, but links are not
@@ -391,15 +424,15 @@ private const val INLINE_CONTENT_TAG = "androidx.compose.foundation.text.inlineC
 private class LinkStyles(val web: TextLinkStyles, val id: TextLinkStyles, val pill: TextLinkStyles)
 
 /**
- * A web link or written-out Matrix ID in plain text, at [start] until [end]. [isPill]: shown as a
- * pill (written-out IDs only once found).
+ * A link or written-out Matrix ID in plain text, at [start] until [end]. [isPill]: shown as a pill
+ * (written-out IDs only once found).
  */
 private class Token(
     val start: Int,
     val end: Int,
     val raw: String,
     val url: String?,
-    val link: MatrixLink?,
+    val link: PillLink?,
     val isPill: Boolean,
     val written: Boolean,
 )
@@ -420,8 +453,29 @@ private class PillAnchor(
 /** Whether there's a link in it. */
 private val AnnotatedString.hasLinks: Boolean get() = hasLinkAnnotations(0, length)
 
-/** What [parseLinks] read, by what it was given: a message scrolled back to isn't read again. */
-private data class ParsedKey(val text: String, val html: String?, val pillify: Boolean, val matrixChat: Boolean, val whatsApp: Boolean, val allLinks: Boolean)
+/** Which links of a message show as pills. */
+private enum class Pills {
+    None,
+
+    /** People named in it, not links that were written as such. */
+    People,
+    All,
+}
+
+/**
+ * What [parseLinks] read, by what it was given: a message scrolled back to isn't read again.
+ * [matrixChat]: the message is in a Matrix chat, where Matrix IDs written out become pills too
+ * once found, and custom emoji show as pictures. [whatsApp]: it's in a WhatsApp chat, where the
+ * core marks mentions. [allLinks]: as [findWebLinks]' `all`.
+ */
+private data class ParsedKey(
+    val text: String,
+    val html: String?,
+    val pills: Pills,
+    val matrixChat: Boolean,
+    val whatsApp: Boolean,
+    val allLinks: Boolean,
+)
 
 private val parsedMessages = LruCache<ParsedKey, ParsedLinks>(300)
 
@@ -431,37 +485,27 @@ private class ParsedLinks(
     val anchors: List<PillAnchor>,
     val tokens: List<Token>,
     val emoji: List<CustomEmoji>,
-    /** WhatsApp mentions: their pills, one per anchor (named already: nothing to look up). */
-    val mentionPills: List<Pill>? = null,
 ) {
-    /** The Matrix links shown as pills, in order. */
-    val sources: List<PillSource> = when {
-        mentionPills != null -> emptyList()
-        html != null -> anchors.mapNotNull { anchor ->
-            (anchor.link as? PillLink.Matrix)?.let { PillSource(it.link, anchor.ownText, anchor.written) }
-        }
-        else -> tokens.mapNotNull { token -> token.link?.takeIf { token.isPill }?.let { PillSource(it, null, token.written) } }
+    /** The links shown as pills, in order. */
+    val sources: List<PillSource> = if (html != null) {
+        anchors.map { PillSource(it.link, it.ownText, it.written) }
+    } else {
+        tokens.mapNotNull { token -> token.link?.takeIf { token.isPill }?.let { PillSource(it, null, token.written) } }
     }
 }
 
-/**
- * [pillify]: show Matrix links as pills. [matrixChat]: the message is in a Matrix chat, where
- * Matrix IDs written out become pills too once found, and custom emoji show as pictures.
- * [whatsApp]: the message is in a WhatsApp chat, where mentions show as pills. [allLinks]: as
- * [findWebLinks]' `all`.
- */
-private fun parseLinks(text: String, html: String?, pillify: Boolean, matrixChat: Boolean, whatsApp: Boolean, allLinks: Boolean): ParsedLinks {
-    if (html != null && !onlyLines(html, text)) {
-        val (withEmoji, emoji) = if (matrixChat) markEmoji(html) else html to emptyList()
-        // Quotes are marked first, so the pills' and links' places are found in the final HTML.
-        val prepared = markHtmlQuotes(autolinkHtml(forAndroid(spaceParagraphs(softBreaksToBr(withEmoji))), written = pillify && matrixChat, allLinks))
-        if (whatsApp) {
-            val mentions = mentionAnchors(prepared)
-            return ParsedLinks(prepared, mentions.map { it.first }, emptyList(), emoji, mentions.map { it.second.pill() })
-        }
-        return ParsedLinks(prepared, if (pillify) pillAnchors(prepared) else emptyList(), emptyList(), emoji)
+private fun parseLinks(message: ParsedKey): ParsedLinks {
+    val html = message.html
+    val written = message.matrixChat && message.pills == Pills.All
+    if (html == null || onlyLines(html, message.text)) {
+        return ParsedLinks(null, emptyList(), tokenize(message.text, message.pills == Pills.All, written, message.allLinks), emptyList())
     }
-    return ParsedLinks(null, emptyList(), tokenize(text, pillify, written = pillify && matrixChat, allLinks), emptyList())
+    val (withEmoji, emoji) = if (message.matrixChat) markEmoji(html) else html to emptyList()
+    // Quotes are marked first, so the pills' and links' places are found in the final HTML.
+    val prepared = markHtmlQuotes(autolinkHtml(forAndroid(spaceParagraphs(softBreaksToBr(withEmoji))), written, message.allLinks))
+    val mentions = if (message.whatsApp) mentionAnchors(prepared) else emptyList()
+    val links = if (message.pills == Pills.None) emptyList() else pillAnchors(prepared, peopleOnly = message.pills == Pills.People)
+    return ParsedLinks(prepared, (mentions + links).distinctBy { it.start }.sortedBy { it.start }, emptyList(), emoji)
 }
 
 /**
@@ -529,9 +573,9 @@ private fun tokenize(text: String, pillify: Boolean, written: Boolean, allLinks:
     for ((range, raw, url) in linkMatches(text, ids = true, allLinks)) {
         if (range.first < at) continue
         val link = when {
-            url != null -> parseMatrixLink(url)
-            raw.startsWith('@') -> MatrixLink.User(raw)
-            else -> MatrixLink.Room(raw)
+            url != null -> pillLinkOf(url)
+            raw.startsWith('@') -> PillLink.Matrix(MatrixLink.User(raw))
+            else -> PillLink.Matrix(MatrixLink.Room(raw))
         }
         val isPill = if (url != null) pillify && link != null else written && isLookupWorthy(raw)
         tokens += Token(range.first, range.last + 1, raw, url, link, isPill, written = url == null)
@@ -554,26 +598,29 @@ private fun linkMatches(text: String, ids: Boolean, allLinks: Boolean): List<Lin
 /**
  * The anchors of [html] to show as pills. Like Element: links to people and rooms always (named
  * after them), links to messages only when the link's text is the link itself (not words of the
- * sender's choosing).
+ * sender's choosing). So for WhatsApp's too. [peopleOnly]: only people the sender named.
  */
-private fun pillAnchors(html: String): List<PillAnchor> = ANCHOR_ELEMENT.findAll(html).mapNotNull { match ->
+private fun pillAnchors(html: String, peopleOnly: Boolean): List<PillAnchor> = ANCHOR_ELEMENT.findAll(html).mapNotNull { match ->
     val href = HREF.find(match.groupValues[1])
         ?.let { decodeEntities(it.groupValues[1].ifEmpty { it.groupValues[2] }) }
         ?: return@mapNotNull null
-    val link = parseMatrixLink(href) ?: return@mapNotNull null
+    val link = pillLinkOf(href) ?: return@mapNotNull null
+    val target = (link as? PillLink.Matrix)?.link
     val text = decodeEntities(TAG.replace(match.groupValues[2], "")).trim()
-    val isLinkText = text.isEmpty() || text == href || parseMatrixLink(text) != null || text == idOf(link)
-    if (link is MatrixLink.Event && !isLinkText) return@mapNotNull null
+    val isLinkText = text.isEmpty() || text == href || pillLinkOf(text) != null || pillLinkOf("https://$text") != null ||
+        (target != null && text == idOf(target))
+    if (!isLinkText && (target == null || target is MatrixLink.Event)) return@mapNotNull null
+    if (peopleOnly && (isLinkText || target !is MatrixLink.User)) return@mapNotNull null
     val written = WRITTEN.containsMatchIn(match.groupValues[1])
-    PillAnchor(match.range.first, match.range.last + 1, href, PillLink.Matrix(link), text.takeUnless { isLinkText }, written)
+    PillAnchor(match.range.first, match.range.last + 1, href, link, text.takeUnless { isLinkText }, written)
 }.toList()
 
 /** Marks the core puts on a WhatsApp mention's `<a>`: who or what it is, and a group that's one of the user's chats. */
 private val MENTION = Regex("""\bdata-wa-mention\s*=\s*"([^"]*)"""", RegexOption.IGNORE_CASE)
 private val MENTION_CHAT = Regex("""\bdata-wa-chat\b""", RegexOption.IGNORE_CASE)
 
-/** The `<a>` elements of [html] that the core made of WhatsApp mentions, with the mentions. */
-private fun mentionAnchors(html: String): List<Pair<PillAnchor, WhatsAppMention>> = ANCHOR_ELEMENT.findAll(html).mapNotNull { match ->
+/** The `<a>` elements of [html] that the core made of WhatsApp mentions. */
+private fun mentionAnchors(html: String): List<PillAnchor> = ANCHOR_ELEMENT.findAll(html).mapNotNull { match ->
     val attributes = match.groupValues[1]
     val jid = MENTION.find(attributes)?.let { decodeEntities(it.groupValues[1]) }?.takeIf { '@' in it }
         ?: return@mapNotNull null
@@ -581,7 +628,7 @@ private fun mentionAnchors(html: String): List<Pair<PillAnchor, WhatsAppMention>
     val text = decodeEntities(TAG.replace(match.groupValues[2], "")).trim()
     val name = text.removePrefix("@").trim().ifEmpty { jid.substringBefore('@') }
     val mention = WhatsAppMention(jid, name, isChat = MENTION_CHAT.containsMatchIn(attributes))
-    PillAnchor(match.range.first, match.range.last + 1, href, PillLink.WhatsApp(mention), text, written = false) to mention
+    PillAnchor(match.range.first, match.range.last + 1, href, PillLink.WhatsApp(mention), text, written = false)
 }.toList()
 
 private fun idOf(link: MatrixLink) = when (link) {
@@ -601,6 +648,7 @@ private fun renderHtml(
     anchors: List<PillAnchor>,
     pills: List<Pill?>,
     styles: LinkStyles,
+    pictured: Boolean,
     listener: LinkInteractionListener,
     open: (PillLink, String?) -> Unit,
 ): AnnotatedString {
@@ -618,8 +666,9 @@ private fun renderHtml(
         marked.append(html, at, anchor.start)
             .append("<annotation ").append(PILL_KEY).append("=\"").append(index).append("\">")
         if (pill != null) {
-            marked.append(PILL_GAP).append(PICTURE_TEXT).append(PILL_GAP)
-                .append(escapeHtml(pill.label)).append(PILL_GAP)
+            marked.append(PILL_GAP)
+            if (pictured) marked.append(PICTURE_TEXT).append(PILL_GAP)
+            marked.append(escapeHtml(pill.label)).append(PILL_GAP)
         } else {
             marked.append(escapeHtml(writtenId.orEmpty()))
         }
@@ -640,7 +689,7 @@ private fun renderHtml(
         }
         builder.addLink(LinkAnnotation.Clickable(PILL_TAG, styles.pill) { open(pill.link, anchor.href) }, range.start, range.end)
         builder.addStringAnnotation(LINK_ADDRESS, anchor.href.orEmpty(), range.start, range.end)
-        val picture = formatted.text.indexOf(PICTURE_TEXT, range.start)
+        val picture = if (pictured) formatted.text.indexOf(PICTURE_TEXT, range.start) else -1
         if (picture >= 0 && picture < range.end) {
             builder.addStringAnnotation(INLINE_CONTENT_TAG, pillContentId(index), picture, picture + PICTURE_TEXT.length)
         }
@@ -658,16 +707,16 @@ private fun renderHtml(
 }
 
 /**
- * Plain text with clickable links. With [pillify] (a Matrix chat), matrix.to links show as
- * [pills] (the person, room or message they point at), and written-out IDs are clickable too
- * (pills once found).
+ * Plain text with clickable links, those to people, chats and messages as [pills]. [pictured]:
+ * with their pictures. [writtenIds]: Matrix IDs written out are clickable too (pills once found).
  */
 private fun linkify(
     text: String,
     tokens: List<Token>,
     pills: List<Pill?>,
     styles: LinkStyles,
-    pillify: Boolean,
+    pictured: Boolean,
+    writtenIds: Boolean,
     open: (PillLink, String?) -> Unit,
 ): AnnotatedString = buildAnnotatedString {
     var at = 0
@@ -682,19 +731,20 @@ private fun linkify(
                 val index = pillIndex - 1
                 withLink(LinkAnnotation.Clickable(PILL_TAG, styles.pill) { open(pill.link, token.url) }) {
                     append(PILL_GAP)
-                    appendInlineContent(pillContentId(index), PICTURE_TEXT)
-                    append(PILL_GAP)
+                    if (pictured) {
+                        appendInlineContent(pillContentId(index), PICTURE_TEXT)
+                        append(PILL_GAP)
+                    }
                     append(pill.label)
                     append(PILL_GAP)
                 }
             }
-            link != null && pillify -> withLink(LinkAnnotation.Clickable("matrix", styles.id) { open(PillLink.Matrix(link), token.url) }) {
-                append(token.raw)
-            }
+            link != null && token.url == null && writtenIds ->
+                withLink(LinkAnnotation.Clickable("matrix", styles.id) { open(link, null) }) { append(token.raw) }
             token.url != null -> withLink(LinkAnnotation.Url(token.url, styles.web)) { append(token.raw) }
             else -> append(token.raw)
         }
-        if (pill != null || (link != null && pillify)) {
+        if (pill != null || (link != null && token.url == null && writtenIds)) {
             addStringAnnotation(LINK_ADDRESS, token.url ?: matrixToLink(token.raw), from, length)
         }
         at = token.end

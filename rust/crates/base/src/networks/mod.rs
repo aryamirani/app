@@ -154,7 +154,7 @@ pub trait Network: Send + Sync {
             username: None,
             role: None,
             level: None,
-            is_blocked: false,
+            is_blocked: None,
             business: None,
             is_contact: false,
         })

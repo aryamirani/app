@@ -1,5 +1,6 @@
 package chat.estuary.ui.timeline
 
+import chat.estuary.ui.common.ListColumn
 import chat.estuary.ui.common.PickDateTime
 import chat.estuary.platform.localDayTimeText
 import chat.estuary.platform.epochMillis
@@ -12,7 +13,6 @@ import chat.estuary.ui.common.AppPopup
 import androidx.compose.foundation.layout.size
 import androidx.compose.material.icons.filled.ArrowDropDown
 import androidx.compose.material.icons.filled.Check
-import androidx.compose.foundation.lazy.LazyColumn
 import androidx.compose.foundation.lazy.items
 import androidx.compose.material3.ExperimentalMaterial3Api
 import androidx.compose.ui.text.style.TextOverflow
@@ -271,7 +271,7 @@ private fun PollVotesSheet(question: String, answers: List<PollAnswer>, onDismis
     val openPerson = LocalOpenPerson.current
     val colors = MaterialTheme.colorScheme
     AppPopup(onDismissRequest = onDismiss) {
-        LazyColumn(Modifier.fillMaxWidth().padding(bottom = 24.dp)) {
+        ListColumn(Modifier.fillMaxWidth().padding(bottom = 24.dp)) {
             item(key = "question") {
                 Text(
                     question,

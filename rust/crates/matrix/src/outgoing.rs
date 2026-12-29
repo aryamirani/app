@@ -156,7 +156,7 @@ async fn reference(room: &Room, mention: &Mention) -> Option<Reference> {
 
 /// A link to the room `room_id` (seen from `room`'s account): by its alias if it has one, else
 /// by ID with servers that can find it (the user's own when none are known).
-async fn room_link(room: &Room, room_id: &RoomId) -> String {
+pub(super) async fn room_link(room: &Room, room_id: &RoomId) -> String {
     let client = room.client();
     if let Some(target) = client.get_room(room_id) {
         if let Some(alias) = target.canonical_alias() {

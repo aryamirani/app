@@ -49,7 +49,9 @@ import chat.estuary.core.CoreException
 import chat.estuary.core.EmailColors
 import chat.estuary.core.EmailOriginal
 import chat.estuary.core.userMessage
+import chat.estuary.links.DeepLinks
 import chat.estuary.resources.*
+import chat.estuary.ui.timeline.pillLinkOf
 import chat.estuary.ui.timeline.percentDecode
 import org.jetbrains.compose.resources.painterResource
 import org.jetbrains.compose.resources.stringResource
@@ -175,19 +177,24 @@ private fun PicturesBar(loading: Boolean, onLoad: () -> Unit) {
 }
 
 /**
- * Opens the links in [chat]. In a mail chat, tapping an address starts a mail from that chat's own
- * mailbox; elsewhere it's for the system's mail app, as other links are for whatever opens them.
+ * How links in [chat] open: `mailto:` links of a mail start a new one from the same mailbox (in
+ * other chats they're for the system's mail app); links to other chats note which account they were
+ * sent to ([DeepLinks.cameFrom]), which may decide who opens them.
  */
 @Composable
-fun mailLinksOf(chat: ChatRef): UriHandler {
+fun chatLinksOf(chat: ChatRef): UriHandler {
     val app = LocalApp.current
     val outer = LocalUriHandler.current
     return remember(chat, outer) {
-        if (chat.network != NetworkKind.EMAIL) return@remember outer
         object : UriHandler {
             override fun openUri(uri: String) {
-                val mail = mailLink(uri) ?: return outer.openUri(uri)
-                app.requestNewMail(NewMailRequest(chat.accountId, EmailPerson(mail.address), mail.subject))
+                val mail = if (chat.network == NetworkKind.EMAIL) mailLink(uri) else null
+                if (mail != null) {
+                    app.requestNewMail(NewMailRequest(chat.accountId, EmailPerson(mail.address), mail.subject))
+                    return
+                }
+                if (pillLinkOf(uri) != null) DeepLinks.cameFrom(uri, chat.accountId)
+                outer.openUri(uri)
             }
         }
     }

@@ -1,5 +1,6 @@
 package chat.estuary.ui.settings
 
+import chat.estuary.ui.common.ScrollColumn
 import chat.estuary.ui.common.lastOwnProfile
 import chat.estuary.ui.common.ownProfile
 import chat.estuary.app.LocalApp
@@ -32,9 +33,7 @@ import androidx.compose.foundation.layout.height
 import androidx.compose.foundation.layout.padding
 import androidx.compose.foundation.layout.size
 import androidx.compose.foundation.layout.width
-import androidx.compose.foundation.rememberScrollState
 import androidx.compose.foundation.shape.CircleShape
-import androidx.compose.foundation.verticalScroll
 import androidx.compose.material.icons.Icons
 import androidx.compose.material.icons.automirrored.filled.ArrowBack
 import androidx.compose.material.icons.automirrored.filled.ExitToApp
@@ -85,6 +84,7 @@ import chat.estuary.core.CoreHolder
 import chat.estuary.core.CoreState
 import chat.estuary.core.NetworkKind
 import chat.estuary.core.features
+import chat.estuary.core.isAtMicrosoft
 import chat.estuary.core.userMessage
 import chat.estuary.ui.common.InitialsAvatar
 import chat.estuary.ui.common.LocalAccountLooks
@@ -241,13 +241,10 @@ fun SettingsScreen(
             SettingsResults(remember(index, query) { findSettings(index, query) }, padding, ::open)
             return@Scaffold
         }
-        Column(
+        ScrollColumn(
             verticalArrangement = Arrangement.spacedBy(8.dp),
-            modifier = Modifier
-                .fillMaxSize()
-                .padding(padding)
-                .verticalScroll(rememberScrollState())
-                .padding(horizontal = 16.dp, vertical = 8.dp),
+            modifier = Modifier.fillMaxSize().padding(padding),
+            inside = Modifier.padding(horizontal = 16.dp, vertical = 8.dp),
         ) {
             SectionTitle(stringResource(Res.string.settings_accounts))
             SettingsCard {
@@ -601,7 +598,12 @@ private fun AccountRow(
                         TextButton(onClick = onSignInAgain) {
                             Icon(Icons.Default.Refresh, contentDescription = null, modifier = Modifier.size(18.dp))
                             Spacer(Modifier.width(6.dp))
-                            Text(stringResource(if (account.network == NetworkKind.EMAIL) Res.string.email_new_password else Res.string.settings_relink))
+                            val again = when {
+                                account.isAtMicrosoft -> Res.string.email_change_title
+                                account.network == NetworkKind.EMAIL -> Res.string.email_new_password
+                                else -> Res.string.settings_relink
+                            }
+                            Text(stringResource(again))
                         }
                     }
                     if (signingOut) {

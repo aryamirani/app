@@ -1,5 +1,6 @@
 package chat.estuary.ui.matrix
 
+import chat.estuary.ui.common.ListColumn
 import androidx.compose.runtime.getValue
 import androidx.compose.runtime.setValue
 import chat.estuary.app.LocalApp
@@ -15,7 +16,6 @@ import androidx.compose.foundation.layout.heightIn
 import androidx.compose.foundation.layout.padding
 import androidx.compose.foundation.layout.size
 import androidx.compose.foundation.layout.width
-import androidx.compose.foundation.lazy.LazyColumn
 import androidx.compose.foundation.lazy.items
 import androidx.compose.foundation.shape.RoundedCornerShape
 import androidx.compose.material3.Checkbox
@@ -103,7 +103,7 @@ fun LeaveSpaceDialog(space: ChatRef, name: String, onDismiss: () -> Unit, onLeft
                                 color = MaterialTheme.colorScheme.onSurfaceVariant,
                                 modifier = Modifier.padding(vertical = 4.dp),
                             )
-                            LazyColumn(Modifier.heightIn(max = 320.dp)) {
+                            ListColumn(Modifier.heightIn(max = 320.dp)) {
                                 items(list, key = { it.chat.id }) { room ->
                                     val selected = room.chat.id in chosen
                                     RoomRow(room, selected, enabled = !busy) {

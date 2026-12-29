@@ -1,5 +1,6 @@
 package chat.estuary.ui.timeline
 
+import chat.estuary.ui.common.ListColumn
 import chat.estuary.app.LocalApp
 import chat.estuary.platform.Platform
 import chat.estuary.prefs.LinksShown
@@ -24,7 +25,6 @@ import androidx.compose.foundation.layout.padding
 import androidx.compose.foundation.layout.size
 import androidx.compose.foundation.layout.width
 import androidx.compose.foundation.layout.widthIn
-import androidx.compose.foundation.lazy.LazyColumn
 import androidx.compose.foundation.lazy.items
 import androidx.compose.foundation.rememberScrollState
 import androidx.compose.foundation.verticalScroll
@@ -296,7 +296,7 @@ fun EventsScreen(onBack: () -> Unit, onOpen: (ChatEvent) -> Unit) {
             list.isEmpty() -> Box(Modifier.fillMaxSize().padding(padding).padding(32.dp), contentAlignment = Alignment.Center) {
                 Text(error ?: stringResource(Res.string.events_none), color = MaterialTheme.colorScheme.onSurfaceVariant)
             }
-            else -> LazyColumn(Modifier.fillMaxSize().padding(padding)) {
+            else -> ListColumn(Modifier.fillMaxSize().padding(padding)) {
                 items(list, key = { "${it.chat.accountId}:${it.chat.id}:${it.eventId}" }) { item ->
                     ListItem(
                         supportingContent = {

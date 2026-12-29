@@ -320,8 +320,8 @@ mod tests {
         assert_eq!(registered("http://[::1]:9/cb"), "http://[::1]/cb");
         // Everything else as given.
         assert_eq!(
-            registered("surf.devs.estuary:/oauth/callback"),
-            "surf.devs.estuary:/oauth/callback"
+            registered("chat.estuary:/oauth/callback"),
+            "chat.estuary:/oauth/callback"
         );
         assert_eq!(
             registered("https://127.0.0.1:8443/cb"),

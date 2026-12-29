@@ -96,7 +96,7 @@ object ClaudeDesktopBundle {
         }
     }
 
-    private const val HOMEPAGE = "https://estuary.devs.surf"
+    private const val HOMEPAGE = "https://estuary.chat"
     private const val SCRIPT_PATH = "server/index.js"
     private const val ICON_PATH = "icon.png"
     private val SEMVER = Regex("""\d+\.\d+\.\d+([-+].*)?""")

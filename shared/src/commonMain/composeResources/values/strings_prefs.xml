@@ -118,6 +118,24 @@
     <string name="prefs_links_shown_all">All links</string>
     <string name="prefs_links_shown_web">Only web links</string>
     <string name="prefs_links_shown_none">None</string>
+    <string name="prefs_chat_links">Links to people and chats</string>
+    <string name="prefs_chat_links_summary">How Matrix and WhatsApp links show in messages</string>
+    <string name="prefs_chat_links_picture">Name and picture</string>
+    <string name="prefs_chat_links_name">Name</string>
+    <string name="prefs_chat_links_address">The link itself</string>
+    <string name="prefs_link_other_chats">Link to any of your chats with #</string>
+    <string name="prefs_link_other_chats_summary">Typing # and a name also finds Matrix rooms and WhatsApp groups of your other accounts, and adds a link to the one you pick</string>
+    <!-- Which account opens Matrix (or WhatsApp) links, by where they are; only with several accounts. -->
+    <string name="prefs_link_accounts_matrix">Open Matrix links with</string>
+    <string name="prefs_link_accounts_whatsapp">Open WhatsApp links with</string>
+    <string name="prefs_link_accounts_ask">Ask each time</string>
+    <plurals name="prefs_link_accounts_chosen">
+        <item quantity="one">Chosen for links from %1$d place</item>
+        <item quantity="other">Chosen for links from %1$d places</item>
+    </plurals>
+    <string name="prefs_link_accounts_from">Which account opens the links found in the chats of:</string>
+    <string name="prefs_link_accounts_apps">Other apps</string>
+    <string name="prefs_link_accounts_apps_summary">And links outside your chats</string>
     <string name="prefs_links_in_app">Open links in the app</string>
     <string name="prefs_links_in_app_summary">Web links open in a tab inside the app instead of your browser app</string>
     <string name="prefs_link_previews">Send link previews</string>

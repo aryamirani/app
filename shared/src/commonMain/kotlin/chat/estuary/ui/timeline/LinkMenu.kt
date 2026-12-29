@@ -36,6 +36,8 @@ import androidx.compose.ui.text.style.TextOverflow
 import androidx.compose.ui.unit.dp
 import chat.estuary.app.AppServices
 import chat.estuary.app.LocalApp
+import chat.estuary.core.CoreState
+import chat.estuary.core.NetworkKind
 import chat.estuary.links.DeepLinks
 import chat.estuary.links.WhatsAppLink
 import chat.estuary.links.isWhatsAppHost
@@ -169,6 +171,13 @@ internal fun LinkMenu(url: String, onOpen: () -> Unit, onDismiss: () -> Unit) {
     val kind = linkKind(url)
     val web = isWebAddress(url)
     val linksInApp = app.prefs.current.linksInApp
+    val from = LocalBubbleExtras.current?.chat?.accountId
+    val network = when (kind) {
+        LinkKind.Matrix -> NetworkKind.MATRIX
+        is LinkKind.WhatsApp -> NetworkKind.WHATS_APP
+        else -> null
+    }
+    val accounts = (app.core.state.value as? CoreState.Running)?.accounts.orEmpty()
 
     @Composable
     fun Row(label: StringResource, icon: @Composable () -> Unit, action: () -> Unit) = ListItem(
@@ -202,7 +211,7 @@ internal fun LinkMenu(url: String, onOpen: () -> Unit, onDismiss: () -> Unit) {
             )
             when (kind) {
                 LinkKind.Matrix -> Row(Res.string.link_open_estuary, estuary, onOpen)
-                is LinkKind.WhatsApp -> Row(Res.string.link_open_estuary, estuary) { openInEstuary(app, url) }
+                is LinkKind.WhatsApp -> Row(Res.string.link_open_estuary, estuary) { openInEstuary(app, url, from) }
                 // In a tab of the app, unless the user's links go to the browser anyway.
                 LinkKind.Web -> if (linksInApp && !platform.mouseAndKeyboard) Row(Res.string.link_open, outside, onOpen)
                 is LinkKind.Email -> Row(Res.string.link_write_email, { Icon(Icons.Default.Email, null) }) {
@@ -210,6 +219,10 @@ internal fun LinkMenu(url: String, onOpen: () -> Unit, onDismiss: () -> Unit) {
                 }
                 is LinkKind.Phone -> Row(Res.string.link_call, { Icon(Icons.Default.Call, null) }) { platform.dial(kind.number) }
                 LinkKind.Other -> Row(Res.string.link_open, outside, onOpen)
+            }
+            // One of several accounts, also when the user has chosen who always opens such links.
+            if (network != null && accounts.count { it.network == network } > 1) {
+                Row(Res.string.link_open_with, estuary) { openInEstuary(app, url, from, ask = true) }
             }
             if (web) Row(Res.string.link_open_browser, outside) { platform.openInBrowser(url) }
             when (kind) {
@@ -226,7 +239,11 @@ internal fun LinkMenu(url: String, onOpen: () -> Unit, onDismiss: () -> Unit) {
     }
 }
 
-/** Opens a WhatsApp link here, also when tapping one goes to the browser (Settings › Links). */
-private fun openInEstuary(app: AppServices, url: String) {
-    if (!DeepLinks.handle(app, url)) app.platform.openInBrowser(url)
+/**
+ * Opens a link found in a chat of account [from] here, also when tapping WhatsApp's goes to the
+ * browser (Settings › Links). [ask]: with an account the user picks.
+ */
+private fun openInEstuary(app: AppServices, url: String, from: String?, ask: Boolean = false) {
+    if (from != null) DeepLinks.cameFrom(url, from)
+    if (!DeepLinks.handle(app, url, ask)) app.platform.openInBrowser(url)
 }

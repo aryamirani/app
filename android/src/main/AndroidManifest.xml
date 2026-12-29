@@ -106,7 +106,7 @@
                 <category android:name="android.intent.category.DEFAULT" />
                 <category android:name="android.intent.category.BROWSABLE" />
 
-                <data android:scheme="surf.devs.estuary" />
+                <data android:scheme="chat.estuary" />
             </intent-filter>
             <!-- Links Estuary opens (links/DeepLinks.kt): Matrix URIs, estuary:// and WhatsApp's own
                  scheme (Android lets the user pick when WhatsApp is installed too). -->

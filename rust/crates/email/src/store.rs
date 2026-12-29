@@ -180,6 +180,16 @@ const MIGRATIONS: &[&str] = &[
     DELETE FROM threads;
     DELETE FROM folders;
 ",
+    r"
+    -- Where a mail server names mails by long ids instead of numbers (Microsoft's), the number each
+    -- goes by in `placements`. The id stays the same wherever the mail is moved.
+    CREATE TABLE remote_ids (
+        number INTEGER PRIMARY KEY AUTOINCREMENT,
+        id TEXT NOT NULL UNIQUE
+    );
+    -- Such a server's word for where reading the folder goes on.
+    ALTER TABLE folders ADD COLUMN cursor TEXT;
+",
 ];
 
 /// Mails that answer without saying which mail join a thread of the same subject this long.
@@ -251,9 +261,11 @@ pub(crate) struct FolderState {
     pub(crate) name: String,
     pub(crate) uid_validity: Option<u32>,
     pub(crate) uid_next: u32,
+    /// With a cursor: when the newest mail seen there came, in milliseconds.
     pub(crate) modseq: Option<u64>,
     pub(crate) mails: u32,
     pub(crate) since_ms: Option<i64>,
+    pub(crate) cursor: Option<String>,
 }
 
 #[derive(Debug, Clone, Copy, Default, PartialEq, Eq)]
@@ -526,7 +538,8 @@ pub(crate) fn own_folders_of(conn: &Connection, thread: &str) -> rusqlite::Resul
 
 pub(crate) fn folder(conn: &Connection, role: Role) -> rusqlite::Result<Option<FolderState>> {
     conn.query_row(
-        "SELECT name, uid_validity, uid_next, modseq, mails, since_ms FROM folders WHERE role = ?1",
+        "SELECT name, uid_validity, uid_next, modseq, mails, since_ms, cursor FROM folders
+         WHERE role = ?1",
         [role],
         |row| {
             Ok(FolderState {
@@ -538,6 +551,7 @@ pub(crate) fn folder(conn: &Connection, role: Role) -> rusqlite::Result<Option<F
                     .and_then(|m| u64::try_from(m).ok()),
                 mails: row.get(4)?,
                 since_ms: row.get(5)?,
+                cursor: row.get(6)?,
             })
         },
     )
@@ -551,7 +565,7 @@ pub(crate) fn save_folder(
 ) -> rusqlite::Result<()> {
     conn.execute(
         "UPDATE folders SET uid_validity = ?2, uid_next = ?3, modseq = ?4, mails = ?5,
-             since_ms = ?6 WHERE role = ?1",
+             since_ms = ?6, cursor = ?7 WHERE role = ?1",
         params![
             role,
             state.uid_validity,
@@ -559,7 +573,102 @@ pub(crate) fn save_folder(
             state.modseq.and_then(|m| i64::try_from(m).ok()),
             state.mails,
             state.since_ms,
+            state.cursor,
         ],
+    )
+    .map(drop)
+}
+
+/// The number the mail `id` goes by here, a new one if it has none yet.
+pub(crate) fn number_of(conn: &Connection, id: &str) -> rusqlite::Result<u32> {
+    if let Some(number) = known_number(conn, id)? {
+        return Ok(number);
+    }
+    conn.prepare_cached("INSERT INTO remote_ids (id) VALUES (?1) RETURNING number")?
+        .query_row([id], |row| row.get(0))
+}
+
+pub(crate) fn known_number(conn: &Connection, id: &str) -> rusqlite::Result<Option<u32>> {
+    conn.prepare_cached("SELECT number FROM remote_ids WHERE id = ?1")?
+        .query_row([id], |row| row.get(0))
+        .optional()
+}
+
+/// The server's id for the mail that goes by `number` here.
+pub(crate) fn remote_id(conn: &Connection, number: u32) -> rusqlite::Result<Option<String>> {
+    conn.prepare_cached("SELECT id FROM remote_ids WHERE number = ?1")?
+        .query_row([number], |row| row.get(0))
+        .optional()
+}
+
+/// The server's ids for a mail: one for each copy of it.
+pub(crate) fn remote_ids_of(conn: &Connection, message: i64) -> rusqlite::Result<Vec<String>> {
+    conn.prepare_cached(
+        "SELECT DISTINCT r.id FROM placements p JOIN remote_ids r ON r.number = p.uid
+         WHERE p.message = ?1 ORDER BY r.number",
+    )?
+    .query_map([message], |row| row.get(0))?
+    .collect()
+}
+
+/// Forgets the numbers of mails that are nowhere any more.
+pub(crate) fn forget_remote_ids(conn: &Connection) -> rusqlite::Result<()> {
+    conn.execute(
+        "DELETE FROM remote_ids WHERE number NOT IN (SELECT uid FROM placements)",
+        [],
+    )
+    .map(drop)
+}
+
+/// Where reading a folder goes on, and when the newest mail seen there came.
+pub(crate) fn save_cursor(
+    conn: &Connection,
+    role: Role,
+    cursor: &str,
+    newest_ms: Option<i64>,
+) -> rusqlite::Result<()> {
+    conn.execute(
+        "UPDATE folders SET cursor = ?2, modseq = ?3 WHERE role = ?1",
+        params![role, cursor, newest_ms],
+    )
+    .map(drop)
+}
+
+/// The server's flags of a mail in folder `role`, if it's known to be there.
+pub(crate) fn flags(conn: &Connection, role: Role, uid: u32) -> rusqlite::Result<Option<Flags>> {
+    conn.prepare_cached("SELECT is_seen, is_flagged FROM placements WHERE role = ?1 AND uid = ?2")?
+        .query_row(params![role, uid], |row| {
+            Ok(Flags {
+                seen: row.get(0)?,
+                flagged: row.get(1)?,
+            })
+        })
+        .optional()
+}
+
+/// The mails in folder `role` from `since_ms` on, by when they were written.
+pub(crate) fn uids_since(
+    conn: &Connection,
+    role: Role,
+    since_ms: i64,
+) -> rusqlite::Result<Vec<u32>> {
+    conn.prepare_cached(
+        "SELECT p.uid FROM placements p JOIN messages m ON m.id = p.message
+         WHERE p.role = ?1 AND m.timestamp_ms >= ?2",
+    )?
+    .query_map(params![role, since_ms], |row| row.get(0))?
+    .collect()
+}
+
+/// The server moved a mail to another folder, where it goes by `now`.
+pub(crate) fn move_place(
+    conn: &Connection,
+    from: (Role, u32),
+    to: (Role, u32),
+) -> rusqlite::Result<()> {
+    conn.execute(
+        "UPDATE OR REPLACE placements SET role = ?3, uid = ?4 WHERE role = ?1 AND uid = ?2",
+        params![from.0, from.1, to.0, to.1],
     )
     .map(drop)
 }

@@ -1164,15 +1164,21 @@ pub(crate) fn parse_username(input: &str) -> Option<(String, Option<String>)> {
 /// Parses what the user typed to start a chat: a phone number in international format (any
 /// punctuation), or a `wa.me/<number>` link. Returns the digits.
 pub(crate) fn parse_phone_number(input: &str) -> Option<String> {
+    typed_number(input).map(|(digits, _)| digits).and_then(international)
+}
+
+/// The digits of a typed number or a `wa.me/<number>` link, and whether it says that it starts
+/// with a country code (`+`, `00`, or a link, which always does).
+fn typed_number(input: &str) -> Option<(String, bool)> {
     let input = input.trim();
     let number = input
         .strip_prefix("https://")
         .or_else(|| input.strip_prefix("http://"))
         .unwrap_or(input);
-    let number = number
+    let linked = number
         .strip_prefix("wa.me/")
-        .or_else(|| number.strip_prefix("api.whatsapp.com/send?phone="))
-        .unwrap_or(number);
+        .or_else(|| number.strip_prefix("api.whatsapp.com/send?phone="));
+    let number = linked.unwrap_or(number);
     let number = number.split(['?', '&', '/']).next().unwrap_or(number);
     if number
         .chars()
@@ -1181,11 +1187,59 @@ pub(crate) fn parse_phone_number(input: &str) -> Option<String> {
         return None;
     }
     let digits: String = number.chars().filter(char::is_ascii_digit).collect();
-    // E.164: up to 15 digits; country codes never start with 0.
-    (7..=15)
-        .contains(&digits.len())
-        .then_some(digits)
-        .filter(|d| !d.starts_with('0'))
+    if linked.is_some() || number.contains('+') {
+        return Some((digits, true));
+    }
+    match digits.strip_prefix("00") {
+        Some(rest) => Some((rest.to_owned(), true)),
+        None => Some((digits, false)),
+    }
+}
+
+/// `digits`, if they can be a number with its country code. E.164: up to 15 digits; country
+/// codes never start with 0.
+fn international(digits: String) -> Option<String> {
+    ((7..=15).contains(&digits.len()) && !digits.starts_with('0')).then_some(digits)
+}
+
+/// The numbers (digits, with the country code) `input` may mean, likeliest first. As in
+/// WhatsApp's app, one typed without its country code is in the user's own country, which their
+/// number `own` tells; it's taken as it is only if it can't be that.
+pub(crate) fn numbers_meant(input: &str, own: Option<&str>) -> Vec<String> {
+    let Some((digits, has_code)) = typed_number(input) else {
+        return Vec::new();
+    };
+    let Some(own) = own.filter(|_| !has_code) else {
+        return international(digits).into_iter().collect();
+    };
+    let code = calling_code(own);
+    let national = digits.trim_start_matches('0');
+    // The shortest numbers within a country have six digits.
+    let local = (national.len() >= 6).then(|| international(format!("{code}{national}"))).flatten();
+    if digits.starts_with(code) && digits.len() == own.len() {
+        // Written in full, but for the plus.
+        return international(digits).into_iter().chain(local).collect();
+    }
+    let as_typed = (national.len() != own.len() - code.len()).then(|| international(digits.clone())).flatten();
+    local.into_iter().chain(as_typed).collect()
+}
+
+/// The country calling code that `number` (digits, in full) starts with: ITU-T E.164's codes of
+/// one and two digits; all others have three.
+fn calling_code(number: &str) -> &str {
+    const TWO: [&str; 44] = [
+        "20", "27", "30", "31", "32", "33", "34", "36", "39", "40", "41", "43", "44", "45", "46",
+        "47", "48", "49", "51", "52", "53", "54", "55", "56", "57", "58", "60", "61", "62", "63",
+        "64", "65", "66", "81", "82", "84", "86", "90", "91", "92", "93", "94", "95", "98",
+    ];
+    let length = if number.starts_with(['1', '7']) {
+        1
+    } else if TWO.iter().any(|code| number.starts_with(code)) {
+        2
+    } else {
+        3
+    };
+    number.get(..length).unwrap_or(number)
 }
 
 #[cfg(test)]
@@ -1227,6 +1281,33 @@ mod tests {
         assert_eq!(parse_phone_number("0151 1234567"), None);
         assert_eq!(parse_phone_number("12345"), None);
         assert_eq!(parse_phone_number("@alice:matrix.org"), None);
+        assert_eq!(parse_phone_number("0049 151 1234567").as_deref(), Some("491511234567"));
+    }
+
+    #[test]
+    fn a_number_without_its_country_code_is_in_the_users_country() {
+        const INDIA: Option<&str> = Some("919800000001");
+        // Not Iran (+98).
+        assert_eq!(numbers_meant("98765 43210", INDIA), ["919876543210"]);
+        assert_eq!(numbers_meant("098765 43210", INDIA), ["919876543210"]);
+        // An Indian number that starts like the country code.
+        assert_eq!(numbers_meant("9123456789", INDIA), ["919123456789"]);
+        // In full, with and without the plus.
+        assert_eq!(numbers_meant("+91 98765 43210", INDIA), ["919876543210"]);
+        assert_eq!(numbers_meant("919876543210", INDIA)[0], "919876543210");
+        // Other countries'.
+        assert_eq!(numbers_meant("+49 151 1234567", INDIA), ["491511234567"]);
+        assert_eq!(numbers_meant("0049 151 1234567", INDIA), ["491511234567"]);
+        assert_eq!(numbers_meant("https://wa.me/491511234567", INDIA), ["491511234567"]);
+        assert_eq!(
+            numbers_meant("491511234567", INDIA),
+            ["91491511234567", "491511234567"],
+        );
+        assert_eq!(numbers_meant("0151 1234567", Some("4915100000001")), ["491511234567"]);
+        assert_eq!(numbers_meant("(555) 123-4567", Some("15550000001")), ["15551234567"]);
+        assert_eq!(numbers_meant("98765 43210", None), ["9876543210"]);
+        assert!(numbers_meant("12345", INDIA).is_empty());
+        assert!(numbers_meant("Alice", INDIA).is_empty());
     }
 
     #[test]

@@ -35,7 +35,7 @@ import java.net.URL
 /**
  * Push for Matrix: the homeserver asks a push gateway to wake the phone (with only room and event
  * ids), and the app then fetches the message itself and notifies as usual. Through Google's
- * Firebase (the default, via Estuary's gateway on estuary.devs.surf) or a UnifiedPush distributor
+ * Firebase (the default, via Estuary's gateway on estuary.chat) or a UnifiedPush distributor
  * the user installed (ntfy and others, via its own Matrix gateway). With push working and no
  * WhatsApp account, the always-on background connection isn't needed; WhatsApp has no push for
  * linked devices, so with a WhatsApp account it stays.
@@ -46,7 +46,7 @@ object Push {
     const val APP_UNIFIED_PUSH = "chat.estuary.up"
 
     /** Estuary's push gateway, which holds the Firebase key. */
-    private const val FIREBASE_GATEWAY = "https://estuary.devs.surf/_matrix/push/v1/notify"
+    private const val FIREBASE_GATEWAY = "https://estuary.chat/_matrix/push/v1/notify"
 
     /** UnifiedPush's public Matrix gateway, for distributors without one of their own. */
     private const val UNIFIED_PUSH_GATEWAY = "https://matrix.gateway.unifiedpush.org/_matrix/push/v1/notify"

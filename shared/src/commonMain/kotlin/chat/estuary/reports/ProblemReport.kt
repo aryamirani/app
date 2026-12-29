@@ -11,7 +11,7 @@ object ReportAddress {
     const val NEW_ISSUE = "https://github.com/estuary-chat/app/issues/new"
 
     /** Security problems, in private. */
-    const val EMAIL = "contact@sanyamseac.rf.gd"
+    const val EMAIL = "help@estuary.chat"
     const val MATRIX = "@sanyamseac:matrix.org"
 }
 

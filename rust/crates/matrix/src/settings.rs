@@ -208,7 +208,6 @@ pub(super) async fn details(
         restrict_forwarded: None,
         history_for_new_members: None,
         only_admins_share_link: None,
-        peer_username: None,
         has_own_avatar,
         has_left: false,
         answers_in_threads: false,
@@ -656,13 +655,6 @@ pub(super) async fn invite(room: &Room, users: Vec<String>) -> Result<(), CoreEr
             .map_err(failed("cannot invite"))?;
     }
     Ok(())
-}
-
-pub(super) fn invite_link(room: &Room) -> String {
-    let target = room
-        .canonical_alias()
-        .map_or_else(|| room.room_id().to_string(), |a| a.to_string());
-    format!("https://matrix.to/#/{target}")
 }
 
 pub(super) async fn block(client: &Client, user: &str, blocked: bool) -> Result<(), CoreError> {

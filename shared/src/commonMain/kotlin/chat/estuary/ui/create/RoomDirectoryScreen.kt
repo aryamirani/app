@@ -1,5 +1,10 @@
 package chat.estuary.ui.create
 
+import chat.estuary.ui.common.ListColumn
+import chat.estuary.ui.chatinfo.facts
+import chat.estuary.ui.chatinfo.RoomDetailsSheet
+import androidx.compose.runtime.setValue
+import androidx.compose.runtime.mutableStateOf
 import androidx.compose.runtime.getValue
 import androidx.compose.foundation.clickable
 import androidx.compose.foundation.layout.Box
@@ -13,7 +18,6 @@ import androidx.compose.foundation.layout.imePadding
 import androidx.compose.foundation.layout.padding
 import androidx.compose.foundation.layout.size
 import androidx.compose.foundation.layout.width
-import androidx.compose.foundation.lazy.LazyColumn
 import androidx.compose.foundation.lazy.items
 import androidx.compose.foundation.lazy.rememberLazyListState
 import androidx.compose.foundation.shape.RoundedCornerShape
@@ -216,6 +220,20 @@ fun RoomDirectoryScreen(
     }
     LaunchedEffect(viewModel) { viewModel.messages.collect { snackbar.showSnackbar(it) } }
     val account = accounts.firstOrNull { it.id == state.accountId } ?: accounts.firstOrNull()
+    // A room being looked at before joining.
+    var lookingAt by remember { mutableStateOf<DirectoryRoom?>(null) }
+    lookingAt?.let { room ->
+        val close = { lookingAt = null }
+        RoomDetailsSheet(
+            room.facts(account?.id.orEmpty()),
+            onJoin = {
+                close()
+                viewModel.join(room)
+            },
+            onOpen = close,
+            onDismiss = close,
+        )
+    }
 
     Scaffold(
         modifier = modifier,
@@ -263,9 +281,14 @@ fun RoomDirectoryScreen(
                 itemCount = state.rooms.size,
                 onLoadMore = viewModel::loadMore,
             )
-            LazyColumn(state = listState, contentPadding = PaddingValues(vertical = 8.dp), modifier = Modifier.fillMaxSize()) {
+            ListColumn(state = listState, contentPadding = PaddingValues(vertical = 8.dp), modifier = Modifier.fillMaxSize()) {
                 items(state.rooms, key = { it.id }) { room ->
-                    DirectoryRow(room, joining = room.id in state.joining, onJoin = { viewModel.join(room) })
+                    DirectoryRow(
+                        room,
+                        joining = room.id in state.joining,
+                        onOpen = { if (room.isJoined) viewModel.join(room) else lookingAt = room },
+                        onJoin = { viewModel.join(room) },
+                    )
                 }
                 item { // Unkeyed: a keyed footer would hold the scroll position as items load above it.
                     val error = state.error
@@ -293,7 +316,7 @@ fun RoomDirectoryScreen(
 }
 
 @Composable
-private fun DirectoryRow(room: DirectoryRoom, joining: Boolean, onJoin: () -> Unit) {
+private fun DirectoryRow(room: DirectoryRoom, joining: Boolean, onOpen: () -> Unit, onJoin: () -> Unit) {
     val name = room.name ?: room.alias ?: room.id
     Row(
         verticalAlignment = Alignment.CenterVertically,
@@ -301,7 +324,7 @@ private fun DirectoryRow(room: DirectoryRoom, joining: Boolean, onJoin: () -> Un
             .fillMaxWidth()
             .padding(horizontal = 8.dp)
             .clip(MaterialTheme.shapes.large)
-            .clickable(onClick = onJoin)
+            .clickable(onClick = onOpen)
             .padding(horizontal = 8.dp, vertical = 10.dp),
     ) {
         InitialsAvatar(name, room.id, size = 44.dp, shape = if (room.isSpace) RoundedCornerShape(percent = 28) else null)

@@ -123,8 +123,8 @@ class SpaceViewModel(private val holder: CoreHolder, private val spaceRef: ChatR
                 val all = children?.children.orEmpty()
                 SpaceUiState(
                     space = spaces.firstOrNull { it.space == spaceRef },
-                    chats = page?.chats,
-                    hasMore = page != null && page.chats.size.toUInt() < page.total,
+                    chats = page.chats,
+                    hasMore = page.chats.size.toUInt() < page.total,
                     subspaces = all.filter { it.isSpace },
                     notJoined = all.filter { !it.isSpace && it.membership != Membership.JOINED },
                     childrenLoading = children?.loading ?: true,

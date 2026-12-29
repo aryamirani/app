@@ -2495,6 +2495,69 @@ impl MessageStore {
         Ok(linked)
     }
 
+    /// Direct chats kept under a phone number whose person's LID is known too.
+    pub(crate) async fn numbered_chats(&self) -> Result<Vec<String>, CoreError> {
+        self.db
+            .call(|conn| {
+                conn.prepare_cached(
+                    "SELECT jid FROM chats
+                     WHERE is_group = 0 AND jid LIKE '%@s.whatsapp.net'
+                       AND EXISTS (SELECT 1 FROM identities i
+                                   WHERE i.id = chats.jid AND i.wire LIKE '%@lid')",
+                )?
+                .query_map([], |r| r.get(0))?
+                .collect()
+            })
+            .await
+    }
+
+    /// Moves the person kept under the phone number `wrong` to `right`, with their chat and all
+    /// that's in it; `wrong` is nobody's then. Returns whether they moved: not if `right` is
+    /// someone else.
+    pub(crate) async fn correct_number(&self, wrong: String, right: String) -> Result<bool, CoreError> {
+        let moved = self
+            .db
+            .call(move |conn| {
+                let tx = conn.transaction()?;
+                let owner: Option<String> = tx
+                    .query_row("SELECT id FROM identities WHERE wire = ?1", [&right], |r| r.get(0))
+                    .optional()?;
+                if owner.is_some_and(|owner| owner != wrong && owner != right) {
+                    return Ok(false);
+                }
+                // What a merge leaves to the chat that stays: here, it's one chat that moves.
+                for (table, column) in [
+                    ("chats", "jid"),
+                    ("contacts", "jid"),
+                    ("mutes", "chat"),
+                    ("pins", "chat"),
+                    ("edits", "chat"),
+                    ("scheduled_out", "chat"),
+                    ("reuploads", "chat"),
+                ] {
+                    tx.execute(
+                        &format!("UPDATE OR IGNORE {table} SET {column} = ?2 WHERE {column} = ?1"),
+                        params![wrong, right],
+                    )?;
+                }
+                merge_identity(&tx, &wrong, &right)?;
+                tx.execute("DELETE FROM identities WHERE wire = ?1", [&wrong])?;
+                tx.execute(
+                    "INSERT INTO identities (wire, id) VALUES (?1, ?1)
+                     ON CONFLICT (wire) DO UPDATE SET id = excluded.id",
+                    [&right],
+                )?;
+                refresh_phonebook_name(&tx, &right)?;
+                tx.commit()?;
+                Ok(true)
+            })
+            .await?;
+        if moved {
+            self.changed("");
+        }
+        Ok(moved)
+    }
+
     /// Identities that hold more than one LID, with their forms: several people merged into one
     /// (each person has one LID). 0.8.0 did that on group calls (see [`would_join_two_people`]).
     pub(crate) async fn merged_people(&self) -> Result<Vec<(String, Vec<String>)>, CoreError> {
@@ -5107,6 +5170,32 @@ mod tests {
         assert_eq!(store.since(PN, None, (0, 0)).await.unwrap().len(), 2);
         // Both forms now resolve to the same id.
         assert_eq!(store.resolve(vec![LID.into()]).await.unwrap(), PN);
+    }
+
+    #[tokio::test]
+    async fn a_chat_under_a_wrong_number_moves_to_the_right_one() {
+        const TYPED: &str = "5551234567@s.whatsapp.net";
+        let store = store("wrong-number").await;
+        // As 0.11.0 left it: the number as typed with the LID of the one meant, then that one.
+        let id = store.resolve(vec![TYPED.into(), LID.into()]).await.unwrap();
+        store.ensure_chat(&id, false).await.unwrap();
+        store.insert(message(&id, "a", 10, false), true).await.unwrap();
+        store.set_contact(&id, None, Some("Alice".into())).await.unwrap();
+        assert_eq!(store.resolve(vec![PN.into(), LID.into()]).await.unwrap(), TYPED);
+        assert_eq!(store.numbered_chats().await.unwrap(), [TYPED]);
+
+        assert!(store.correct_number(TYPED.into(), PN.into()).await.unwrap());
+        assert_eq!(store.numbered_chats().await.unwrap(), [PN]);
+        assert_eq!(store.resolve(vec![LID.into()]).await.unwrap(), PN);
+        assert_eq!(store.contact_name(PN).await.unwrap().as_deref(), Some("Alice"));
+        let moved = store.since(PN, None, (0, 0)).await.unwrap();
+        assert_eq!(moved.iter().map(|m| m.id.as_str()).collect::<Vec<_>>(), ["a"]);
+        assert!(store.chat(TYPED).await.unwrap().is_none());
+        // The number typed is someone else's, should they ever write.
+        assert_eq!(store.resolve(vec![TYPED.into()]).await.unwrap(), TYPED);
+        // Never onto somebody else.
+        store.resolve(vec!["1@lid".into(), "15550009999@s.whatsapp.net".into()]).await.unwrap();
+        assert!(!store.correct_number(PN.into(), "15550009999@s.whatsapp.net".into()).await.unwrap());
     }
 
     const PN_A: &str = "15550000001@s.whatsapp.net";

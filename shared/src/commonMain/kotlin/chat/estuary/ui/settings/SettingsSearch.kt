@@ -1,5 +1,6 @@
 package chat.estuary.ui.settings
 
+import chat.estuary.ui.common.ListColumn
 import androidx.compose.animation.core.Animatable
 import androidx.compose.animation.core.tween
 import androidx.compose.foundation.clickable
@@ -7,7 +8,6 @@ import androidx.compose.foundation.gestures.scrollBy
 import androidx.compose.foundation.layout.PaddingValues
 import androidx.compose.foundation.layout.fillMaxSize
 import androidx.compose.foundation.layout.padding
-import androidx.compose.foundation.lazy.LazyColumn
 import androidx.compose.foundation.lazy.LazyListState
 import androidx.compose.foundation.lazy.items
 import androidx.compose.foundation.relocation.BringIntoViewRequester
@@ -107,7 +107,8 @@ private fun rows(section: PreferenceSection, prefs: AppPrefs) = when (section) {
         Res.string.prefs_whatsapp_ring_with_app.takeIf { prefs.whatsAppCallsInEstuary },
     )
     PreferenceSection.Links -> listOf(
-        Res.string.prefs_links_shown, Res.string.prefs_links_in_app, Res.string.prefs_link_previews, Res.string.prefs_whatsapp_links_browser,
+        Res.string.prefs_links_shown, Res.string.prefs_chat_links, Res.string.prefs_link_other_chats,
+        Res.string.prefs_links_in_app, Res.string.prefs_link_previews, Res.string.prefs_whatsapp_links_browser,
     )
     PreferenceSection.WhatsApp -> listOf(
         Res.string.prefs_whatsapp_status, Res.string.prefs_whatsapp_channels, Res.string.prefs_whatsapp_sync_deletes,
@@ -207,6 +208,7 @@ suspend fun settingsIndex(
             val place = SettingPlace(section = section)
             page(getString(Res.string.preferences_title), place, listOf(section.title))
             page(getString(section.title), place, rows(section, prefs) + platform.searchable(section, prefs))
+            if (section == PreferenceSection.Links) page(getString(section.title), place, linkNetworks(accounts).map(::linkAccountsTitle))
             if (section == PreferenceSection.Privacy && contacts) page(getString(section.title), place, listOf(Res.string.settings_phone_contacts))
         }
         val data = getString(Res.string.settings_section_data)
@@ -234,7 +236,7 @@ internal fun SettingsResults(found: List<FoundSetting>, padding: PaddingValues, 
         )
         return
     }
-    LazyColumn(Modifier.fillMaxSize(), contentPadding = padding) {
+    ListColumn(Modifier.fillMaxSize(), contentPadding = padding) {
         items(found) { setting ->
             ListItem(
                 supportingContent = { Text(setting.path) },

@@ -8,7 +8,7 @@ use std::collections::{HashMap, HashSet};
 
 use async_trait::async_trait;
 use estuary_base::{
-    api::types::{ChatSummary, Membership, SpaceChild, SpaceChildren},
+    api::types::{ChatSummary, Membership, RoomAccess, SpaceChild, SpaceChildren},
     error::CoreError,
     networks::{NetworkSpace, NetworkSpaceView},
     util::watch_stream,
@@ -139,6 +139,8 @@ fn children(
                 is_space: inner.is_some(),
                 children_count: inner.map_or(0, |inner| chats_in(inner, folders).len() as u64),
                 membership: Membership::Joined,
+                alias: None,
+                access: RoomAccess::Open,
             })
         })
         .collect()

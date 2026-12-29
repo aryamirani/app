@@ -13,7 +13,7 @@ the Android and desktop apps, over a Rust core that does the networking and stor
 
 ## Status
 
-Version 0.11.0 (version code 23), package `chat.estuary`. It runs on:
+Version 0.11.1 (version code 24), package `chat.estuary`. It runs on:
 
 - arm64 phones and tablets with Android 12 or later;
 - Windows 10 and 11, x64 and ARM64;
@@ -26,8 +26,10 @@ The release notes of each version since 0.3.0 are in [changelog/](changelog/).
 - Matrix accounts need a homeserver with native sliding sync (MSC4186), which current Synapse and
   matrix.org have. Sign-in rejects servers that don't.
 - WhatsApp support is an unofficial client, and WhatsApp may restrict accounts that use one.
-- Email needs a provider that lets apps sign in with a password. Gmail, iCloud, Yahoo and Fastmail
-  do, with an app password; Outlook and Microsoft 365 don't, so they don't work yet.
+- Email needs a provider that lets apps sign in with a password (Gmail, iCloud, Yahoo and Fastmail
+  do, with an app password), or Microsoft: Outlook, Hotmail and Microsoft 365 sign in through the
+  browser. A work or college account may need
+  [its administrator's approval](https://estuary.chat/microsoft).
 
 The rest is under [Known limitations](decisions.md#known-limitations).
 
@@ -35,7 +37,8 @@ The rest is under [Known limitations](decisions.md#known-limitations).
 
 - **Accounts:** several Matrix, WhatsApp and email accounts side by side. Matrix signs in with
   OAuth, a password or a QR code from another session; WhatsApp links as a device with a pairing
-  code or a QR code; email signs in with an app password or the mailbox's own password.
+  code or a QR code; email signs in with an app password, the mailbox's own
+  password or Microsoft's sign-in.
 - **One inbox** for all of them, with filters, your own chat lists (WhatsApp's lists, and private
   spaces on Matrix), Matrix spaces and WhatsApp communities, and search across chats and messages.
 - **Messaging:** formatting as you type, photos, videos, files, voice messages (also as text,
@@ -76,7 +79,7 @@ The rest is under [Known limitations](decisions.md#known-limitations).
 
 ## Getting it
 
-- **The website:** <https://estuary.devs.surf>, with the downloads for each system.
+- **The website:** <https://estuary.chat>, with the downloads for each system.
 - **Google Play:** <https://play.google.com/store/apps/details?id=chat.estuary>
 - **GitHub releases:** <https://github.com/estuary-chat/app/releases>, with the signed APK, the
   desktop installers (Windows MSI and EXE; Linux DEB, RPM and AppImage; the macOS DMG) and their
@@ -90,7 +93,7 @@ day and tells you: install it over the old one, and your data stays.
 
 Settings › About › Report a problem fills in an [issue](https://github.com/estuary-chat/app/issues)
 for you to look over and post. Report security problems in private, by email to
-<contact@sanyamseac.rf.gd> or on Matrix to `@sanyamseac:matrix.org`; the same page has both.
+<help@estuary.chat> or on Matrix to `@sanyamseac:matrix.org`; the same page has both.
 
 ## Building
 

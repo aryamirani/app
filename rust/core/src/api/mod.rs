@@ -609,19 +609,43 @@ impl EstuaryCore {
 
     /// The room a Matrix link points at (`room`: its ID or alias; `via`: servers from the link),
     /// to show the link by name; with `event_id` (a link to a message), also the message's sender
-    /// and start when the user can read it. May ask the server about rooms the user isn't in.
+    /// and start when the user can read it. `ask_server`: also about rooms the account isn't in;
+    /// without it those come back without a name, and nobody learns that the link was looked at.
     pub async fn matrix_room_reference(
         &self,
         account_id: String,
         room: String,
         event_id: Option<String>,
         via: Vec<String>,
+        ask_server: bool,
     ) -> Result<types::RoomReference, CoreError> {
         let shared = self.shared.clone();
         runtime::run(async move {
             let network = shared.accounts.get(&account_id)?;
-            crate::networks::matrix::references::room(&*network, &room, event_id.as_deref(), &via)
-                .await
+            crate::networks::matrix::references::room(
+                &*network,
+                &room,
+                event_id.as_deref(),
+                &via,
+                ask_server,
+            )
+            .await
+        })
+        .await
+    }
+
+    /// A Matrix room or space (`room`: its ID or alias; `via`: servers from its link) to look at
+    /// before joining it, asked of the account's server.
+    pub async fn matrix_room_preview(
+        &self,
+        account_id: String,
+        room: String,
+        via: Vec<String>,
+    ) -> Result<types::RoomPreview, CoreError> {
+        let shared = self.shared.clone();
+        runtime::run(async move {
+            let network = shared.accounts.get(&account_id)?;
+            crate::networks::matrix::references::look_at(&*network, &room, &via).await
         })
         .await
     }
@@ -1876,8 +1900,8 @@ mod tests {
             user_agent: "estuary-test".into(),
             oauth: OAuthClientConfig {
                 client_name: "Estuary".into(),
-                client_uri: "https://estuary.devs.surf".into(),
-                redirect_uri: "surf.devs.estuary:/oauth/callback".into(),
+                client_uri: "https://estuary.chat".into(),
+                redirect_uri: "chat.estuary:/oauth/callback".into(),
                 policy_uri: None,
                 tos_uri: None,
                 logo_uri: None,

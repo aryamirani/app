@@ -8,6 +8,7 @@ import chat.estuary.core.CoreException
 import chat.estuary.core.CoreHolder
 import chat.estuary.core.MatrixHomeserver
 import chat.estuary.core.MatrixLogin
+import chat.estuary.core.SignInWith
 import chat.estuary.core.userMessage
 import chat.estuary.platform.Platform
 import kotlinx.coroutines.channels.Channel
@@ -94,7 +95,7 @@ class LoginViewModel(
     }
 
     fun signInWithBrowser() = run(LoginBusy.WaitingForBrowser, keepBusy = true) {
-        val redirect = platform.prepareSignInReturn(holder::deliverOAuthRedirect)
+        val redirect = platform.prepareSignInReturn(SignInWith.Matrix, holder::deliverOAuthRedirect)
         val url = try {
             requireLogin().startOauth(redirect)
         } catch (e: Exception) {
@@ -170,7 +171,9 @@ class LoginViewModel(
 
     /** Runs [block] with a busy indicator; errors become an inline message. */
     private fun run(busy: LoginBusy, keepBusy: Boolean = false, block: suspend () -> Unit) {
-        if (_state.value.busy != LoginBusy.None) return
+        val now = _state.value.busy
+        // The page can be opened again while waiting for it.
+        if (now != LoginBusy.None && (now != busy || !keepBusy)) return
         _state.update { it.copy(busy = busy, error = null) }
         viewModelScope.launch {
             var failed = false

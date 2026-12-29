@@ -7,6 +7,7 @@ use tokio::time::Instant;
 use tracing::{info, warn};
 
 use crate::{
+    graph::Graph,
     imap::{Imap, Role},
     outgoing,
     settings::{Failure, Login},
@@ -20,6 +21,9 @@ const GIVE_UP_MS: i64 = 24 * 60 * 60 * 1000;
 const LONGEST_PAUSE_MS: i64 = 15 * 60 * 1000;
 /// How often putting a copy in Sent is tried.
 const APPEND_TRIES: u32 = 10;
+/// How often a mail that may have been sent is looked for: Microsoft takes a while to put it in
+/// Sent.
+const SENT_TRIES: u32 = 3;
 
 /// Stores a mail and has it sent.
 pub(crate) async fn put(
@@ -217,6 +221,12 @@ impl Sender<'_> {
                 .failed(row, "the mail is no longer here".to_owned())
                 .await;
         };
+        if let Some(graph) = &self.mailbox.graph {
+            return match graph.send(raw, &row.message_id, &row.bcc).await {
+                Ok(()) => Ok(Some(Stage::Done)),
+                Err(why) => self.not_sent(row, why).await,
+            };
+        }
         let from = outgoing::address(&self.login.address)?;
         let to: Vec<_> = row
             .recipients
@@ -239,10 +249,54 @@ impl Sender<'_> {
                     Stage::Append
                 }))
             }
-            Err(NotSent::Rejected(why)) => self.failed(row, why).await,
-            Err(NotSent::Later(failure)) => self.later(row, &failure).await,
-            Err(NotSent::Unknown) => Ok(Some(Stage::Check)),
+            Err(why) => self.not_sent(row, why).await,
         }
+    }
+
+    async fn not_sent(&self, row: &OutboxRow, why: NotSent) -> Result<Option<Stage>, CoreError> {
+        match why {
+            NotSent::Rejected(why) => self.failed(row, why).await,
+            NotSent::Later(failure) => self.later(row, &failure).await,
+            NotSent::Unknown => Ok(Some(Stage::Check)),
+        }
+    }
+
+    /// The user has to find out for themselves whether a mail was sent.
+    async fn unclear(&self, row: &OutboxRow) -> Result<Option<Stage>, CoreError> {
+        let why = "The connection was lost while sending, so it may have been sent. Ask before you \
+                   send it again.";
+        self.failed(row, why.to_owned()).await
+    }
+
+    /// [`Self::check`] in a Microsoft mailbox.
+    async fn check_at_microsoft(
+        &self,
+        graph: &Graph,
+        row: &OutboxRow,
+    ) -> Result<Option<Stage>, CoreError> {
+        let copies = match graph.find(&row.message_id).await {
+            Ok(copies) => copies,
+            Err(trouble) => return self.later(row, &trouble.into()).await,
+        };
+        if copies.iter().any(|copy| !copy.is_draft()) {
+            return Ok(Some(Stage::Done));
+        }
+        if !copies.is_empty() {
+            // Sending turns the draft into the sent mail: this one never went out.
+            for draft in &copies {
+                graph.delete(&draft.id).await;
+            }
+            return Ok(Some(Stage::Send));
+        }
+        if row.attempts < SENT_TRIES {
+            let (message, pause) = (row.message, 3000i64 << row.attempts);
+            self.mailbox
+                .store
+                .write(move |conn| store::postpone(conn, message, now_ms() + pause))
+                .await?;
+            return Ok(None);
+        }
+        self.unclear(row).await
     }
 
     /// The Sent folder opened, and whether the mail is in it.
@@ -281,21 +335,16 @@ impl Sender<'_> {
 
     /// Finds out whether a mail was sent when the connection ended right then.
     async fn check(&mut self, row: &OutboxRow) -> Result<Option<Stage>, CoreError> {
+        if let Some(graph) = &self.mailbox.graph {
+            return self.check_at_microsoft(graph, row).await;
+        }
         match self.find_in_sent(row).await {
             Ok((_, true)) => Ok(Some(Stage::Done)),
             // Gmail recognizes a mail it already has: sending it again is safe.
             Ok((_, false)) if self.login.settings.provider == EmailProvider::Google => {
                 Ok(Some(Stage::Send))
             }
-            Ok((_, false)) => {
-                self.failed(
-                    row,
-                    "The connection was lost while sending, so it may have been sent. Ask before \
-                     you send it again."
-                        .to_owned(),
-                )
-                .await
-            }
+            Ok((_, false)) => self.unclear(row).await,
             Err(failure) => self.later(row, &failure).await,
         }
     }

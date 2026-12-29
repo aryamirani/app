@@ -53,6 +53,10 @@ pub struct ChatSummary {
     /// thread is named after its subject).
     #[uniffi(default = None)]
     pub avatar_name: Option<String>,
+    /// A space or community (just joined, or opened by its address): it opens as one, not as the
+    /// chat it also is.
+    #[uniffi(default = false)]
+    pub is_space: bool,
 }
 
 /// A group of chats: a Matrix space (WhatsApp communities may follow).
@@ -577,9 +581,6 @@ pub struct ChatDetails {
     /// WhatsApp groups: only admins may share the invite link.
     #[uniffi(default = None)]
     pub only_admins_share_link: Option<bool>,
-    /// WhatsApp: the other person's username (without the `@`), if they have one.
-    #[uniffi(default = None)]
-    pub peer_username: Option<String>,
     /// The chat has a picture of its own (Matrix: the room's `m.room.avatar`; WhatsApp: a
     /// group's), which `ChatChange::RemoveAvatar` takes away. A direct chat without one shows
     /// the other person's own picture.
@@ -1050,7 +1051,8 @@ pub struct UserInfo {
     pub role: Option<ChatRole>,
     /// Matrix power level there.
     pub level: Option<i64>,
-    pub is_blocked: bool,
+    /// `None` if it couldn't be read.
+    pub is_blocked: Option<bool>,
     /// WhatsApp business accounts: what their business profile says.
     #[uniffi(default = None)]
     pub business: Option<BusinessInfo>,
@@ -1162,11 +1164,43 @@ pub struct RoomReference {
     pub avatar_url: Option<String>,
     /// The user is in the room (opening it won't join it).
     pub is_joined: bool,
+    pub is_space: bool,
     /// For a link to a message the user can read: who sent it and how it starts.
     pub sender_id: Option<String>,
     pub sender_name: Option<String>,
     pub sender_avatar_url: Option<String>,
     pub excerpt: Option<String>,
+}
+
+/// Who can join a room.
+#[derive(Debug, Clone, Copy, PartialEq, Eq, estuary_ffi::Enum)]
+pub enum RoomAccess {
+    /// Anyone.
+    Open,
+    /// The members of some space it's in (and people who are invited).
+    SpaceMembers,
+    /// People ask, and someone in it lets them in.
+    Ask,
+    /// Only people who are invited.
+    InviteOnly,
+    /// Its network doesn't say: trying tells.
+    Unknown,
+}
+
+/// A Matrix room or space as its server describes it to people who may join it.
+#[derive(Debug, Clone, PartialEq, estuary_ffi::Record)]
+pub struct RoomPreview {
+    pub chat: ChatRef,
+    pub name: Option<String>,
+    /// Its main address (`#name:server`).
+    pub alias: Option<String>,
+    pub topic: Option<String>,
+    /// For `load_avatar`.
+    pub avatar_url: Option<String>,
+    pub member_count: u64,
+    pub is_space: bool,
+    pub access: RoomAccess,
+    pub membership: Membership,
 }
 
 /// The person a Matrix link points at, as they appear in the chat the link was sent in (or as
@@ -1738,6 +1772,10 @@ pub struct SpaceChild {
     /// Rooms in it, for sub-spaces.
     pub children_count: u64,
     pub membership: Membership,
+    /// Matrix: its main address (`#name:server`).
+    #[uniffi(default = None)]
+    pub alias: Option<String>,
+    pub access: RoomAccess,
 }
 
 /// The children of a space loaded so far.
@@ -1781,7 +1819,7 @@ pub struct NewRoom {
     /// The space (community) to create it in.
     #[uniffi(default = None)]
     pub parent: Option<String>,
-    /// Matrix: end-to-end encrypted (private rooms; public ones never are).
+    /// Matrix: end-to-end encrypted (rooms; spaces have no messages).
     #[uniffi(default = true)]
     pub encrypted: bool,
     /// Matrix: a direct chat with the one person invited (a name isn't needed).
@@ -1804,6 +1842,7 @@ pub struct DirectoryRoom {
     /// The user is in it already (open it rather than join).
     #[uniffi(default = false)]
     pub is_joined: bool,
+    pub access: RoomAccess,
 }
 
 /// One page of a room directory search.

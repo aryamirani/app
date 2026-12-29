@@ -242,6 +242,7 @@ fn summary(row: &Row<'_>, viewer: &Viewer) -> rusqlite::Result<ChatSummary> {
         preview,
         invite: None,
         is_channel: false,
+        is_space: false,
         avatar_name: Some(
             people
                 .first()

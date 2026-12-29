@@ -784,7 +784,8 @@ impl Network for MatrixNetwork {
     }
 
     async fn invite_link(&self, chat_id: &str, _reset: bool) -> Result<String, CoreError> {
-        Ok(settings::invite_link(&self.room(chat_id)?))
+        let room = self.room(chat_id)?;
+        Ok(outgoing::room_link(&room, room.room_id()).await)
     }
 
     async fn block(&self, user_id: &str, blocked: bool) -> Result<(), CoreError> {
@@ -1244,14 +1245,14 @@ impl Network for MatrixNetwork {
             });
             request.is_direct = new.is_direct;
             request.visibility = Visibility::Private;
-            if !new.is_space && new.encrypted {
-                request.initial_state = vec![
-                    InitialStateEvent::with_empty_state_key(
-                        RoomEncryptionEventContent::with_recommended_defaults(),
-                    )
-                    .to_raw_any(),
-                ];
-            }
+        }
+        if !new.is_space && new.encrypted {
+            request.initial_state = vec![
+                InitialStateEvent::with_empty_state_key(
+                    RoomEncryptionEventContent::with_recommended_defaults(),
+                )
+                .to_raw_any(),
+            ];
         }
         if new.is_space {
             let mut content = CreationContent::new();
@@ -1331,6 +1332,7 @@ impl Network for MatrixNetwork {
                         .client
                         .get_room(&room.room_id)
                         .is_some_and(|r| r.state() == RoomState::Joined),
+                    access: references::access(&room.join_rule.into()),
                 })
                 .collect(),
             next_batch: response.next_batch,
@@ -1735,6 +1737,7 @@ async fn listed_chat(
         invite: invite_details(room).await,
         is_channel: false,
         avatar_name: None,
+        is_space: room.is_space(),
     }
 }
 

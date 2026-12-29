@@ -960,6 +960,7 @@ fn chat_row(row: &Row<'_>) -> rusqlite::Result<ChatSummary> {
         is_muted: row.get(14)?,
         is_channel: row.get(15)?,
         avatar_name: row.get(16)?,
+        is_space: false,
     })
 }
 
@@ -1189,6 +1190,7 @@ mod tests {
             is_muted: false,
             is_channel: false,
             avatar_name: None,
+            is_space: false,
             preview: Some(ChatPreview {
                 sender_name: Some("Zoë".to_owned()),
                 is_own: false,

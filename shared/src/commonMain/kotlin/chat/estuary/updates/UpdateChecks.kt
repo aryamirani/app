@@ -88,7 +88,7 @@ class UpdateChecks(
         const val STORE = "update_checks"
 
         /** Where the newest version is for every system. */
-        const val DOWNLOAD_URL = "https://estuary.devs.surf/#download"
+        const val DOWNLOAD_URL = "https://estuary.chat/#download"
         private const val CHOICE = "check"
         private const val CHECKED_AT = "checked_at"
         private const val CHECKED_FOR = "checked_for"

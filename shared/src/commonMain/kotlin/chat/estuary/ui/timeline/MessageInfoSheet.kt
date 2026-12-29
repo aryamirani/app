@@ -1,5 +1,6 @@
 package chat.estuary.ui.timeline
 
+import chat.estuary.ui.common.ListColumn
 import androidx.compose.runtime.getValue
 import androidx.compose.runtime.setValue
 import chat.estuary.resources.*
@@ -13,7 +14,6 @@ import androidx.compose.foundation.layout.fillMaxWidth
 import androidx.compose.foundation.layout.padding
 import androidx.compose.foundation.layout.size
 import androidx.compose.foundation.layout.width
-import androidx.compose.foundation.lazy.LazyColumn
 import androidx.compose.foundation.lazy.LazyListScope
 import androidx.compose.foundation.lazy.items
 import androidx.compose.foundation.text.selection.SelectionContainer
@@ -77,7 +77,7 @@ fun MessageInfoSheet(
         }
     }
     AppPopup(onDismissRequest = onDismiss) {
-        LazyColumn(Modifier.fillMaxWidth().padding(bottom = 24.dp)) {
+        ListColumn(Modifier.fillMaxWidth().padding(bottom = 24.dp)) {
             item(key = "title") {
                 Column(Modifier.padding(horizontal = 24.dp, vertical = 8.dp)) {
                     Text(stringResource(Res.string.message_info), style = MaterialTheme.typography.titleLarge)
@@ -131,7 +131,7 @@ fun MessageInfoSheet(
                     if (mail != null) {
                         // Mail says who it went to, never who read it.
                         item(key = "mail") { MailLines(event, mail) }
-                        return@LazyColumn
+                        return@ListColumn
                     }
                     item(key = "read-header") {
                         HorizontalDivider(Modifier.padding(top = 8.dp))

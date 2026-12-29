@@ -181,7 +181,6 @@ impl WhatsAppNetwork {
             restrict_forwarded: None,
             history_for_new_members: None,
             only_admins_share_link: None,
-            peer_username: None,
             has_own_avatar: jid.is_group() && summary.as_ref().is_some_and(|s| s.avatar_url.is_some()),
             has_left: false,
             answers_in_threads: false,
@@ -194,26 +193,7 @@ impl WhatsAppNetwork {
             details.peer_id = Some(chat.to_owned());
             details.peer_blocked = client.blocking().is_blocked(&jid).await.ok();
             details.disappearing_seconds = Some(self.chat_timer_seconds(chat).await);
-            // Their About, where a group has its description (if their privacy lets us see it).
-            let wire = match self.store.phone_of(chat).await.ok().flatten() {
-                Some(digits) => format!("{digits}@s.whatsapp.net").parse().unwrap_or(jid),
-                None => jid,
-            };
-            // Their username too, if they have one.
-            let info = client
-                .contacts()
-                .get_user_info(std::slice::from_ref(&wire))
-                .await
-                .ok()
-                .and_then(|mut infos| infos.drain().next().map(|(_, info)| info));
-            details.peer_username = info
-                .as_ref()
-                .and_then(|info| info.username.as_ref())
-                .map(ToString::to_string);
-            details.topic = info
-                .and_then(|info| info.status)
-                .map(|about| about.trim().to_owned())
-                .filter(|about| !about.is_empty());
+            // Their About and username come with who they are (`user_info`).
             return Ok(details);
         }
         let meta = client

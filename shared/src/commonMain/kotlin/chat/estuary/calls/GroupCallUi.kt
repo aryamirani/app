@@ -1,5 +1,6 @@
 package chat.estuary.calls
 
+import chat.estuary.ui.common.ListColumn
 import org.jetbrains.compose.resources.painterResource
 import chat.estuary.resources.*
 import chat.estuary.ui.common.AppPopup
@@ -8,7 +9,6 @@ import androidx.compose.foundation.layout.Arrangement
 import androidx.compose.foundation.layout.Box
 import androidx.compose.foundation.layout.Row
 import androidx.compose.foundation.layout.padding
-import androidx.compose.foundation.lazy.LazyColumn
 import androidx.compose.foundation.lazy.items
 import androidx.compose.foundation.shape.RoundedCornerShape
 import androidx.compose.material.icons.Icons
@@ -128,7 +128,7 @@ internal fun ParticipantsSheet(state: CallState, controls: CallControls, onDismi
             }
     }
     AppPopup(onDismissRequest = onDismiss) {
-        LazyColumn(Modifier.padding(bottom = 24.dp)) {
+        ListColumn(Modifier.padding(bottom = 24.dp)) {
             item {
                 SheetTitle(stringResource(Res.string.call_participants))
             }

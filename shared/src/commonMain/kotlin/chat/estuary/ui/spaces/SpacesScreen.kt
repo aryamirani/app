@@ -1,5 +1,6 @@
 package chat.estuary.ui.spaces
 
+import chat.estuary.ui.common.ListColumn
 import androidx.compose.runtime.getValue
 import androidx.compose.runtime.setValue
 import chat.estuary.app.LocalApp
@@ -35,7 +36,6 @@ import androidx.compose.foundation.layout.fillMaxWidth
 import androidx.compose.foundation.layout.padding
 import androidx.compose.foundation.layout.size
 import androidx.compose.foundation.layout.width
-import androidx.compose.foundation.lazy.LazyColumn
 import androidx.compose.foundation.lazy.items
 import androidx.compose.foundation.lazy.rememberLazyListState
 import androidx.compose.foundation.shape.RoundedCornerShape
@@ -76,6 +76,8 @@ import chat.estuary.core.ChatSummary
 import chat.estuary.core.Membership
 import chat.estuary.core.NetworkKind
 import chat.estuary.core.SpaceChild
+import chat.estuary.ui.chatinfo.RoomDetailsSheet
+import chat.estuary.ui.chatinfo.facts
 import chat.estuary.core.SpaceSummary
 import chat.estuary.ui.common.InitialsAvatar
 import chat.estuary.ui.home.AccountFilterChip
@@ -92,6 +94,7 @@ import chat.estuary.ui.inbox.availableFor
 import chat.estuary.ui.inbox.rememberPinWithLimit
 import chat.estuary.ui.inbox.runSwipeAction
 import org.jetbrains.compose.resources.pluralStringResource
+import org.jetbrains.compose.resources.painterResource
 import org.jetbrains.compose.resources.stringResource
 
 /** Spaces and communities get rounded squares instead of circles, to tell them apart from chats. */
@@ -184,7 +187,7 @@ fun SpacesTab(
                     title = stringResource(Res.string.spaces_empty),
                     body = stringResource(Res.string.spaces_empty_hint),
                 )
-                else -> LazyColumn(
+                else -> ListColumn(
                     contentPadding = remember(padding, bottomClearance) {
                         ScaffoldPadding(padding, top = 4.dp, bottom = bottomClearance, withTop = false)
                     },
@@ -392,6 +395,8 @@ fun SpaceScreen(
     onOpenInfo: () -> Unit = {},
     /** A chat's info, from tapping its avatar. */
     onOpenChatInfo: ((ChatRef) -> Unit)? = null,
+    /** The chat a Matrix space also is: the messages sent to the space itself. */
+    onOpenSpaceChat: () -> Unit = {},
 ) {
     val viewModel = coreViewModel(key = "space:${space.accountId}:${space.id}") { SpaceViewModel(it, space) }
     val state by viewModel.state.collectAsStateWithLifecycle()
@@ -407,6 +412,28 @@ fun SpaceScreen(
         }
     }
     LaunchedEffect(viewModel) { viewModel.messages.collect { snackbar.showSnackbar(it) } }
+    // A room or sub-space the user isn't in, being looked at.
+    var lookingAt by remember { mutableStateOf<SpaceChild?>(null) }
+    lookingAt?.let { child ->
+        val close = { lookingAt = null }
+        RoomDetailsSheet(
+            child.facts(),
+            onJoin = {
+                close()
+                viewModel.join(child)
+            },
+            onOpen = close,
+            onDismiss = close,
+            onBrowse = if (child.isSpace) {
+                {
+                    close()
+                    onOpenSpace(child.chat, child.name)
+                }
+            } else {
+                null
+            },
+        )
+    }
 
     Scaffold(
         modifier = modifier,
@@ -432,6 +459,12 @@ fun SpaceScreen(
                     }
                 },
                 actions = {
+                    // Once joined ([SpaceUiState.space]): others can't read it.
+                    if (space.network == NetworkKind.MATRIX && state.space != null) {
+                        IconButton(onClick = onOpenSpaceChat) {
+                            Icon(painterResource(Res.drawable.ic_tab_chats), stringResource(Res.string.space_chat))
+                        }
+                    }
                     if (!isFolder) {
                         IconButton(onClick = onOpenInfo) {
                             Icon(Icons.Default.Info, stringResource(Res.string.space_info))
@@ -468,7 +501,7 @@ fun SpaceScreen(
                 val app = LocalApp.current
                 val prefs by app.prefs.prefs.collectAsStateWithLifecycle()
                 val pin = rememberPinWithLimit { c, on -> app.setFlag(c.chat, ChatFlag.Favourite, on) }
-                LazyColumn(
+                ListColumn(
                     state = listState,
                     contentPadding = PaddingValues(
                         top = padding.calculateTopPadding() + 4.dp,
@@ -484,7 +517,9 @@ fun SpaceScreen(
                             SpaceChildRow(
                                 child = child,
                                 joining = child.chat.id in state.joining,
-                                onOpen = { onOpenSpace(child.chat, child.name) },
+                                onOpen = {
+                                    if (child.membership == Membership.JOINED) onOpenSpace(child.chat, child.name) else lookingAt = child
+                                },
                                 onJoin = { viewModel.join(child) },
                             )
                         }
@@ -528,7 +563,7 @@ fun SpaceScreen(
                             SpaceChildRow(
                                 child = child,
                                 joining = child.chat.id in state.joining,
-                                onOpen = { viewModel.join(child) },
+                                onOpen = { lookingAt = child },
                                 onJoin = { viewModel.join(child) },
                             )
                         }
@@ -551,7 +586,10 @@ fun SpaceScreen(
     }
 }
 
-/** A sub-space, or a room the user hasn't joined, with what can be done with it. */
+/**
+ * A sub-space, or a room the user hasn't joined: [onOpen] (a tap) opens it, or shows what it is,
+ * and only its button joins it ([onJoin]).
+ */
 @Composable
 private fun SpaceChildRow(child: SpaceChild, joining: Boolean, onOpen: () -> Unit, onJoin: () -> Unit) {
     Row(
@@ -560,7 +598,7 @@ private fun SpaceChildRow(child: SpaceChild, joining: Boolean, onOpen: () -> Uni
             .fillMaxWidth()
             .padding(horizontal = 8.dp)
             .clip(MaterialTheme.shapes.large)
-            .clickable(onClick = if (child.isSpace) onOpen else onJoin)
+            .clickable(onClick = onOpen)
             .padding(horizontal = 8.dp, vertical = 10.dp),
     ) {
         InitialsAvatar(

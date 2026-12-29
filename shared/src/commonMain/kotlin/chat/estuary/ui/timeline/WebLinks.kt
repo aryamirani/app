@@ -12,7 +12,7 @@ internal fun isWebAddress(url: String): Boolean =
 
 /**
  * The web links in [text]: ones with `http://`, `https://` or `www.`, and bare domains such as
- * `example.com` or `estuary.devs.surf/privacy` (like WhatsApp and Telegram show them).
+ * `example.com` or `estuary.chat/privacy` (like WhatsApp and Telegram show them).
  *
  * A bare domain needs a real top-level domain, so `e.g.` or `1.5` aren't links. Endings that are
  * also common file types (`main.rs`, `notes.md`, `setup.py`) count only with a path after them,

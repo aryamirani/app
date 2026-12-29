@@ -6,6 +6,7 @@ import kotlinx.coroutines.flow.StateFlow
 import kotlinx.coroutines.flow.MutableStateFlow
 import kotlinx.coroutines.flow.update
 import chat.estuary.core.ChatRef
+import chat.estuary.core.SignInWith
 import chat.estuary.notifications.ChatTarget
 import chat.estuary.resources.Res
 import chat.estuary.resources.platform_copied
@@ -47,7 +48,9 @@ object ShellCalls {
     /** Runs [call] there and waits for it, or right here where there's no such thread. */
     internal fun run(call: () -> Unit) {
         val done = CompletableFuture<Unit>()
-        val task = { runCatching(call).fold(done::complete, done::completeExceptionally); Unit }
+        val task: () -> Unit = {
+            runCatching(call).onSuccess(done::complete).onFailure(done::completeExceptionally)
+        }
         if (thread?.invoke(task) == true) done.get() else call()
     }
 }
@@ -216,10 +219,10 @@ class DesktopPlatform(private val scope: CoroutineScope, private val dataDir: Fi
     @Volatile
     var window: java.awt.Window? = null
 
-    override suspend fun prepareSignInReturn(deliver: (String) -> Unit): String {
+    override suspend fun prepareSignInReturn(with: SignInWith, deliver: (String) -> Unit): String {
         val page = LoopbackSignIn.page(getString(Res.string.app_name), getString(Res.string.login_browser_done))
         return withContext(Dispatchers.IO) {
-            signIn.start(page, deliver) {
+            signIn.start(with, page, deliver) {
                 java.awt.EventQueue.invokeLater { window?.run { isVisible = true; toFront(); requestFocus() } }
             }
         }

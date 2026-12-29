@@ -9,9 +9,7 @@ import androidx.compose.foundation.layout.fillMaxWidth
 import androidx.compose.foundation.layout.navigationBarsPadding
 import androidx.compose.foundation.layout.padding
 import androidx.compose.foundation.layout.size
-import androidx.compose.foundation.rememberScrollState
 import androidx.compose.foundation.text.selection.SelectionContainer
-import androidx.compose.foundation.verticalScroll
 import androidx.compose.material.icons.Icons
 import androidx.compose.material.icons.automirrored.filled.ArrowBack
 import androidx.compose.material.icons.filled.CheckCircle
@@ -41,6 +39,7 @@ import androidx.compose.ui.Modifier
 import androidx.compose.ui.text.style.TextAlign
 import androidx.compose.ui.unit.dp
 import androidx.lifecycle.compose.collectAsStateWithLifecycle
+import chat.estuary.ui.common.ScrollColumn
 import chat.estuary.ui.timeline.MessageText
 import chat.estuary.app.LocalApp
 import chat.estuary.core.ChannelDetails
@@ -261,13 +260,10 @@ fun ChannelInfoScreen(chat: ChatRef, onBack: () -> Unit, onLeft: () -> Unit, mod
         },
     ) { padding ->
         val shown = channel
-        Column(
+        ScrollColumn(
             verticalArrangement = Arrangement.spacedBy(16.dp),
-            modifier = Modifier
-                .fillMaxSize()
-                .padding(padding)
-                .verticalScroll(rememberScrollState())
-                .padding(horizontal = 24.dp, vertical = 8.dp),
+            modifier = Modifier.fillMaxSize().padding(padding),
+            inside = Modifier.padding(horizontal = 24.dp, vertical = 8.dp),
         ) {
             when {
                 error != null && shown == null -> Text(error.orEmpty())

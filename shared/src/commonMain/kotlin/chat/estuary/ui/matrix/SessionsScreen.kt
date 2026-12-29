@@ -1,5 +1,6 @@
 package chat.estuary.ui.matrix
 
+import chat.estuary.ui.common.ListColumn
 import androidx.compose.runtime.getValue
 import chat.estuary.app.AppRequests
 import chat.estuary.app.LocalApp
@@ -17,7 +18,6 @@ import androidx.compose.foundation.layout.fillMaxSize
 import androidx.compose.foundation.layout.fillMaxWidth
 import androidx.compose.foundation.layout.padding
 import androidx.compose.foundation.layout.width
-import androidx.compose.foundation.lazy.LazyColumn
 import androidx.compose.material.icons.Icons
 import androidx.compose.material.icons.automirrored.filled.ArrowBack
 import androidx.compose.material.icons.automirrored.filled.ExitToApp
@@ -226,7 +226,7 @@ fun SessionsScreen(
         }
         val current = list.sessions.filter { it.isCurrent }
         val others = list.sessions.filterNot { it.isCurrent }
-        LazyColumn(contentPadding = PaddingValues(bottom = 24.dp), modifier = Modifier.padding(padding)) {
+        ListColumn(contentPadding = PaddingValues(bottom = 24.dp), modifier = Modifier.padding(padding)) {
             item {
                 Text(
                     stringResource(Res.string.matrix_sessions_subtitle),

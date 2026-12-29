@@ -24,6 +24,8 @@ use tokio::{
 
 use crate::parse::{self, Coding};
 
+pub(crate) mod graph;
+
 pub(crate) const PASSWORD: &str = "right-password";
 
 #[derive(Debug, Clone)]
@@ -77,6 +79,8 @@ pub(crate) struct State {
     /// An address nothing can be sent to.
     pub(crate) unknown: Option<String>,
     pub(crate) trouble: Option<Trouble>,
+    /// So many times mails can be fetched before the next has to wait.
+    pub(crate) fetches_left: Option<u32>,
     /// The IMAP commands received, without their tags and the password.
     pub(crate) commands: Vec<String>,
     modseq: u64,
@@ -122,6 +126,17 @@ impl State {
             .iter_mut()
             .find(|folder| folder.name == name)
             .unwrap_or_else(|| panic!("no folder {name}"))
+    }
+
+    fn may_fetch(&mut self) -> bool {
+        match &mut self.fetches_left {
+            None => true,
+            Some(0) => false,
+            Some(left) => {
+                *left -= 1;
+                true
+            }
+        }
     }
 
     fn create(&mut self, name: String) {
@@ -290,6 +305,7 @@ impl Server {
             keeps_sent: false,
             unknown: None,
             trouble: None,
+            fetches_left: None,
             commands: Vec::new(),
             modseq: 1,
         }));
@@ -529,6 +545,9 @@ async fn imap(
     while let Some(line) = lines.next_line().await? {
         let (tag, rest) = line.split_once(' ').unwrap_or((&line, ""));
         let upper = rest.to_uppercase();
+        while upper.contains("BODY.PEEK[])") && !state.lock().unwrap().may_fetch() {
+            tokio::time::sleep(std::time::Duration::from_millis(10)).await;
+        }
         state
             .lock()
             .unwrap()

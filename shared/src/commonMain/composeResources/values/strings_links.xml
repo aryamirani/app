@@ -2,20 +2,28 @@
 <resources>
     <string name="wa_link_open_browser">Open in the browser</string>
     <string name="wa_invite_title">Group invite</string>
-    <plurals name="wa_invite_kind_members">
-        <item quantity="one">%1$s · %2$d member</item>
-        <item quantity="other">%1$s · %2$d members</item>
-    </plurals>
     <string name="wa_invite_approval">An admin has to approve you before you can see the group.</string>
     <!-- WhatsApp links opened in Estuary (links/DeepLinks.kt, ui/links/WhatsAppLinkSheets.kt). -->
     <string name="wa_link_pick_account">Open with which WhatsApp?</string>
     <string name="link_pick_matrix_account">Open with which Matrix account?</string>
     <string name="wa_invite_group">WhatsApp group</string>
     <string name="wa_invite_community">WhatsApp community</string>
-    <string name="wa_invite_join">Join group</string>
     <string name="wa_invite_ask">Ask to join</string>
-    <string name="wa_invite_open">Open group</string>
     <string name="link_no_matrix_account">Add a Matrix account to open Matrix links</string>
     <string name="link_no_whatsapp_account">Link WhatsApp to open WhatsApp links</string>
+    <!-- Asking which account opens a link: under an account that's in the room it leads to. -->
+    <string name="link_account_in_room">In this room</string>
+    <string name="link_dont_ask">Don’t ask again</string>
+    <!-- %1$s: the link's network; %2$s: the account whose chat it's in; %3$s: that account's network. -->
+    <string name="link_dont_ask_from_account">For %1$s links in chats of %2$s (%3$s). Change it in Settings › Links.</string>
+    <string name="link_dont_ask_from_apps">For %1$s links from other apps. Change it in Settings › Links.</string>
+    <!-- Holding a link: asks which account opens it. -->
+    <string name="link_open_with">Open with another account…</string>
+    <!-- WhatsApp links in messages, while nothing more is known about them. -->
+    <string name="link_pill_wa_channel">WhatsApp channel</string>
+    <string name="link_pill_wa_call">WhatsApp voice call</string>
+    <string name="link_pill_wa_video_call">WhatsApp video call</string>
+    <string name="link_pill_wa_stickers">WhatsApp stickers</string>
+    <string name="link_pill_wa_contact">WhatsApp contact</string>
     <string name="link_no_browser">No browser app to open the link</string>
 </resources>

@@ -1,4 +1,5 @@
-//! Email: each thread of a mailbox as a chat, read by IMAP and sent by SMTP.
+//! Email: each thread of a mailbox as a chat, read by IMAP and sent by SMTP, or both over
+//! Microsoft's API (`graph.rs`).
 //!
 //! - [`EmailContext`] signs in and restores saved accounts ([`Backend`]).
 //! - [`EmailNetwork`] is one signed-in account ([`Network`]).
@@ -14,8 +15,11 @@ mod bulk;
 mod dark;
 mod discover;
 mod folders;
+mod graph;
+mod graph_sync;
 mod html;
 mod imap;
+mod microsoft;
 mod ondemand;
 mod outbox;
 mod outgoing;
@@ -44,7 +48,7 @@ use estuary_base::{
     api::{
         email::{
             EmailAccountSettings, EmailColors, EmailOriginal, EmailPerson, EmailPreview,
-            EmailQuote, EmailRecipients, EmailSenders, EmailSettings,
+            EmailProvider, EmailQuote, EmailRecipients, EmailSenders, EmailSettings,
         },
         types::{
             Account, AccountDetails, ChatAbilities, ChatChange, ChatDetails, ChatMember, ChatRole,
@@ -66,7 +70,9 @@ use tracing::warn;
 
 use crate::{
     folders::FolderView,
+    graph::Graph,
     imap::{Imap, Role},
+    microsoft::{SignedIn, Tokens},
     ondemand::OnDemand,
     outgoing::Draft,
     settings::{DEFAULT_DAYS, Login, Password},
@@ -82,6 +88,8 @@ const DATABASE: &str = "email.db";
 /// dozen.
 const CHATS_SETTLE: Duration = Duration::from_millis(300);
 const DAY_MS: i64 = 24 * 60 * 60 * 1000;
+
+pub use microsoft::MicrosoftSignIn;
 
 /// What every email account needs.
 pub struct EmailContext {
@@ -110,13 +118,7 @@ impl EmailContext {
         sign_in: SignIn,
     ) -> Result<Account, CoreError> {
         let (address, ..) = discover::valid_address(&sign_in.address)?;
-        // Several mailboxes are fine, but one twice would show every mail and notify of it twice.
-        let is_here = registry.list().iter().any(|network| {
-            let account = network.account();
-            let account = account.borrow();
-            account.network == NetworkKind::Email && account.user_id == address
-        });
-        if is_here {
+        if is_here(registry, &address) {
             return Err(CoreError::invalid_argument(
                 "this mailbox is in Estuary already (a new password goes into its page in Settings)",
             ));
@@ -127,14 +129,113 @@ impl EmailContext {
             password: Password::new(&sign_in.password),
             settings: sign_in.settings,
             days: Some(DEFAULT_DAYS),
+            microsoft: false,
         };
         check(&login).await?;
+        self.add(registry, login, None).await
+    }
+
+    /// The settings for `address` if its mailbox is at `provider`, whatever its domain is.
+    pub fn settings_at(
+        provider: EmailProvider,
+        address: &str,
+    ) -> Result<Option<EmailSettings>, CoreError> {
+        let (address, ..) = discover::valid_address(address)?;
+        Ok(discover::provider_settings(provider, &address))
+    }
+
+    /// Begins signing in with Microsoft, in the browser, which returns to `redirect_uri` after.
+    /// `address`: who will sign in, if that's known.
+    pub fn start_microsoft(
+        address: Option<&str>,
+        redirect_uri: &str,
+    ) -> Result<MicrosoftSignIn, CoreError> {
+        let address = match address {
+            Some(address) => Some(discover::valid_address(address)?.0),
+            None => None,
+        };
+        let settings = discover::microsoft_settings(address.as_deref().unwrap_or_default());
+        MicrosoftSignIn::start(settings, address.as_deref(), redirect_uri)
+    }
+
+    /// Adds the mailbox that was signed in to. `callback`: the address the browser returned to.
+    pub async fn finish_microsoft(
+        &self,
+        registry: &Arc<AccountRegistry>,
+        sign_in: &MicrosoftSignIn,
+        callback: &str,
+        sender_name: Option<String>,
+    ) -> Result<Account, CoreError> {
+        let SignedIn { person, tokens } = sign_in.finish(callback).await?;
+        if is_here(registry, &person.address) {
+            return Err(CoreError::invalid_argument(format!(
+                "{} is in Estuary already",
+                person.address
+            )));
+        }
+        let login = Login {
+            settings: EmailSettings {
+                username: person.address.clone(),
+                ..sign_in.settings.clone()
+            },
+            address: person.address,
+            sender_name: tidy_name(sender_name).or(person.name),
+            password: Password::new(""),
+            days: Some(DEFAULT_DAYS),
+            microsoft: true,
+        };
+        self.add(registry, login, Some(tokens)).await
+    }
+
+    async fn add(
+        &self,
+        registry: &Arc<AccountRegistry>,
+        login: Login,
+        tokens: Option<Tokens>,
+    ) -> Result<Account, CoreError> {
         let new = registry.begin(NetworkKind::Email).await?;
         let handle = new.handle().clone();
         login.save(handle.dir(), &self.keys).await?;
-        let network = EmailNetwork::start(handle, self.keys.clone(), login).await?;
+        let graph = match tokens {
+            Some(tokens) => {
+                tokens.save(handle.dir(), &self.keys).await?;
+                let graph = self.graph(&handle, &login, tokens)?;
+                // Better said now than by an account that never connects.
+                graph.folders().await?;
+                Some(graph)
+            }
+            None => None,
+        };
+        let network = EmailNetwork::start(handle, self.keys.clone(), login, graph).await?;
         registry.add(new, network).await
     }
+
+    /// The way to a Microsoft mailbox.
+    fn graph(
+        &self,
+        account: &AccountHandle,
+        login: &Login,
+        tokens: Tokens,
+    ) -> Result<Graph, CoreError> {
+        let http = microsoft::client(&login.settings)?;
+        let session = microsoft::Session::new(
+            http.clone(),
+            &login.settings,
+            account.dir(),
+            self.keys.clone(),
+            tokens,
+        );
+        Ok(Graph::new(http, login, session)?)
+    }
+}
+
+/// Several mailboxes are fine, but one twice would show every mail and notify of it twice.
+fn is_here(registry: &AccountRegistry, address: &str) -> bool {
+    registry.list().iter().any(|network| {
+        let account = network.account();
+        let account = account.borrow();
+        account.network == NetworkKind::Email && account.user_id == address
+    })
 }
 
 #[async_trait]
@@ -145,7 +246,13 @@ impl Backend for EmailContext {
 
     async fn restore(&self, account: AccountHandle) -> Result<Arc<dyn Network>, CoreError> {
         let login = Login::load(account.dir(), &self.keys).await?;
-        Ok(EmailNetwork::start(account, self.keys.clone(), login).await?)
+        let graph = if login.microsoft {
+            let tokens = Tokens::load(account.dir(), &self.keys).await?;
+            Some(self.graph(&account, &login, tokens)?)
+        } else {
+            None
+        };
+        Ok(EmailNetwork::start(account, self.keys.clone(), login, graph).await?)
     }
 }
 
@@ -252,6 +359,7 @@ impl EmailNetwork {
         handle: AccountHandle,
         keys: Arc<StoreKeys>,
         login: Login,
+        graph: Option<Graph>,
     ) -> Result<Arc<Self>, CoreError> {
         let store = Store::open(handle.dir().join(DATABASE), &login.address).await?;
         let viewer = Viewer {
@@ -265,6 +373,7 @@ impl EmailNetwork {
             handle.dir().to_owned(),
             login,
             account,
+            graph,
         ));
         let (list, chats) = watch::channel(None);
         let (list_spaces, spaces) = watch::channel(None);
@@ -413,6 +522,11 @@ impl EmailNetwork {
         settings: Option<EmailSettings>,
     ) -> Result<(), CoreError> {
         let mut login = Login::clone(&self.mailbox.login.borrow());
+        if login.microsoft {
+            return Err(CoreError::unsupported(
+                "this mailbox is reached by signing in with Microsoft",
+            ));
+        }
         if let Some(password) = password {
             login.password = Password::new(&password);
         }
@@ -421,6 +535,29 @@ impl EmailNetwork {
         }
         check(&login).await?;
         self.save(login).await
+    }
+
+    /// The user signed in with Microsoft again, which it asks for now and then.
+    pub async fn sign_in_again(
+        &self,
+        sign_in: &MicrosoftSignIn,
+        callback: &str,
+    ) -> Result<(), CoreError> {
+        let Some(graph) = &self.mailbox.graph else {
+            return Err(CoreError::unsupported("this mailbox isn't at Microsoft"));
+        };
+        let SignedIn { person, tokens } = sign_in.finish(callback).await?;
+        let address = self.mailbox.login.borrow().address.clone();
+        if person.address != address {
+            return Err(CoreError::invalid_argument(format!(
+                "that was {}; please sign in as {address}",
+                person.address
+            )));
+        }
+        graph.session.replace(tokens).await?;
+        self.mailbox.wake.restart.notify_one();
+        self.mailbox.wake.outbox.notify_one();
+        Ok(())
     }
 
     pub async fn set_sender_name(&self, name: Option<String>) -> Result<(), CoreError> {
@@ -447,6 +584,15 @@ impl EmailNetwork {
                 .await?;
             self.store().changed("");
         }
+        // Where reading a folder for the first time was goes on from the old range.
+        self.store()
+            .write(|conn| {
+                conn.execute(
+                    "UPDATE folders SET cursor = NULL WHERE since_ms IS NULL",
+                    [],
+                )
+            })
+            .await?;
         // Reads further back, if that's what changed.
         self.save(login).await
     }
@@ -819,7 +965,6 @@ impl Network for EmailNetwork {
             restrict_forwarded: None,
             history_for_new_members: None,
             only_admins_share_link: None,
-            peer_username: None,
             has_own_avatar: false,
             has_left: false,
             answers_in_threads: false,
@@ -878,7 +1023,7 @@ impl Network for EmailNetwork {
             username: None,
             role: None,
             level: None,
-            is_blocked: false,
+            is_blocked: None,
             business: None,
             is_contact: false,
         })

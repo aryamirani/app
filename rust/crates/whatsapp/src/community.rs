@@ -13,7 +13,9 @@ use whatsapp_rust::Jid;
 
 use super::{RESYNC_EVERY, WhatsAppNetwork, chat_summary, locked};
 use estuary_base::{
-    api::types::{ChatRef, ChatSummary, Membership, NetworkKind, SpaceChild, SpaceChildren},
+    api::types::{
+        ChatRef, ChatSummary, Membership, NetworkKind, RoomAccess, SpaceChild, SpaceChildren,
+    },
     error::CoreError,
     networks::NetworkSpaceView,
     util::watch_stream,
@@ -236,6 +238,8 @@ impl CommunityView {
                 } else {
                     Membership::NotJoined
                 },
+                alias: None,
+                access: RoomAccess::Unknown,
             });
         }
         tracing::info!(

@@ -1,18 +1,16 @@
 package chat.estuary.ui.updates
 
+import chat.estuary.ui.common.ScrollColumn
 import chat.estuary.app.LocalApp
 import androidx.compose.runtime.getValue
 import androidx.compose.runtime.setValue
 import chat.estuary.resources.*
 import chat.estuary.ui.common.AppPopup
 import androidx.compose.foundation.clickable
-import androidx.compose.foundation.layout.Column
 import androidx.compose.foundation.layout.Spacer
 import androidx.compose.foundation.layout.height
 import androidx.compose.foundation.layout.navigationBarsPadding
 import androidx.compose.foundation.layout.padding
-import androidx.compose.foundation.rememberScrollState
-import androidx.compose.foundation.verticalScroll
 import androidx.compose.material3.Button
 import androidx.compose.material3.ExperimentalMaterial3Api
 import androidx.compose.material3.ListItem
@@ -61,9 +59,8 @@ fun AboutWhatsNew() {
 @Composable
 fun WhatsNewSheet(version: String, notes: String, onDismiss: () -> Unit) {
     AppPopup(onDismissRequest = onDismiss) {
-        Column(
-            Modifier
-                .verticalScroll(rememberScrollState())
+        ScrollColumn(
+            inside = Modifier
                 .padding(horizontal = 24.dp)
                 .navigationBarsPadding(),
         ) {

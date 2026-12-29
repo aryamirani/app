@@ -8,4 +8,9 @@
     <!-- Composer: what a room suggested for "#" is, when it has no address. -->
     <string name="reference_room">Room</string>
     <string name="reference_space">Space</string>
+    <!-- Composer: chats of other accounts suggested for "#", and what picking one does. -->
+    <string name="reference_link_room">Matrix room · adds a link</string>
+    <string name="reference_link_space">Matrix space · adds a link</string>
+    <string name="reference_link_wa_group">WhatsApp group · adds its invite link</string>
+    <string name="reference_no_link">WhatsApp gave no invite link for %1$s. Its admins may keep it to themselves.</string>
 </resources>

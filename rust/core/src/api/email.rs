@@ -7,14 +7,14 @@ use std::sync::Arc;
 pub(super) use estuary_base::api::email::*;
 
 use super::{
-    EstuaryCore,
+    EstuaryCore, Shared,
     types::{Account, ChatRef, ChatSummary, FormattedText, MediaUpload},
 };
 use crate::{
     error::CoreError,
     networks::{
         Network,
-        email::{EmailContext, EmailNetwork, SignIn},
+        email::{EmailContext, EmailNetwork, MicrosoftSignIn, SignIn},
     },
     runtime,
 };
@@ -26,6 +26,52 @@ fn email(network: &Arc<dyn Network>) -> Result<&EmailNetwork, CoreError> {
         .ok_or_else(|| CoreError::unsupported("only email accounts have this"))
 }
 
+/// Signing in with Microsoft in the browser, from [`EstuaryCore::microsoft_begin_login`].
+#[derive(uniffi::Object)]
+pub struct MicrosoftLogin {
+    shared: Arc<Shared>,
+    sign_in: Arc<MicrosoftSignIn>,
+}
+
+#[uniffi::export]
+impl MicrosoftLogin {
+    /// The page to open in the browser, which returns to the app's address after.
+    pub fn url(&self) -> String {
+        self.sign_in.url().to_owned()
+    }
+
+    /// Adds the mailbox. `callback_url`: the address the browser returned to. `sender_name`: the
+    /// name on the mails the user sends; the one Microsoft knows if it's left out.
+    pub async fn finish(
+        &self,
+        callback_url: String,
+        sender_name: Option<String>,
+    ) -> Result<Account, CoreError> {
+        let (shared, sign_in) = (self.shared.clone(), self.sign_in.clone());
+        runtime::run(async move {
+            shared
+                .email
+                .finish_microsoft(&shared.accounts, &sign_in, &callback_url, sender_name)
+                .await
+        })
+        .await
+    }
+
+    /// Signs a mailbox that's here in again: Microsoft asks for that now and then.
+    pub async fn finish_again(
+        &self,
+        callback_url: String,
+        account_id: String,
+    ) -> Result<(), CoreError> {
+        let (shared, sign_in) = (self.shared.clone(), self.sign_in.clone());
+        runtime::run(async move {
+            let network = shared.accounts.get(&account_id)?;
+            email(&network)?.sign_in_again(&sign_in, &callback_url).await
+        })
+        .await
+    }
+}
+
 #[uniffi::export]
 impl EstuaryCore {
     /// How to reach the mailbox `address`: from what's known of big providers, from what the
@@ -35,6 +81,31 @@ impl EstuaryCore {
         address: String,
     ) -> Result<Option<EmailSettings>, CoreError> {
         runtime::run(async move { EmailContext::find_settings(&address).await }).await
+    }
+
+    /// The settings for `address` if its mailbox is at `provider`: for when the user knows more than
+    /// [`Self::find_email_settings`] found out. `None` for [`EmailProvider::Other`].
+    pub fn email_settings_at(
+        &self,
+        provider: EmailProvider,
+        address: String,
+    ) -> Result<Option<EmailSettings>, CoreError> {
+        EmailContext::settings_at(provider, &address)
+    }
+
+    /// Begins signing in to a mailbox at Microsoft (`EmailProvider::Microsoft`), which happens in
+    /// the browser. `address`: who will sign in, if that's known. `redirect_uri`: where the browser
+    /// goes after (the app's custom scheme on Android, a loopback address on the desktop).
+    pub fn microsoft_begin_login(
+        &self,
+        address: Option<String>,
+        redirect_uri: String,
+    ) -> Result<Arc<MicrosoftLogin>, CoreError> {
+        let sign_in = EmailContext::start_microsoft(address.as_deref(), &redirect_uri)?;
+        Ok(Arc::new(MicrosoftLogin {
+            shared: self.shared.clone(),
+            sign_in: Arc::new(sign_in),
+        }))
     }
 
     /// Adds a mailbox, once the servers for reading and for sending both accept the password.

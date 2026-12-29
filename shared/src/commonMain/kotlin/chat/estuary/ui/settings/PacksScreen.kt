@@ -1,5 +1,6 @@
 package chat.estuary.ui.settings
 
+import chat.estuary.ui.common.ScrollColumn
 import chat.estuary.platform.rememberMediaPicker
 import androidx.compose.runtime.getValue
 import androidx.compose.runtime.setValue
@@ -20,9 +21,7 @@ import androidx.compose.foundation.layout.fillMaxWidth
 import androidx.compose.foundation.layout.padding
 import androidx.compose.foundation.layout.size
 import androidx.compose.foundation.layout.width
-import androidx.compose.foundation.rememberScrollState
 import androidx.compose.foundation.shape.RoundedCornerShape
-import androidx.compose.foundation.verticalScroll
 import androidx.compose.material.icons.Icons
 import androidx.compose.material.icons.automirrored.filled.ArrowBack
 import androidx.compose.material.icons.filled.Add
@@ -92,14 +91,14 @@ fun PacksScreen(onBack: () -> Unit) {
             )
         },
     ) { padding ->
-        Column(Modifier.fillMaxSize().padding(padding).verticalScroll(rememberScrollState())) {
+        ScrollColumn(Modifier.fillMaxSize().padding(padding)) {
             if (account == null) {
                 Text(
                     stringResource(Res.string.packs_no_matrix),
                     color = MaterialTheme.colorScheme.onSurfaceVariant,
                     modifier = Modifier.padding(24.dp),
                 )
-                return@Column
+                return@ScrollColumn
             }
             if (accounts.size > 1) {
                 AccountPicker(accounts, account, onSelect = { selectedId = it.id }, modifier = Modifier.padding(vertical = 8.dp))
@@ -123,7 +122,7 @@ fun PacksScreen(onBack: () -> Unit) {
 @Composable
 fun RoomPackPopup(chat: ChatRef, onDismiss: () -> Unit) {
     AppPopup(onDismissRequest = onDismiss) {
-        Column(Modifier.verticalScroll(rememberScrollState()).padding(start = 20.dp, end = 20.dp, bottom = 16.dp)) {
+        ScrollColumn(inside = Modifier.padding(start = 20.dp, end = 20.dp, bottom = 16.dp)) {
             Text(stringResource(Res.string.packs_room), style = MaterialTheme.typography.titleLarge, modifier = Modifier.padding(bottom = 8.dp))
             PackEditor(chat.accountId, roomId = chat.id)
             Row(horizontalArrangement = Arrangement.End, modifier = Modifier.fillMaxWidth()) {

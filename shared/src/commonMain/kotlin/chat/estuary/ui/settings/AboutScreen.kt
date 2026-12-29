@@ -1,5 +1,7 @@
 package chat.estuary.ui.settings
 
+import chat.estuary.ui.common.ScrollColumn
+import chat.estuary.ui.common.ListColumn
 import androidx.compose.runtime.getValue
 import chat.estuary.app.AppServices
 import chat.estuary.app.LocalApp
@@ -20,11 +22,8 @@ import androidx.compose.foundation.layout.fillMaxSize
 import androidx.compose.foundation.layout.fillMaxWidth
 import androidx.compose.foundation.layout.heightIn
 import androidx.compose.foundation.layout.padding
-import androidx.compose.foundation.lazy.LazyColumn
 import androidx.compose.foundation.lazy.items
-import androidx.compose.foundation.rememberScrollState
 import androidx.compose.foundation.shape.RoundedCornerShape
-import androidx.compose.foundation.verticalScroll
 import androidx.compose.material.icons.Icons
 import androidx.compose.material.icons.automirrored.filled.ArrowBack
 import androidx.compose.material3.CircularProgressIndicator
@@ -69,14 +68,14 @@ private fun BackScaffold(title: String, onBack: () -> Unit, content: @Composable
 }
 
 /** Estuary's privacy policy (also in its Google Play listing). */
-const val PRIVACY_POLICY_URL = "https://estuary.devs.surf/privacy"
+const val PRIVACY_POLICY_URL = "https://estuary.chat/privacy"
 
 /** The app's version, what it keeps where, its privacy policy, and the open-source libraries it is built from. */
 @Composable
 fun AboutScreen(onBack: () -> Unit, onOpenLicenses: () -> Unit, onReport: () -> Unit) {
     val version = LocalApp.current.appVersion
     BackScaffold(stringResource(Res.string.about_title), onBack) { padding ->
-        Column(Modifier.padding(padding).verticalScroll(rememberScrollState())) {
+        ScrollColumn(Modifier.padding(padding)) {
             Column(horizontalAlignment = Alignment.CenterHorizontally, modifier = Modifier.fillMaxWidth().padding(24.dp)) {
                 BrandMark()
                 Text(stringResource(Res.string.app_name), style = MaterialTheme.typography.headlineSmall, modifier = Modifier.padding(top = 12.dp))
@@ -147,7 +146,7 @@ fun LicensesScreen(onBack: () -> Unit) {
             return@BackScaffold
         }
         val shown = all.libraries.filter { query.isBlank() || it.name.contains(query.trim(), ignoreCase = true) }
-        LazyColumn(contentPadding = padding) {
+        ListColumn(contentPadding = padding) {
             item {
                 OutlinedTextField(
                     value = query,
@@ -170,7 +169,7 @@ fun LicensesScreen(onBack: () -> Unit) {
                 onDismissRequest = { open = null },
                 title = { Text(library.name) },
                 text = {
-                    Column(Modifier.heightIn(max = 480.dp).verticalScroll(rememberScrollState())) {
+                    ScrollColumn(Modifier.heightIn(max = 480.dp)) {
                         if (library.url.isNotEmpty()) Text(library.url, style = MaterialTheme.typography.labelMedium, color = MaterialTheme.colorScheme.primary)
                         library.texts.mapNotNull { all.texts[it] }.forEach { text ->
                             Text(text, fontFamily = FontFamily.Monospace, fontSize = 11.sp, modifier = Modifier.padding(top = 12.dp))

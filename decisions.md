@@ -67,7 +67,7 @@ rust/                   the Rust core: a Cargo workspace
                         list, timeline, message index fed from the event cache)
   crates/whatsapp/      estuary-whatsapp: whatsapp-rust backend (session, events, message store,
                         history, timeline)
-  crates/email/         estuary-email: a mailbox by IMAP and SMTP, each thread a chat (sign-in, sync,
+  crates/email/         estuary-email: a mailbox by IMAP and SMTP or Microsoft Graph, each thread a chat (sign-in, sync,
                         mail store, threads, reading and writing mails)
   crates/ffi/           estuary-ffi: derive macros that let estuary-core export estuary-base's types
   uniffi-bindgen/       host tool that generates Kotlin from the built .so (same UniFFI version)
@@ -150,8 +150,10 @@ android/                Gradle module :android, the Android app (version, signin
     ui/navigation/      Navigation 3 back stacks (onboarding, main), adaptive list-detail layout
 ```
 
-Estuary's site (estuary.devs.surf: what it is and its privacy policy, static SvelteKit served by
+Estuary's site (estuary.chat: what it is and its privacy policy, static SvelteKit served by
 Caddy) lives in its own repository, [estuary-chat/site](https://github.com/estuary-chat/site).
+Until 0.11.0 the app used `estuary.devs.surf`. It serves the same and has to stay: those versions,
+the push settings they made on homeservers, and widgets already added to rooms have that address.
 
 ## Building
 
@@ -836,12 +838,20 @@ own sessions.
   it's read again: the user's own profiles (`OwnProfiles.kt`), a chat's picture, name and
   description, and who a member is (not their role, nor whether they're blocked).
 - **Spaces** show their rooms and sub-spaces from the server's hierarchy, joined or not, with
-  Join; WhatsApp communities appear as spaces.
+  Join; WhatsApp communities appear as spaces. A space opens as its list of rooms wherever it's
+  opened from; its own chat is behind "Space chat" at the top.
+- **Nothing is joined without asking.** Tapping a room, space or group the user isn't in shows its
+  details (`RoomDetails.kt`): picture, name, topic, how many people, who can join. Only Join joins.
+  It's the same in spaces, communities, the directory, links, QR codes and New chat. The core asks
+  the server (`matrix_room_preview`, MSC3266's room summary). Rooms that take requests to join say
+  so, but Estuary can't send one on Matrix yet.
+- **Encryption of a new room** is a switch the user sees, on for private rooms at first. Direct chats
+  start encrypted; a space has no messages, so it has no switch.
 - **New:** chat (people search in Matrix user directories and WhatsApp contacts), room or group,
   space or community, room directory, QR code scanner (matrix.to, wa.me and WhatsApp group invite
   links), and an invite link with its QR code.
 - **Appearance:** theme, pure black, font, interface size, text size, density, preview lines, avatar shape,
-  network badges, bubble color and corners, where message times show, tab labels. Colors: Estuary
+  network badges, how links to rooms and groups look, bubble color and corners, where message times show, tab labels. Colors: Estuary
   orange, a color of the user's ("fidelity", which keeps it as chosen), or the system's: Material
   You from the wallpaper on Android; on the desktop its accent color (Windows' DWM accent; on
   Linux the settings portal's, then GNOME's or KDE's setting), made as Android makes Material You
@@ -1088,6 +1098,24 @@ own sessions.
   message". Opened from a notification, shortcut, link or bubble, it asks first.
 - **Quick reactions:** the six offered first are yours to pick, or the ones you use most (each use
   adds to an emoji's score while all scores fade a little; Settings › Emoji and reactions).
+- **Links across networks** (`MatrixPills.kt`, `DeepLinks.kt`): links to Matrix rooms and WhatsApp
+  groups, people and channels are pills in the chats of either network, with the network's logo in
+  front where it isn't the chat's own. Settings › Links: picture and name, name only, or the address
+  as written.
+  - What a link leads to is kept in memory (`LinkReferences`, the last 500) and asked for once, when
+    the pill first shows; one that couldn't be found is asked for again after five minutes. Drawing
+    a message only looks there. A WhatsApp invite isn't looked up, as nobody asked WhatsApp for it
+    yet: it says "WhatsApp group" until the user opens it, or if they made the link here.
+  - Which account opens a link is asked when there are several, whichever network the chat is on.
+    "Don't ask again" keeps the answer per account the link came from and network it leads to
+    (`linkAccounts`), listed under Settings › Links. The link's menu has "Open with another account…".
+  - "#" in the composer also finds rooms of the user's other Matrix accounts and WhatsApp groups
+    (switch in Settings › Links). Picking one writes a link, made then: the room's address, or an
+    invite link, which WhatsApp gives only to those the group allows. They aren't preselected, so
+    Enter still sends.
+- **Scrollbars (desktop):** Compose's own, see-through until the pointer is within 12 dp of the edge
+  (`ListColumn`, `ScrollColumn`, `EdgeScrollbar` in `ui/common/Scrollbars.kt`). New lists and pages
+  use those.
 - **Links into the app:** `matrix:` URIs, `https://matrix.to/#/…`, WhatsApp links (see
   [WhatsApp links](#whatsapp-links)), and `estuary://` followed by any of those
   (`estuary://matrix.to/#/@alice:example.org`, `estuary://wa.me/91…`,
@@ -1205,7 +1233,7 @@ kills the process (`START_STICKY`).
 **Matrix push** (`push/Push.kt`; Settings › Notifications › Matrix messages arrive by): each Matrix
 account registers a pusher (`set_push`, format `event_id_only`, appended so accounts sharing the
 device don't replace each other). With **Firebase** (the default) the homeserver calls Estuary's
-gateway, Sygnal on estuary.devs.surf (`deploy/push/` in
+gateway, Sygnal on estuary.chat (`deploy/push/` in
 [estuary-chat/site](https://github.com/estuary-chat/site)), which hands the room and event ids to
 Firebase Cloud Messaging; with **UnifiedPush** the distributor's own Matrix gateway (found at its
 endpoint's host, else UnifiedPush's public one) does it. A push starts the app (and with it the
@@ -1284,7 +1312,7 @@ unread messages or a dot (Settings › Notifications), muted and archived chats 
 
 ### Privacy and updates
 
-Estuary sends nothing to its developers by itself: no analytics, no ads, no tracking. Its own site, `estuary.devs.surf`
+Estuary sends nothing to its developers by itself: no analytics, no ads, no tracking. Its own site, `estuary.chat`
 ([estuary-chat/site](https://github.com/estuary-chat/site)), is static: what Estuary is, and the privacy policy (`/privacy`), which the Play listing and
 Settings › About link to. 0.4.0 also clears what 0.3's update checks kept on the phone (their
 usage-numbers choice and random ID, downloaded updates, their notification channel;
@@ -1576,7 +1604,7 @@ lets it. On by default, no setting (the user's call: tested and shipped directly
 - **The list to pick from** (from 0.10.0; `widgets/AddWidget.kt`, `rust/crates/base/src/site.rs`): Add
   widget shows the widgets of Estuary's own site, in groups, as a grid that has room for many, with
   a search. Picking one says what it is, with a page to try it on. The list is
-  `https://estuary.devs.surf/widgets.json`, fetched when Add widget opens, so new ones need no new
+  `https://estuary.chat/widgets.json`, fetched when Add widget opens, so new ones need no new
   app; if it can't be fetched, adding by address still works.
 - **In the chat** (`shared/…/widgets/WidgetsUi.kt`, `WidgetsViewModel.kt`):
   - a one-line chip above the messages lists them until it's closed; it comes back when the room's
@@ -1893,9 +1921,9 @@ store through `rustls-platform-verifier`, which calls into the JVM:
 - **Discovery:** the server name or URL is resolved via `.well-known`; native sliding sync and the
   available sign-in methods (password, OAuth) are detected.
 - **OAuth (Matrix Authentication Service):** Estuary registers dynamically and opens the server's
-  sign-in page in a Custom Tab. The browser redirects to `surf.devs.estuary:/oauth/callback`,
+  sign-in page in a Custom Tab. The browser redirects to `chat.estuary:/oauth/callback`,
   which `MainActivity` (`singleTask`) hands to the waiting login flow. The client identity is in
-  `core/OAuthClient.kt`: `client_uri` `https://estuary.devs.surf` (since 0.5.0), with the privacy
+  `core/OAuthClient.kt`: `client_uri` `https://estuary.chat` (since 0.11.1), with the privacy
   policy and logo on the same host, as MAS requires; MAS also requires the redirect scheme to be
   the reverse-DNS of `client_uri`'s host. The redirect URI is given per sign-in
   (`MatrixLogin.start_oauth(redirect_uri)`, from `Platform.prepareSignInReturn`): the desktop opens
@@ -2003,11 +2031,28 @@ store through `rustls-platform-verifier`, which calls into the JVM:
 ### Email (from 0.11.0)
 
 A mailbox beside the chats (`rust/crates/email`; screens in `shared/…/ui/email/`), read by IMAP and
-sent by SMTP with a password. "Beta" in Add account; nothing else shows it until there's an account.
+sent by SMTP with a password, or both by Microsoft's API. "Beta" in Add account; nothing else shows it until there's an account.
 
 - **No sign-in with Google.** Reading Gmail with OAuth is a restricted scope: a public app needs a
   security assessment that costs money every year. An app password (needs 2-Step Verification)
-  works without one. Microsoft takes no passwords any more; its sign-in is free and comes next.
+  works without one.
+- **Microsoft** (from 0.11.1; Outlook.com, Hotmail, Microsoft 365): `microsoft.rs` signs in,
+  `graph.rs` and `graph_sync.rs` do what IMAP and SMTP do elsewhere.
+  - **Graph rather than IMAP and SMTP,** as those are switched off in many of these mailboxes: a
+    personal test account refused both and took Graph. Mails are still fetched and sent as MIME, so
+    reading, threads and writing are the same code as for everyone else.
+  - **Sign-in** is OAuth with PKCE in the browser. The client id is in the source; it isn't a secret,
+    and there is none. It comes back to `http://localhost:<port>` on the desktop and to
+    `chat.estuary://oauth/callback` on Android. The refresh token is sealed like the passwords.
+    Permissions: `Mail.ReadWrite` and `Mail.Send`.
+  - **Which addresses:** Microsoft's own domains and `iiit.ac.in` with everything under it
+    (`discover.rs`), and domains whose settings point there. For one nobody knows, the user can say
+    it's Microsoft.
+  - **Work and college accounts** may need an administrator's approval, as Estuary isn't a verified
+    publisher. [estuary.chat/microsoft](https://estuary.chat/microsoft) has the steps, and
+    the sign-in screen links to it.
+  - **New mail:** Graph tells of changes only to a web server, which Estuary doesn't have. The inbox
+    is asked every minute on the desktop and every two on Android, with the cursor of its last answer.
 - **One thread is one chat,** named after its subject. Threads are made from `Message-ID`,
   `In-Reply-To` and `References`, the same for every provider (Gmail's own thread ids aren't used).
   A mail that answers without saying which joins a thread of the same subject from the last 30 days.
@@ -2026,8 +2071,9 @@ sent by SMTP with a password. "Beta" in Add account; nothing else shows it until
 - **Connections** are TLS or STARTTLS with a certificate the system trusts. Unencrypted ones only to
   this same device (a mail bridge such as Proton's). The password is sealed like Matrix's session
   (`login.sealed`). Three refusals in a row count as signed out; the mail stays.
-- **Sync** (`sync.rs`): one connection waits in the inbox (IDLE, renewed every 10 minutes; servers
-  without it are asked every 2), another reads and writes and closes when idle, up to three more
+- **Sync** (`sync.rs`): one connection waits in the inbox (IDLE, renewed every 10 minutes; it is
+  looked at once after each start, for mail that came just before; servers without it are asked every
+  minute, on Android every two), another reads and writes and closes when idle, up to three more
   fetch files. Folders are found by their role: Inbox, Sent and Archive, or Gmail's All Mail, then
   the user's own; bin, spam and drafts are left out. The last 90 days first (30 days, a year or all,
   per account). Mails up to 100 KB are fetched whole, of bigger ones the text; files when opened.
@@ -2336,7 +2382,7 @@ on 1.13 unchanged. MapLibre Compose 0.20 didn't (its snapshotter used a 1.12 int
 
 Not built yet, roughly in the planned order:
 
-1. **Email, the rest:** signing in with Microsoft (Outlook, Hotmail, Microsoft 365).
+1. **Email, the rest:** mail from Microsoft without asking every minute or two (needs a server).
 2. **WhatsApp without the always-on service:** Matrix uses push since 0.6.0, but WhatsApp doesn't
    push to linked devices, so WhatsApp accounts still keep a connection open.
 3. **WhatsApp Status and Channels, the rest:** both are in since 0.7.0, off by default (see

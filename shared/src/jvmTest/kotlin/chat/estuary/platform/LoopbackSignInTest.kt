@@ -1,5 +1,6 @@
 package chat.estuary.platform
 
+import chat.estuary.core.SignInWith
 import org.junit.Assert.assertEquals
 import org.junit.Assert.assertTrue
 import org.junit.Test
@@ -27,7 +28,7 @@ class LoopbackSignInTest {
         val listener = LoopbackSignIn()
         val delivered = ArrayBlockingQueue<String>(4)
         var returns = 0
-        val redirect = listener.start(LoopbackSignIn.page("Estuary", "Done <here>"), { delivered.add(it) }) { returns++ }
+        val redirect = listener.start(SignInWith.Matrix, LoopbackSignIn.page("Estuary", "Done <here>"), { delivered.add(it) }) { returns++ }
         try {
             assertTrue(redirect, Regex("""http://127\.0\.0\.1:\d+/oauth/callback""").matches(redirect))
 
@@ -50,11 +51,27 @@ class LoopbackSignInTest {
         }
     }
 
+    /** Microsoft knows only "http://localhost", with any port and nothing after it. */
+    @Test
+    fun microsoftReturnsToLocalhost() {
+        val listener = LoopbackSignIn()
+        val delivered = ArrayBlockingQueue<String>(4)
+        val redirect = listener.start(SignInWith.Microsoft, "Done", { delivered.add(it) }) {}
+        try {
+            assertTrue(redirect, Regex("""http://localhost:\d+""").matches(redirect))
+            assertEquals(404, get("$redirect/favicon.ico").first)
+            assertEquals(200 to "Done", get("$redirect/?code=abc&state=xyz"))
+            assertEquals("$redirect?code=abc&state=xyz", delivered.poll(5, TimeUnit.SECONDS))
+        } finally {
+            listener.stop()
+        }
+    }
+
     @Test
     fun aNewSignInReplacesTheListener() {
         val listener = LoopbackSignIn()
-        val first = listener.start("", {}) {}
-        val second = listener.start("", {}) {}
+        val first = listener.start(SignInWith.Matrix, "", {}) {}
+        val second = listener.start(SignInWith.Matrix, "", {}) {}
         try {
             assertTrue(runCatching { get("$first?code=a") }.isFailure)
             assertEquals(200, get("$second?code=b").first)

@@ -1,5 +1,6 @@
 package chat.estuary.desktop
 
+import chat.estuary.links.DeepLinks
 import chat.estuary.widgets.LocalWidgetWindow
 import androidx.compose.runtime.CompositionLocalProvider
 import coil3.ImageLoader
@@ -127,6 +128,8 @@ fun main(args: Array<String>) {
             app.platform.window?.run { if (isMinimized()) restore(); toFront() }
         }
         LaunchedEffect(Unit) { SingleInstance.activations.collect { showWindow() } }
+        // A question about a link is asked in this window, also for one in a chat's own.
+        LaunchedEffect(Unit) { DeepLinks.prompt.collect { if (it != null) showWindow() } }
         LaunchedEffect(Unit) {
             SingleInstance.shares.collect { shared ->
                 showWindow()
@@ -244,7 +247,7 @@ fun main(args: Array<String>) {
                         EstuaryTheme {
                             WindowFrameColors()
                             ToastHost(app.platform.toasts) {
-                                PasscodeLockHost(app.appLock) { EstuaryApp() }
+                                PasscodeLockHost(app.appLock) { DesktopLinks(app, toFront = {}) { EstuaryApp() } }
                             }
                         }
                     }
@@ -257,7 +260,7 @@ fun main(args: Array<String>) {
             // Chats popped out of the main window.
             val chatWindows by app.platform.openChatWindows.collectAsState()
             chatWindows.forEach { target ->
-                key(target.chat) { ChatWindow(app, target, icon, onClose = { app.platform.closeChatWindow(target.chat) }) }
+                key(target.chat) { ChatWindow(app, target, icon, onClose = { app.platform.closeChatWindow(target.chat) }, showMain = showWindow) }
             }
         }
     }

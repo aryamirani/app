@@ -1,5 +1,7 @@
 package chat.estuary.ui.chatinfo
 
+import chat.estuary.ui.common.ScrollColumn
+import chat.estuary.ui.common.ListColumn
 import androidx.compose.runtime.getValue
 import androidx.compose.runtime.setValue
 import chat.estuary.resources.*
@@ -15,9 +17,6 @@ import androidx.compose.foundation.layout.Spacer
 import androidx.compose.foundation.layout.fillMaxWidth
 import androidx.compose.foundation.layout.padding
 import androidx.compose.foundation.layout.width
-import androidx.compose.foundation.rememberScrollState
-import androidx.compose.foundation.verticalScroll
-import androidx.compose.foundation.lazy.LazyColumn
 import androidx.compose.foundation.lazy.items
 import androidx.compose.foundation.shape.RoundedCornerShape
 import androidx.compose.material.icons.Icons
@@ -117,7 +116,7 @@ fun MembersScreen(chat: ChatRef, onBack: () -> Unit, onInvite: () -> Unit, modif
         },
         snackbarHost = { SnackbarHost(snackbar) },
     ) { padding ->
-        LazyColumn(Modifier.padding(padding)) {
+        ListColumn(Modifier.padding(padding)) {
             item {
                 OutlinedTextField(
                     value = query,
@@ -281,7 +280,7 @@ private fun MemberSheet(
         }
     }
     AppPopup(onDismissRequest = onDismiss) {
-        Column(Modifier.padding(bottom = 24.dp).verticalScroll(rememberScrollState())) {
+        ScrollColumn(Modifier.padding(bottom = 24.dp)) {
             Row(verticalAlignment = Alignment.CenterVertically, modifier = Modifier.padding(horizontal = 24.dp, vertical = 8.dp)) {
                 InitialsAvatar(member.name, member.userId, size = 52.dp, avatarUrl = member.avatarUrl, accountId = chat.accountId)
                 Spacer(Modifier.width(12.dp))

@@ -15,9 +15,11 @@ use matrix_sdk_ui::{
 };
 use tokio::sync::watch;
 
-use super::{chat_summary, room_error};
+use super::{chat_summary, references, room_error};
 use estuary_base::{
-    api::types::{ChatRef, ChatSummary, Membership, NetworkKind, SpaceChild, SpaceChildren},
+    api::types::{
+        ChatRef, ChatSummary, Membership, NetworkKind, RoomAccess, SpaceChild, SpaceChildren,
+    },
     error::CoreError,
     networks::NetworkSpaceView,
     runtime::{self, AbortOnDrop},
@@ -143,5 +145,10 @@ fn child(account_id: &Arc<str>, room: &SpaceRoom) -> SpaceChild {
             Some(RoomState::Invited) => Membership::Invited,
             _ => Membership::NotJoined,
         },
+        alias: room.canonical_alias.as_ref().map(ToString::to_string),
+        access: room
+            .join_rule
+            .as_ref()
+            .map_or(RoomAccess::Unknown, references::access),
     }
 }

@@ -89,6 +89,9 @@
     <string name="prefs_save_gallery">Save to gallery</string>
     <string name="prefs_save_gallery_summary">Received photos and videos are copied to your phone's gallery once downloaded</string>
     <!-- Notifications -->
+    <string name="prefs_notify_matrix">Matrix notifications</string>
+    <string name="prefs_notify_whatsapp">WhatsApp notifications</string>
+    <string name="prefs_notify_email">Email notifications</string>
     <string name="prefs_hide_text">Hide message text</string>
     <string name="prefs_hide_text_summary">Notifications show who wrote, but say “New message” instead of what they wrote</string>
     <string name="prefs_mentions_only">Groups: only mentions</string>

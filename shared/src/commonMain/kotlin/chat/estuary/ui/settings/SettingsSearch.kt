@@ -99,6 +99,7 @@ private fun rows(section: PreferenceSection, prefs: AppPrefs) = when (section) {
         Res.string.prefs_save_gallery,
     )
     PreferenceSection.Notifications -> listOf(
+        Res.string.prefs_notify_matrix, Res.string.prefs_notify_whatsapp, Res.string.prefs_notify_email,
         Res.string.prefs_hide_text, Res.string.prefs_mentions_only, Res.string.prefs_reaction_notifications,
     )
     PreferenceSection.Privacy -> listOf(Res.string.prefs_block_screenshots, Res.string.prefs_incognito_keyboard)

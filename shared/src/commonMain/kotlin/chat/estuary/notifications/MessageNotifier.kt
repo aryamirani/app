@@ -17,6 +17,7 @@ import chat.estuary.core.incomingMessages
 import chat.estuary.prefs.AppPrefs
 import chat.estuary.prefs.AppPrefsStore
 import chat.estuary.prefs.ReactionNotifications
+import chat.estuary.prefs.notifiesFor
 import kotlinx.coroutines.CoroutineScope
 import kotlinx.coroutines.CoroutineStart
 import kotlinx.coroutines.Dispatchers
@@ -130,7 +131,7 @@ class MessageNotifier<I : Any>(
 
     private fun postNow(chat: ChatRef) {
         val entry = shown[chat] ?: return
-        if (chat in visibleChats.value) return
+        if (!prefs.current.notifiesFor(chat.network) || chat in visibleChats.value) return
         lastPosted[chat] = elapsedRealtimeMillis()
         notifier.notifyMessages(entry.target, entry.lines.toList(), unreadCount = entry.ids.size, chatIcon = entry.chatIcon)
     }
@@ -190,15 +191,20 @@ class MessageNotifier<I : Any>(
                     }
             }
             launch { visibleChats.collect { chats -> chats.forEach { dismiss(it) } } }
+            launch {
+                prefs.prefs.map { it.mutedNotificationNetworks }.distinctUntilChanged().collect { muted ->
+                    shown.keys.filter { it.network in muted }.forEach { dismiss(it) }
+                }
+            }
         }
     }
 
     private suspend fun onMessage(message: IncomingMessage) {
-        if (message.chat in visibleChats.value) return
-        // Direct chats always notify.
+        if (!prefs.current.notifiesFor(message.chat.network) || message.chat in visibleChats.value) return
         if (!message.isDirect && !message.isMention && prefs.current.groupsMentionsOnly) return
         val locked = isLocked(message.chat)
         val lockedName = getString(Res.string.chat_lock_notification_name)
+        if (!prefs.current.notifiesFor(message.chat.network)) return
         val target = if (locked) {
             ChatTarget(message.chat, lockedName, isDirect = true)
         } else {
@@ -232,7 +238,7 @@ class MessageNotifier<I : Any>(
     }
 
     private suspend fun onReaction(reaction: IncomingReaction) {
-        if (reaction.chat in visibleChats.value) return
+        if (!prefs.current.notifiesFor(reaction.chat.network) || reaction.chat in visibleChats.value) return
         when (prefs.current.reactionNotifications) {
             ReactionNotifications.Off -> return
             ReactionNotifications.DirectOnly -> if (!reaction.isDirect) return
@@ -240,6 +246,7 @@ class MessageNotifier<I : Any>(
         }
         val locked = isLocked(reaction.chat)
         val lockedName = getString(Res.string.chat_lock_notification_name)
+        if (!prefs.current.notifiesFor(reaction.chat.network)) return
         val target = if (locked) {
             ChatTarget(reaction.chat, lockedName, isDirect = true)
         } else {
@@ -310,14 +317,14 @@ class MessageNotifier<I : Any>(
             return
         }
         heldPosts.remove(removed.chat)?.cancel()
-        if (removed.chat in visibleChats.value) return
+        if (!prefs.current.notifiesFor(removed.chat.network) || removed.chat in visibleChats.value) return
         notifier.notifyMessages(entry.target, entry.lines.toList(), unreadCount = entry.ids.size, silent = true, chatIcon = entry.chatIcon)
     }
 
     /** The user replied from the notification: show the reply, quietly, until the chat is read. */
     suspend fun onReplied(target: ChatTarget, text: String) = withContext(confined) {
         val entry = shown[target.chat]
-        if (entry == null) {
+        if (entry == null || !prefs.current.notifiesFor(target.chat.network)) {
             notifier.cancelUnlessBubbled(target)
             return@withContext
         }
@@ -333,6 +340,7 @@ class MessageNotifier<I : Any>(
     /** Sending the reply failed: re-post as it was, so the reply field is usable again. */
     suspend fun onReplyFailed(target: ChatTarget) = withContext(confined) {
         val entry = shown[target.chat] ?: return@withContext
+        if (!prefs.current.notifiesFor(target.chat.network)) return@withContext
         heldPosts.remove(target.chat)?.cancel()
         notifier.notifyMessages(entry.target, entry.lines.toList(), unreadCount = entry.ids.size, silent = true, chatIcon = entry.chatIcon)
     }

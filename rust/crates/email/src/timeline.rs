@@ -334,6 +334,7 @@ impl NetworkTimeline for EmailTimeline {
     async fn message_info(&self, event_id: &str) -> Result<MessageInfo, CoreError> {
         let row = self.network()?.mail(event_id).await?;
         Ok(MessageInfo {
+            opened_by: None,
             sent_ms: u64::try_from(row.timestamp_ms).unwrap_or(0),
             edited_ms: None,
             read_by: Vec::new(),

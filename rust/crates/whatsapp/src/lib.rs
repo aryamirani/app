@@ -1990,7 +1990,13 @@ impl WhatsAppNetwork {
                     chat.clone()
                 };
                 self.store
-                    .add_read_receipts(&chat, ids(), reader, receipt.timestamp.as_millis())
+                    .add_read_receipts(
+                        &chat,
+                        ids(),
+                        reader,
+                        receipt.timestamp.as_millis(),
+                        matches!(receipt.r#type, ReceiptType::Played),
+                    )
                     .await
             }
             // The user read the chat on another of their devices.

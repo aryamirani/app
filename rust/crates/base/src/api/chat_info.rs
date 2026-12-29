@@ -13,6 +13,8 @@ pub struct MessageInfo {
     /// is on this message or a later one (the time is when they read up to there), other than the
     /// user and the sender.
     pub read_by: Vec<ReadReceipt>,
+    /// Who opened a sent WhatsApp view-once message, latest first. None for other messages.
+    pub opened_by: Option<Vec<ReadReceipt>>,
     /// Who it reached but who hasn't read it yet, the latest first (WhatsApp, own messages).
     pub delivered_to: Vec<ReadReceipt>,
     /// The network reports who a message reached (WhatsApp, own messages). Matrix doesn't, so

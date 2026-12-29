@@ -201,6 +201,7 @@ pub(crate) async fn message_info(
         sent_ms: u64::try_from(info.timestamp_ms).unwrap_or_default(),
         edited_ms: info.edited_ms.and_then(|ms| u64::try_from(ms).ok()),
         read_by,
+        opened_by: info.opened.map(|rows| rows.iter().map(person).collect()),
         delivered_to,
         // WhatsApp sends receipts to the sender only.
         tracks_delivery: info.from_me,

@@ -31,7 +31,13 @@ internal suspend fun recentProfile(accountId: String, maxAgeMs: Long, read: susp
     // One at a time: several places want it as the app starts.
     reading.getOrPut(accountId) { Mutex() }.withLock {
         profiles[accountId]?.takeIf { epochMillis() - it.atMs < maxAgeMs }?.profile
-            ?: read().also { profiles.put(accountId, ReadProfile(it, epochMillis())) }
+            ?: read().orLast(lastOwnProfile(accountId)).also { profiles.put(accountId, ReadProfile(it, epochMillis())) }
     }
+
+/** With what couldn't be read as it was [last] (and still marked as not known). */
+private fun OwnProfile.orLast(last: OwnProfile?): OwnProfile = copy(
+    name = if (nameKnown) name else last?.name,
+    about = if (aboutKnown) about else last?.about,
+)
 
 private const val OWN_PROFILE_MAX_AGE_MS = 60 * 60_000L

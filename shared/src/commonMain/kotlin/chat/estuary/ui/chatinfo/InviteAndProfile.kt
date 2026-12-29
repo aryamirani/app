@@ -4,6 +4,7 @@ import chat.estuary.platform.rememberMediaPicker
 import androidx.compose.runtime.getValue
 import androidx.compose.runtime.setValue
 import chat.estuary.app.LocalApp
+import org.jetbrains.compose.resources.StringResource
 import org.jetbrains.compose.resources.getString
 import chat.estuary.platform.toast
 import chat.estuary.core.HistoryShare
@@ -271,6 +272,8 @@ private data class ProfileChange(val name: String?, val avatar: String?, val abo
 
 private val profileChanges = ServerChanges<String, ProfileChange>()
 
+private fun hint(text: StringResource?): (@Composable () -> Unit)? = text?.let { { Text(stringResource(it)) } }
+
 /**
  * The user's own name, picture and (WhatsApp) About on one account: as last read at first, to be
  * changed once they're read again.
@@ -363,21 +366,24 @@ fun ProfileScreen(accountId: String, network: NetworkKind, onBack: () -> Unit, m
             OutlinedTextField(
                 value = name,
                 onValueChange = { name = it },
-                enabled = !busy,
+                enabled = !busy && p?.nameKnown == true,
                 label = { Text(stringResource(Res.string.profile_name)) },
+                supportingText = hint(Res.string.profile_unread.takeIf { current && p?.nameKnown == false }),
                 singleLine = true,
                 modifier = Modifier.fillMaxWidth(),
             )
             OutlinedTextField(
                 value = about,
                 onValueChange = { about = it },
-                enabled = !busy,
+                enabled = !busy && p?.aboutKnown == true,
                 label = { Text(stringResource(if (network == NetworkKind.WHATS_APP) Res.string.profile_about else Res.string.profile_status)) },
-                supportingText = if (network == NetworkKind.MATRIX) {
-                    { Text(stringResource(Res.string.profile_status_hint)) }
-                } else {
-                    null
-                },
+                supportingText = hint(
+                    when {
+                        current && p?.aboutKnown == false -> Res.string.profile_unread
+                        network == NetworkKind.MATRIX -> Res.string.profile_status_hint
+                        else -> null
+                    },
+                ),
                 modifier = Modifier.fillMaxWidth(),
             )
             // WhatsApp: the username and its key, set in the phone app (linked devices can't).
@@ -396,7 +402,7 @@ fun ProfileScreen(accountId: String, network: NetworkKind, onBack: () -> Unit, m
                 }
             }
             Button(
-                enabled = !busy && name.isNotBlank(),
+                enabled = !busy && (name.isNotBlank() || p?.nameKnown == false),
                 onClick = {
                     save(
                         name.takeIf { it != p?.name.orEmpty() },

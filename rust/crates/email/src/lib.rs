@@ -963,6 +963,8 @@ impl Network for EmailNetwork {
             name: self.from().name,
             avatar_url: None,
             about: None,
+            name_known: true,
+            about_known: true,
             username: None,
             username_key: None,
         })

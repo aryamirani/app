@@ -119,7 +119,7 @@ impl WhatsAppNetwork {
             .fetch_privacy_settings()
             .await
             .map_err(failed("cannot read your privacy settings"))?;
-        Ok(KEYS
+        let settings: Vec<_> = KEYS
             .into_iter()
             .filter_map(|key| {
                 let setting = settings.get(&category(key))?;
@@ -129,7 +129,23 @@ impl WhatsAppNetwork {
                     options: options(key),
                 })
             })
-            .collect())
+            .collect();
+        // It may have been changed on the phone since.
+        if let Some(receipts) = settings.iter().find(|s| s.key == PrivacyKey::ReadReceipts) {
+            self.keep_receipts(receipts.value).await?;
+        }
+        Ok(settings)
+    }
+
+    /// Keeps whether read receipts are sent, as WhatsApp's servers have it.
+    async fn keep_receipts(&self, value: PrivacyChoice) -> Result<(), CoreError> {
+        let on = match value {
+            PrivacyChoice::On => "1",
+            PrivacyChoice::Off => "0",
+            // A value newer than this app.
+            _ => return Ok(()),
+        };
+        self.store.set_meta(META_RECEIPTS, on.to_owned()).await
     }
 
     pub(crate) async fn set_privacy_impl(
@@ -146,8 +162,7 @@ impl WhatsAppNetwork {
             .map(drop)
             .map_err(failed("cannot change the setting"))?;
         if key == PrivacyKey::ReadReceipts {
-            let on = if value == PrivacyChoice::On { "1" } else { "0" };
-            self.store.set_meta(META_RECEIPTS, on.to_owned()).await?;
+            self.keep_receipts(value).await?;
         }
         Ok(())
     }

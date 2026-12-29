@@ -704,14 +704,26 @@ pub(super) async fn report(
     }
 }
 
+/// Whether a server's answer with this status means that it has nothing to give, not that it
+/// couldn't answer just now.
+fn refused(status: u16) -> bool {
+    (400..500).contains(&status) && status != 429
+}
+
 pub(super) async fn own_profile(client: &Client) -> Result<OwnProfile, CoreError> {
     use matrix_sdk::ruma::api::client::presence::get_presence;
     let account = client.account();
-    // The presence status message (servers may have presence off: then there's none).
+    // The presence status message.
     let status = async {
-        let request = get_presence::v3::Request::new(client.user_id()?.to_owned());
-        let status = client.send(request).await.ok()?.status_msg;
-        status.filter(|s| !s.trim().is_empty())
+        let Some(user) = client.user_id() else {
+            return Ok(None);
+        };
+        match client.send(get_presence::v3::Request::new(user.to_owned())).await {
+            Ok(presence) => Ok(presence.status_msg.filter(|s| !s.trim().is_empty())),
+            // Presence is off on the server, or was never set.
+            Err(e) if e.as_client_api_error().is_some_and(|e| refused(e.status_code.as_u16())) => Ok(None),
+            Err(e) => Err(e),
+        }
     };
     let avatar = async {
         match account.get_avatar_url().await {
@@ -723,9 +735,11 @@ pub(super) async fn own_profile(client: &Client) -> Result<OwnProfile, CoreError
     // At once: a slow server answers each in its own time.
     let (name, avatar, about) = tokio::join!(account.get_display_name(), avatar, status);
     Ok(OwnProfile {
+        name_known: name.is_ok(),
         name: name.ok().flatten(),
         avatar_url: avatar.map(|url| url.to_string()),
-        about,
+        about_known: about.is_ok(),
+        about: about.ok().flatten(),
         username: None,
         username_key: None,
     })

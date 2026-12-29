@@ -26,4 +26,15 @@ class OwnProfilesTest {
         assertEquals(2, asked)
         assertEquals("Me", lastOwnProfile("a")?.name)
     }
+
+    @Test
+    fun whatCouldNotBeReadStaysAsItWas() = runBlocking {
+        val profile = OwnProfile(name = "Me", avatarUrl = null, about = "Busy", username = null, usernameKey = null)
+        recentProfile("b", 0) { profile }
+        val unread = recentProfile("b", 0) { profile.copy(about = null, aboutKnown = false) }
+        assertEquals("Busy", unread.about)
+        assertEquals(false, unread.aboutKnown)
+        // Read, and there is none any more.
+        assertEquals(null, recentProfile("b", 0) { profile.copy(about = null) }.about)
+    }
 }

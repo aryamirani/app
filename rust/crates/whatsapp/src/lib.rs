@@ -4934,6 +4934,7 @@ impl Network for WhatsAppNetwork {
                 .create_subgroup(name.clone(), &people, parent)
                 .await
                 .map_err(|e| CoreError::network(format!("cannot create the group: {e}")))?;
+            locked(&self.community_groups).clear();
             created.metadata.id.to_non_ad().to_string()
         } else {
             let created = client

@@ -653,6 +653,7 @@
     <string name="profile_username">Username</string>
     <string name="profile_username_key">Username key: %1$s. People who find you by your username need it. You can change both in the WhatsApp app on your phone.</string>
     <string name="profile_username_hint">You can change it in the WhatsApp app on your phone.</string>
+    <string name="profile_unread">Couldn't be read right now. To change it, open this page again in a minute.</string>
     <string name="profile_status_hint">Shown with your presence, where your server shares it</string>
     <string name="ci_role">Role</string>
     <string name="ci_custom">Custom power level</string>

@@ -733,6 +733,12 @@ pub struct OwnProfile {
     pub avatar_url: Option<String>,
     /// WhatsApp "About"; Matrix status message (presence).
     pub about: Option<String>,
+    /// Whether `name` could be read: if not, there may be one.
+    #[uniffi(default = true)]
+    pub name_known: bool,
+    /// Whether `about` could be read: if not, there may be one.
+    #[uniffi(default = true)]
+    pub about_known: bool,
     /// WhatsApp: the user's username (without the `@`), if they set one.
     #[uniffi(default = None)]
     pub username: Option<String>,

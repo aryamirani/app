@@ -24,7 +24,7 @@ use whatsapp_rust::{
     wacore_binary::JidExt,
 };
 
-use super::{WhatsAppNetwork, person_label};
+use super::{WhatsAppNetwork, locked, person_label};
 use estuary_base::{
     api::types::{
         ChatAbilities, ChatChange, ChatDetails, ChatMember, ChatRef, ChatRole, HistoryShare,
@@ -63,7 +63,8 @@ fn failed<E: std::fmt::Display>(action: &'static str) -> impl Fn(E) -> CoreError
 struct AboutQuery(UsyncQuerySpec);
 
 impl IqSpec for AboutQuery {
-    type Response = Option<String>;
+    /// The About, if there is one; `None` if the answer isn't about the user at all.
+    type Response = Option<Option<String>>;
     type Error = std::convert::Infallible;
 
     fn build_iq(&self) -> InfoQuery<'static> {
@@ -71,10 +72,15 @@ impl IqSpec for AboutQuery {
     }
 
     fn parse_response(&self, response: &NodeRef<'_>) -> Result<Self::Response, Self::Error> {
-        Ok(response
-            .get_optional_child_by_tag(&["usync", "list", "user"])
-            .and_then(about_of))
+        Ok(about_in(response))
     }
+}
+
+/// The user's About in an answer; `None` if it says nothing about them.
+fn about_in(response: &NodeRef<'_>) -> Option<Option<String>> {
+    response
+        .get_optional_child_by_tag(&["usync", "list", "user"])
+        .map(about_of)
 }
 
 /// The About of `user` in an answer: the kind today's WhatsApp sets, else the older one.
@@ -596,6 +602,7 @@ impl WhatsAppNetwork {
                     .link_subgroups(jid, &subgroups)
                     .await
                     .map_err(failed("cannot add the groups"))?;
+                locked(&self.community_groups).clear();
                 self.sync_groups().await;
                 match linked.failed_groups.len() {
                     0 => Ok(()),
@@ -614,6 +621,7 @@ impl WhatsAppNetwork {
                     .unlink_subgroups(jid, &subgroups, false)
                     .await
                     .map_err(failed("cannot remove the groups"))?;
+                locked(&self.community_groups).clear();
                 self.sync_groups().await;
                 match unlinked.failed_groups.len() {
                     0 => Ok(()),
@@ -861,14 +869,16 @@ impl WhatsAppNetwork {
                 .client_opt()
                 .and_then(|c| c.pn())
                 .map(|pn| pn.to_non_ad().to_string()),
-            about,
+            name_known: true,
+            about_known: about.is_some(),
+            about: about.flatten(),
             username,
             username_key,
         })
     }
 
-    /// The user's own About; `None` if there is none or it can't be read.
-    async fn own_about(&self) -> Option<String> {
+    /// The user's own About, if they have one; `None` if it can't be read.
+    async fn own_about(&self) -> Option<Option<String>> {
         let client = self.client_opt()?;
         let own = client.pn()?.to_non_ad();
         let query = UsyncQuery::new(
@@ -972,5 +982,16 @@ mod tests {
         let never = NodeBuilder::new("text_status").build();
         assert_eq!(about([never, old()]).as_deref(), Some("Hey there"));
         assert_eq!(about([]), None);
+    }
+
+    #[test]
+    fn no_about_is_not_the_same_as_no_answer() {
+        let answer = |users: Vec<Node>| {
+            let list = NodeBuilder::new("list").children(users).build();
+            let usync = NodeBuilder::new("usync").children([list]).build();
+            about_in(&NodeBuilder::new("iq").children([usync]).build().as_node_ref())
+        };
+        assert_eq!(answer(vec![NodeBuilder::new("user").build()]), Some(None));
+        assert_eq!(answer(vec![]), None);
     }
 }

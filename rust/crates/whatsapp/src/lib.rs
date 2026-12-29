@@ -287,6 +287,7 @@ pub struct WhatsAppNetwork {
     signing_out: AtomicBool,
     /// Our own identity id, once linked.
     own_id: StdMutex<Option<String>>,
+    community_groups: StdMutex<community::Listings>,
     /// Groups whose name we already tried to fetch in this session.
     named_groups: StdMutex<HashSet<String>>,
     /// The work done after connecting is running ([`Self::after_connect`]).
@@ -410,6 +411,7 @@ impl WhatsAppNetwork {
             link: StdMutex::new(None),
             signing_out: AtomicBool::new(false),
             own_id: StdMutex::new(None),
+            community_groups: StdMutex::default(),
             named_groups: StdMutex::new(HashSet::new()),
             after_connect_running: AtomicBool::new(false),
             sending_receipts: Mutex::new(()),
@@ -1003,6 +1005,7 @@ impl WhatsAppNetwork {
                     GroupNotificationAction::Link { .. }
                     | GroupNotificationAction::Unlink { .. }
                     | GroupNotificationAction::Create { .. } => {
+                        locked(&self.community_groups).clear();
                         let this = self.clone();
                         runtime::handle().spawn(async move { this.sync_groups().await });
                     }

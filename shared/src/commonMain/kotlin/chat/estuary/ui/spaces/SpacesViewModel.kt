@@ -1,7 +1,6 @@
 package chat.estuary.ui.spaces
 
 import kotlinx.coroutines.flow.distinctUntilChanged
-import kotlinx.coroutines.flow.flowOf
 import androidx.lifecycle.ViewModel
 import androidx.lifecycle.viewModelScope
 import chat.estuary.core.ChatRef
@@ -102,20 +101,19 @@ class SpaceViewModel(private val holder: CoreHolder, private val spaceRef: ChatR
     val state: StateFlow<SpaceUiState> = flow {
         val core = holder.get()
         // "Your chats" are the joined *direct* children from the server's hierarchy (rooms of
-        // sub-spaces stay in their sub-space); the inbox adds unread counts and previews.
+        // sub-spaces stay in their sub-space); the inbox adds unread counts and previews. Until
+        // the server has listed them all, they're the ones the inbox knows are in it.
         val joinedIds = children
             .map { c ->
-                c?.children
+                c?.takeIf { it.complete }?.children
                     ?.filter { !it.isSpace && it.membership == Membership.JOINED }
                     ?.map { it.chat.id }
             }
             .distinctUntilChanged()
         val chats = combine(limit, joinedIds, childrenFailed) { limit, ids, failed -> Triple(limit, ids, failed) }
             .flatMapLatest { (limit, ids, failed) ->
-            if (failed) {
+            if (failed || ids == null) {
                 core.inboxFlow(InboxQuery(space = spaceRef), limit)
-            } else if (ids == null) {
-                flowOf(null)
             } else {
                 core.inboxFlow(InboxQuery(accountId = spaceRef.accountId, chatIds = ids), limit)
             }

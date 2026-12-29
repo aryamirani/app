@@ -4,6 +4,7 @@ import chat.estuary.platform.FullScreenDialog
 import androidx.compose.runtime.getValue
 import androidx.compose.runtime.setValue
 import androidx.compose.foundation.Canvas
+import androidx.compose.ui.draw.clip
 import androidx.compose.ui.graphics.Canvas
 import androidx.compose.ui.graphics.FilterQuality
 import androidx.compose.ui.graphics.ImageBitmap
@@ -185,7 +186,8 @@ fun ImageEditor(original: ImageBitmap, onDone: (ImageBitmap) -> Unit, onCancel: 
                             Modifier
                                 .padding(horizontal = 6.dp)
                                 .size(28.dp)
-                                .background(c, CircleShape)
+                                .clip(CircleShape)
+                                .background(c)
                                 .border(if (c == color) 3.dp else 1.dp, Color.White, CircleShape)
                                 .clickable { color = c },
                         )

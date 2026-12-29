@@ -9,10 +9,6 @@ import androidx.compose.runtime.CompositionLocalProvider
 import androidx.compose.runtime.LaunchedEffect
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.graphics.painter.Painter
-import androidx.compose.ui.input.key.Key
-import androidx.compose.ui.input.key.KeyEventType
-import androidx.compose.ui.input.key.key
-import androidx.compose.ui.input.key.type
 import androidx.compose.ui.unit.DpSize
 import androidx.compose.ui.unit.dp
 import androidx.compose.ui.window.Window
@@ -27,8 +23,9 @@ import chat.estuary.ui.timeline.rememberStandaloneChatState
 
 /**
  * One chat in a window of its own, beside Estuary's (the chat's top bar opens it). Its threads
- * open in the same window; Escape goes back from one. Links to other chats open in the main window
- * ([showMain]). Locked with the app.
+ * open in the same window; Escape goes back from one ([StandaloneChat]'s back), after what's nearer
+ * takes it: a reply, an edit. Links to other chats open in the main window ([showMain]). Locked
+ * with the app.
  */
 @Composable
 internal fun ChatWindow(app: DesktopApp, target: ChatTarget, icon: Painter, onClose: () -> Unit, showMain: () -> Unit) {
@@ -38,9 +35,6 @@ internal fun ChatWindow(app: DesktopApp, target: ChatTarget, icon: Painter, onCl
         state = rememberWindowState(size = DpSize(520.dp, 760.dp) * interfaceScale(app)),
         title = target.name,
         icon = icon,
-        onPreviewKeyEvent = { event ->
-            event.type == KeyEventType.KeyDown && event.key == Key.Escape && chat.back()
-        },
     ) {
         window.keepAtLeast(360, 480, interfaceScale(app))
         // Asked for again: forward.

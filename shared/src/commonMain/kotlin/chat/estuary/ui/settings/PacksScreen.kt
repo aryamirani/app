@@ -154,11 +154,15 @@ fun PackEditor(accountId: String, roomId: String?, modifier: Modifier = Modifier
     // What the next picked picture is added as.
     var addingEmoji by remember { mutableStateOf(true) }
     LaunchedEffect(accountId, roomId, reload) {
+        // The user's own is on the device already: shown while the server is asked, or if it doesn't answer.
+        if (roomId == null && pack == null) {
+            pack = runCatching { app.core.get().matrixOwnImagePackStored(accountId) }.getOrNull()
+        }
         try {
             pack = app.core.get().matrixImagePack(accountId, roomId)
             error = null
         } catch (e: CoreException) {
-            error = e.userMessage()
+            if (pack == null) error = e.userMessage() else if (reload > 0) app.platform.toast(e.userMessage(), long = true)
         }
     }
     fun run(block: suspend () -> Unit) {
@@ -347,11 +351,12 @@ private fun RoomPacksUsedEverywhere(accountId: String, modifier: Modifier = Modi
     var reload by remember { mutableIntStateOf(0) }
     var packs by remember(accountId) { mutableStateOf<List<ImagePack>?>(null) }
     LaunchedEffect(accountId, reload) {
-        packs = try {
-            app.core.get().matrixImagePacksUsedEverywhere(accountId)
+        if (packs == null) packs = runCatching { app.core.get().matrixImagePacksUsedEverywhereStored(accountId) }.getOrNull()
+        try {
+            packs = app.core.get().matrixImagePacksUsedEverywhere(accountId)
         } catch (e: CoreException) {
-            platform.toast(e.userMessage(), long = true)
-            emptyList()
+            if (packs == null || reload > 0) platform.toast(e.userMessage(), long = true)
+            packs = packs.orEmpty()
         }
     }
     Column(modifier) {

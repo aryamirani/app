@@ -3,11 +3,18 @@
 //! key ""), and which rooms' packs the user uses in every chat (`im.ponies.emote_rooms`). Fields
 //! other clients put in them are kept as they are.
 
+use std::time::Duration;
+
+use futures_util::future::join_all;
 use matrix_sdk::{
-    Client, Room,
+    Client, HttpError, Room,
+    config::RequestConfig,
     ruma::{
         RoomId,
-        api::client::state::get_state_event_for_key,
+        api::{
+            client::{config::get_global_account_data, state::get_state_event_for_key},
+            error::ErrorKind,
+        },
         events::{GlobalAccountDataEventType, StateEventType},
     },
 };
@@ -33,23 +40,54 @@ fn failed(action: &'static str) -> impl FnOnce(matrix_sdk::Error) -> CoreError {
     move |e| CoreError::network(format!("{action}: {e}"))
 }
 
-/// The pack as stored (an empty one if there's none yet).
+/// For what a screen waits for: the SDK's own requests are tried again for 15 minutes.
+pub(super) fn soon() -> RequestConfig {
+    RequestConfig::new().timeout(Duration::from_secs(15)).retry_limit(2)
+}
+
+/// `found`, or `None` if the server says there's nothing. Any other failure stays one: a pack that
+/// can't be loaded isn't an empty one, saving that would lose its pictures.
+fn or_none<T>(found: Result<T, HttpError>) -> Result<Option<T>, HttpError> {
+    match found {
+        Ok(found) => Ok(Some(found)),
+        Err(e) if matches!(e.client_api_error_kind(), Some(ErrorKind::NotFound)) => Ok(None),
+        Err(e) => Err(e),
+    }
+}
+
+/// The user's account data `kind`, from the server.
+pub(super) async fn fetch_account_data(client: &Client, kind: &str) -> Result<Option<String>, matrix_sdk::Error> {
+    let own = client.user_id().ok_or(matrix_sdk::Error::AuthenticationRequired)?;
+    let request = get_global_account_data::v3::Request::new(own.to_owned(), GlobalAccountDataEventType::from(kind));
+    let found = or_none(client.send(request).with_request_config(soon()).await)?;
+    Ok(found.map(|response| response.account_data.json().get().to_owned()))
+}
+
+/// The user's account data `kind`, as last synced.
+async fn stored_account_data(client: &Client, kind: &str) -> Result<Map<String, Value>, CoreError> {
+    let raw = client
+        .account()
+        .account_data_raw(GlobalAccountDataEventType::from(kind))
+        .await
+        .map_err(failed("cannot read your packs"))?;
+    Ok(raw.and_then(|raw| serde_json::from_str(raw.json().get()).ok()).unwrap_or_default())
+}
+
+/// The pack on the server (an empty one if there's none yet).
 async fn load(client: &Client, target: Target<'_>) -> Result<Map<String, Value>, CoreError> {
     let json = match target {
-        Target::Own => client
-            .account()
-            .fetch_account_data(GlobalAccountDataEventType::from(USER_PACK))
+        Target::Own => fetch_account_data(client, USER_PACK)
             .await
-            .map_err(failed("cannot load your pack"))?
-            .map(|raw| raw.json().get().to_owned()),
+            .map_err(failed("cannot load your pack"))?,
         Target::Room(room) => {
             let request = get_state_event_for_key::v3::Request::new(
                 room.room_id().to_owned(),
                 StateEventType::from(ROOM_PACK),
                 String::new(),
             );
-            // Not found: the room has no pack yet.
-            client.send(request).await.ok().map(|r| r.event_or_content.get().to_owned())
+            or_none(client.send(request).with_request_config(soon()).await)
+                .map_err(|e| CoreError::network(format!("cannot load the room's pack: {e}")))?
+                .map(|r| r.event_or_content.get().to_owned())
         }
     };
     Ok(json
@@ -204,12 +242,10 @@ pub(super) async fn rename(client: &Client, target: Target<'_>, name: &str) -> R
 
 /// The rooms whose packs (key "") the user uses in every chat.
 async fn rooms_used(client: &Client) -> Result<Map<String, Value>, CoreError> {
-    Ok(client
-        .account()
-        .fetch_account_data(GlobalAccountDataEventType::from(PACK_ROOMS))
+    Ok(fetch_account_data(client, PACK_ROOMS)
         .await
         .map_err(failed("cannot load your packs"))?
-        .and_then(|raw| serde_json::from_str(raw.json().get()).ok())
+        .and_then(|json| serde_json::from_str(&json).ok())
         .unwrap_or_default())
 }
 
@@ -257,16 +293,29 @@ pub(super) async fn use_everywhere(client: &Client, room: &RoomId, on: bool) -> 
     Ok(())
 }
 
+fn to_pack(id: String, fallback_name: String, pack: Map<String, Value>) -> ImagePack {
+    let raw = serde_json::from_value(Value::Object(pack)).unwrap_or_default();
+    super::extras::to_pack(id, fallback_name, raw)
+}
+
+fn own(pack: Map<String, Value>) -> EditablePack {
+    EditablePack {
+        pack: to_pack("user:im.ponies.user_emotes".to_owned(), "Your pack".to_owned(), pack),
+        can_edit: true,
+        used_everywhere: false,
+    }
+}
+
+/// The user's own pack as last synced, to show while [`editable`] asks the server.
+pub(super) async fn own_stored(client: &Client) -> Result<EditablePack, CoreError> {
+    stored_account_data(client, USER_PACK).await.map(own)
+}
+
 /// The pack of `target`, with what the user may do with it.
 pub(super) async fn editable(client: &Client, target: Target<'_>) -> Result<EditablePack, CoreError> {
     let pack = load(client, target).await?;
-    let raw: super::extras::RawPack = serde_json::from_value(Value::Object(pack)).unwrap_or_default();
     match target {
-        Target::Own => Ok(EditablePack {
-            pack: super::extras::to_pack("user:im.ponies.user_emotes".to_owned(), "Your pack".to_owned(), raw),
-            can_edit: true,
-            used_everywhere: false,
-        }),
+        Target::Own => Ok(own(pack)),
         Target::Room(room) => {
             let own = client.user_id().map(ToOwned::to_owned);
             let can_edit = match (own, room.power_levels().await) {
@@ -277,7 +326,7 @@ pub(super) async fn editable(client: &Client, target: Target<'_>) -> Result<Edit
                 .cached_display_name()
                 .map_or_else(|| "This room".to_owned(), |n| n.to_string());
             Ok(EditablePack {
-                pack: super::extras::to_pack(format!("{}:{ROOM_PACK}", room.room_id()), name, raw),
+                pack: to_pack(format!("{}:{ROOM_PACK}", room.room_id()), name, pack),
                 can_edit,
                 used_everywhere: uses(&rooms_used(client).await?, room.room_id()),
             })
@@ -285,33 +334,37 @@ pub(super) async fn editable(client: &Client, target: Target<'_>) -> Result<Edit
     }
 }
 
+/// The rooms of `data` (see [`rooms_used`]) that the user is in.
+fn rooms_in(client: &Client, data: &Map<String, Value>) -> Vec<Room> {
+    let rooms = data.get("rooms").and_then(Value::as_object);
+    rooms
+        .into_iter()
+        .flatten()
+        .filter(|(_, keys)| keys.get("").is_some())
+        .filter_map(|(room, _)| client.get_room(&RoomId::parse(room).ok()?))
+        .take(30)
+        .collect()
+}
+
+fn room_pack(room: &Room, pack: Map<String, Value>) -> ImagePack {
+    let name = room.cached_display_name().map_or_else(|| "This room".to_owned(), |n| n.to_string());
+    to_pack(room.room_id().to_string(), name, pack)
+}
+
 /// The packs of rooms the user uses in every chat, with their room's id as the pack id.
 pub(super) async fn used_everywhere(client: &Client) -> Result<Vec<ImagePack>, CoreError> {
-    let data = rooms_used(client).await?;
-    let rooms: Vec<String> = data
-        .get("rooms")
-        .and_then(Value::as_object)
-        .map(|rooms| {
-            rooms
-                .iter()
-                .filter(|(_, keys)| keys.get("").is_some())
-                .map(|(room, _)| room.clone())
-                .collect()
-        })
-        .unwrap_or_default();
-    let mut packs = Vec::new();
-    for room_id in rooms.into_iter().take(30) {
-        let Ok(room_id) = RoomId::parse(&room_id) else {
-            continue;
-        };
-        let Some(room) = client.get_room(&room_id) else {
-            continue;
-        };
-        let mut pack = editable(client, Target::Room(&room)).await?.pack;
-        pack.id = room_id.to_string();
-        packs.push(pack);
-    }
-    Ok(packs)
+    let rooms = rooms_in(client, &rooms_used(client).await?);
+    // One that can't be loaded still shows, without its picture.
+    let load = |room: Room| async move {
+        room_pack(&room, load(client, Target::Room(&room)).await.unwrap_or_default())
+    };
+    Ok(join_all(rooms.into_iter().map(load)).await)
+}
+
+/// As [`used_everywhere`], but as last synced and so without pictures.
+pub(super) async fn used_everywhere_stored(client: &Client) -> Result<Vec<ImagePack>, CoreError> {
+    let data = stored_account_data(client, PACK_ROOMS).await?;
+    Ok(rooms_in(client, &data).iter().map(|room| room_pack(room, Map::new())).collect())
 }
 
 #[cfg(test)]

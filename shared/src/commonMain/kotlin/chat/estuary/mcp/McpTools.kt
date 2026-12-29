@@ -1,5 +1,10 @@
 package chat.estuary.mcp
 
+import chat.estuary.ui.email.nameAndAddress
+import chat.estuary.ui.email.everyone
+import chat.estuary.core.features
+import chat.estuary.core.FormattedText
+import chat.estuary.core.EmailRecipients
 import chat.estuary.app.AppServices
 import chat.estuary.core.MessageFilter
 import chat.estuary.core.Account
@@ -91,7 +96,7 @@ class McpTools(
         Tool(
             name = "list_accounts",
             title = "List accounts",
-            description = "The user's Matrix and WhatsApp accounts in Estuary: their ids (for the other tools), " +
+            description = "The user's Matrix, WhatsApp and email accounts in Estuary: their ids (for the other tools), " +
                 "networks, names and whether they're connected.",
             permission = McpPermission.ReadChats,
             readOnly = true,
@@ -138,8 +143,9 @@ class McpTools(
                     else -> null
                 },
             )
-            // A name filter is applied here: read more to find enough.
-            val page = core().inboxFlow(query, if (name != null) 1000 else limit * 2).first()
+            // A name filter is applied here, and mail assistants may not see is left out: read more to find enough.
+            val readAll = name != null || !settings.current.allows(McpPermission.Email)
+            val page = core().inboxFlow(query, if (readAll) 1000 else limit * 2).first()
             val shown = page.chats.asSequence()
                 .filter { visible(it.chat) }
                 .filter { name == null || it.name.lowercase().contains(name) }
@@ -290,7 +296,7 @@ class McpTools(
             required = listOf("query"),
         ) {
             val query = requireString("query")
-            val people = core().searchPeople(query).filter { settings.current.shows(it.accountId) }
+            val people = core().searchPeople(query).filter { settings.current.shows(it.accountId, it.network) }
             buildJsonObject {
                 putJsonArray("people") {
                     for (person in people.take(50)) {
@@ -308,7 +314,8 @@ class McpTools(
             name = "send_message",
             title = "Send a message",
             description = "Sends a text message in a chat, in the user's name, optionally as a reply to one of its " +
-                "messages. The user may be asked to approve it first.",
+                "messages. The user may be asked to approve it first, and always is for mail (an email chat's message goes " +
+                "to everyone on its latest mail).",
             permission = McpPermission.SendMessages,
             readOnly = false,
             properties = chatProps(
@@ -320,9 +327,16 @@ class McpTools(
             val chat = chat()
             val text = requireString("text").take(MAX_SEND_CHARS)
             val name = nameOf(chat)
+            val reply = string("reply_to_message_id")
+            if (chat.network.features.previews) {
+                val written = FormattedText(text)
+                val mail = core().previewEmail(chat, written, reply)
+                if (!confirm(client, McpAction.Send, mailLabel(mail.subject, mail.recipients), text)) throw Denied()
+                core().sendEmail(chat, written, emptyList(), mail.recipients, mail.replyTo)
+                return@Tool buildJsonObject { put("sent", true) }
+            }
             if (settings.current.confirmSends && !confirm(client, McpAction.Send, name, text)) throw Denied()
             withTimeline(chat) { timeline ->
-                val reply = string("reply_to_message_id")
                 if (reply != null) timeline.sendReply(text, reply, emptyList()) else timeline.sendText(text, emptyList())
             }
             buildJsonObject { put("sent", true) }
@@ -330,7 +344,8 @@ class McpTools(
         Tool(
             name = "react",
             title = "React to a message",
-            description = "Adds an emoji reaction to a message, or takes it away if the user already reacted with it.",
+            description = "Adds an emoji reaction to a message, or takes it away if the user already reacted with it. A mail's " +
+                "reaction is a mail of its own: the user is asked first, and it can't be taken away.",
             permission = McpPermission.React,
             readOnly = false,
             properties = chatProps(
@@ -340,7 +355,15 @@ class McpTools(
             required = CHAT_REQUIRED + listOf("message_id", "emoji"),
         ) {
             val chat = chat()
-            nameOf(chat)
+            val name = nameOf(chat)
+            if (chat.network.features.previews) {
+                val id = requireString("message_id")
+                val emoji = requireString("emoji")
+                val people = core().emailReactionRecipients(chat, id)
+                if (!confirm(client, McpAction.Send, mailLabel(name, people), emoji)) throw Denied()
+                core().reactToEmail(chat, id, emoji)
+                return@Tool buildJsonObject { put("done", true) }
+            }
             withTimeline(chat) { it.toggleReaction(requireString("message_id"), requireString("emoji")) }
             buildJsonObject { put("done", true) }
         },
@@ -500,7 +523,7 @@ class McpTools(
 
     /** The accounts assistants may see. */
     private suspend fun accounts(): List<Account> =
-        core().accountsFlow().first().filter { settings.current.shows(it.id) }
+        core().accountsFlow().first().filter { settings.current.shows(it.id, it.network) }
 
     private suspend fun requireAccount(id: String): Account =
         accounts().firstOrNull { it.id == id } ?: throw ToolError("No account $id (see list_accounts)")
@@ -514,11 +537,15 @@ class McpTools(
     }
 
     /** Neither locked on this device nor in an account the user left out. */
-    private fun visible(chat: ChatRef): Boolean = settings.current.shows(chat.accountId) && !app.chatLock.isLocked(chat)
+    private fun visible(chat: ChatRef): Boolean = settings.current.shows(chat.accountId, chat.network) && !app.chatLock.isLocked(chat)
 
     /** The chat's name, for approvals and the activity list. */
     private suspend fun Call.nameOf(chat: ChatRef): String =
         runCatching { core().chatDetails(chat).name }.getOrDefault(chat.id).also { chatName = it }
+
+    /** What a mail is about and everyone who'd get it, for approvals. */
+    private fun mailLabel(subject: String, people: EmailRecipients): String =
+        "$subject → ${people.everyone.joinToString(", ") { it.nameAndAddress }}"
 
     private suspend fun <T> withTimeline(chat: ChatRef, use: suspend (chat.estuary.core.ChatTimeline) -> T): T {
         val timeline = core().openTimeline(chat)
@@ -625,6 +652,7 @@ class McpTools(
         fun networkName(network: NetworkKind): String = when (network) {
             NetworkKind.MATRIX -> "matrix"
             NetworkKind.WHATS_APP -> "whatsapp"
+            NetworkKind.EMAIL -> "email"
         }
 
         fun errorResult(message: String): JsonObject = buildJsonObject {

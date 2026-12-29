@@ -74,6 +74,7 @@ pub unsafe extern "C" fn estuary_webview_create(
     y: i32,
     width: u32,
     height: u32,
+    page: i32,
 ) {
     let (Some(url), Some(host), Some(secret), Some(data_dir)) =
         (unsafe { text(url) }, unsafe { text(host) }, unsafe { text(secret) }, unsafe { text(data_dir) })
@@ -81,7 +82,7 @@ pub unsafe extern "C" fn estuary_webview_create(
         return;
     };
     let place = (x, y, width, height);
-    run(move || view::create(Spec { id, parent, url, host, secret, data_dir, place, visible: true }));
+    run(move || view::create(Spec { id, parent, url, host, secret, data_dir, place, visible: true, page }));
 }
 
 /// Moves view [id] to these physical pixels of the window's content.

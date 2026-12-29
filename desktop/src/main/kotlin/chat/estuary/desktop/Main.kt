@@ -77,7 +77,10 @@ fun main(args: Array<String>) {
     if (!DesktopPaths.isWindows && !DesktopPaths.isMac) { val _ = Toolkit.getDefaultToolkit() }
     useBundledCore()
     // Windows: Explorer's own file dialogs, not AWT's old one.
-    if (DesktopPaths.isWindows) chat.estuary.platform.FileDialogs.native = WindowsFileDialogs
+    if (DesktopPaths.isWindows) {
+        chat.estuary.platform.FileDialogs.native = WindowsFileDialogs
+        chat.estuary.platform.ShellCalls.thread = { WindowsShellThread.opener.run(it) }
+    }
     // The accent colour, for the first theme: no program is started for it on this thread.
     if (DesktopPaths.isWindows) SystemAccent.native = ::windowsAccentColor else SystemAccent.prepare()
     // Started again after a restore: the old process holds the single-instance lock until it ends.

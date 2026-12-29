@@ -1,6 +1,7 @@
 package chat.estuary
 
 import chat.estuary.core.Mention
+import chat.estuary.core.NetworkKind
 import chat.estuary.ui.timeline.CodeBlockIndent
 import chat.estuary.ui.timeline.CommandSpec
 import chat.estuary.ui.timeline.MonoCode
@@ -101,37 +102,37 @@ class RichComposerTest {
 
     @Test
     fun parsesCommands() {
-        assertEquals(Slash.Send(CommandSpec.Me, 4, null), parseSlash("/me waves", whatsApp = false, mentions = emptyList()))
-        assertEquals(Slash.Send(CommandSpec.Shrug, 6, "¯\\_(ツ)_/¯"), parseSlash("/shrug", false, emptyList()))
-        assertEquals(Slash.None, parseSlash("/unknown thing", false, emptyList()))
-        assertEquals(Slash.None, parseSlash("/me hi", whatsApp = true, mentions = emptyList()))
-        assertEquals(Slash.Usage(CommandSpec.Invite), parseSlash("/invite", false, emptyList()))
+        assertEquals(Slash.Send(CommandSpec.Me, 4, null), parseSlash("/me waves", NetworkKind.MATRIX, emptyList()))
+        assertEquals(Slash.Send(CommandSpec.Shrug, 6, "¯\\_(ツ)_/¯"), parseSlash("/shrug", NetworkKind.MATRIX, emptyList()))
+        assertEquals(Slash.None, parseSlash("/unknown thing", NetworkKind.MATRIX, emptyList()))
+        assertEquals(Slash.None, parseSlash("/me hi", NetworkKind.WHATS_APP, emptyList()))
+        assertEquals(Slash.Usage(CommandSpec.Invite), parseSlash("/invite", NetworkKind.MATRIX, emptyList()))
         assertEquals(
             Slash.Run(SlashAction.Kick(Person("@a:b.c"), "being rude")),
-            parseSlash("/kick @a:b.c being rude", false, emptyList()),
+            parseSlash("/kick @a:b.c being rude", NetworkKind.MATRIX, emptyList()),
         )
         // Someone picked from the suggestions, by the name shown.
         assertEquals(
             Slash.Run(SlashAction.Ban(Person("@alice:x.org"), "spam")),
-            parseSlash("/ban @Alice Smith spam", false, listOf(Mention("@alice:x.org", "@Alice Smith"))),
+            parseSlash("/ban @Alice Smith spam", NetworkKind.MATRIX, listOf(Mention("@alice:x.org", "@Alice Smith"))),
         )
-        assertEquals(Slash.Run(SlashAction.Op(Person("@a:b.c"), 50)), parseSlash("/op @a:b.c", false, emptyList()))
-        assertEquals(Slash.Run(SlashAction.Op(Person("@a:b.c"), 100)), parseSlash("/op @a:b.c 100", false, emptyList()))
+        assertEquals(Slash.Run(SlashAction.Op(Person("@a:b.c"), 50)), parseSlash("/op @a:b.c", NetworkKind.MATRIX, emptyList()))
+        assertEquals(Slash.Run(SlashAction.Op(Person("@a:b.c"), 100)), parseSlash("/op @a:b.c 100", NetworkKind.MATRIX, emptyList()))
         assertEquals(
             Slash.Run(SlashAction.Direct(Person("@a:b.c"), null, encrypted = false)),
-            parseSlash("/dm @a:b.c --no-encryption", false, emptyList()),
+            parseSlash("/dm @a:b.c --no-encryption", NetworkKind.MATRIX, emptyList()),
         )
         assertEquals(
             Slash.Run(SlashAction.Create("Team chat", encrypted = false)),
-            parseSlash("/create Team chat --no-encryption", false, emptyList()),
+            parseSlash("/create Team chat --no-encryption", NetworkKind.MATRIX, emptyList()),
         )
         // WhatsApp: numbers typed out.
-        val kick = parseSlash("/remove +91 98765 43210", whatsApp = true, mentions = emptyList())
+        val kick = parseSlash("/remove +91 98765 43210", NetworkKind.WHATS_APP, emptyList())
         assertEquals(Slash.Run(SlashAction.Kick(Person("+919876543210"), null)), kick)
         assertEquals("919876543210@s.whatsapp.net", Person("+919876543210").jid)
         assertEquals(
             Slash.Run(SlashAction.Direct(Person("+919876543210"), "hello there", encrypted = true)),
-            parseSlash("/msg +91 98765 43210 hello there", whatsApp = true, mentions = emptyList()),
+            parseSlash("/msg +91 98765 43210 hello there", NetworkKind.WHATS_APP, emptyList()),
         )
     }
 }

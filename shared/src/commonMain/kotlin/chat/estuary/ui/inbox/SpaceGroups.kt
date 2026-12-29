@@ -326,5 +326,8 @@ fun SpaceGroupingMenuItem(space: ChatRef) {
     )
 }
 
-private fun groupingSummary(space: ChatRef) =
-    if (space.network == NetworkKind.WHATS_APP) Res.string.space_group_summary_community else Res.string.space_group_summary_space
+private fun groupingSummary(space: ChatRef) = when (space.network) {
+    NetworkKind.WHATS_APP -> Res.string.space_group_summary_community
+    NetworkKind.MATRIX -> Res.string.space_group_summary_space
+    NetworkKind.EMAIL -> Res.string.space_group_summary_folder
+}

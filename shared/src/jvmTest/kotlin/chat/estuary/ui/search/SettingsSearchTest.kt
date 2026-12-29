@@ -8,6 +8,7 @@ import chat.estuary.resources.Res
 import chat.estuary.core.Account
 import chat.estuary.core.AccountDetails
 import chat.estuary.core.ConnectionState
+import chat.estuary.core.EmailProvider
 import chat.estuary.core.NetworkKind
 import chat.estuary.prefs.AppPrefs
 import chat.estuary.prefs.ReplySwipe
@@ -85,6 +86,18 @@ class SettingsSearchTest {
     fun aSignedOutAccountHasOnlyItsSecurityPage() {
         val signedOut = index(accounts.map { it.copy(connection = ConnectionState.SignedOut("")) }, allOn)
         assertEquals(listOf(SettingsPage.AccountSecurity), signedOut.filter { it.place.account != null }.map { it.place.page })
+    }
+
+    @Test
+    fun aMailboxHasItsOwnPageAlsoSignedOut() {
+        val email = Account("e", NetworkKind.EMAIL, "me@example.org", null, ConnectionState.Connected, AccountDetails.Email(EmailProvider.OTHER, "imap.example.org"))
+        assertEquals(SettingsPage.AccountMailbox, findSettings(index(accounts + email, allOn), "mail kept").first().place.page)
+        // Nothing of a chat network's: no privacy settings, sessions or profile.
+        val pages = index(listOf(email), allOn).filter { it.place.account != null }.map { it.place.page }.toSet()
+        assertTrue(SettingsPage.AccountMailbox in pages)
+        assertTrue(pages.none { it == SettingsPage.AccountPrivacy || it == SettingsPage.AccountSecurity || it == SettingsPage.AccountProfile })
+        val signedOut = index(listOf(email.copy(connection = ConnectionState.SignedOut(""))), allOn)
+        assertEquals(setOf(SettingsPage.AccountMailbox), signedOut.mapNotNull { row -> row.place.page.takeIf { row.place.account != null } }.toSet())
     }
 
     /** The search lists the settings by hand: this reads the screens' code for one left out. */

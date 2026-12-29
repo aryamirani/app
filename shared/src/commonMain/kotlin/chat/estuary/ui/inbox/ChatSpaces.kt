@@ -100,9 +100,12 @@ fun rememberSpaces(enabled: Boolean): List<SpaceSummary> {
     return spaces
 }
 
-/** [chat]'s space from a [rememberChatSpaces] map; `null` for direct chats and chats in none. */
+/**
+ * [chat]'s space from a [rememberChatSpaces] map; `null` for chats in none, and for direct chats
+ * (not mail: a folder has what the user put there, whoever it's with).
+ */
 fun Map<String, SpaceSummary>.spaceOf(chat: ChatSummary): SpaceSummary? =
-    if (chat.isDirect || isEmpty()) null else get(chatSpaceKey(chat.chat.accountId, chat.chat.id))
+    if (isEmpty() || (chat.isDirect && chat.chat.network != NetworkKind.EMAIL)) null else get(chatSpaceKey(chat.chat.accountId, chat.chat.id))
 
 private fun chatSpaceKey(accountId: String, chatId: String) = "$accountId/$chatId"
 
@@ -196,7 +199,11 @@ fun NameWithSpace(space: SpaceSummary, modifier: Modifier = Modifier, name: @Com
 private fun SpaceTag(space: SpaceSummary) {
     val colors = MaterialTheme.colorScheme
     val spoken = stringResource(
-        if (space.space.network == NetworkKind.WHATS_APP) Res.string.chat_list_in_community else Res.string.chat_list_in_space,
+        when (space.space.network) {
+            NetworkKind.WHATS_APP -> Res.string.chat_list_in_community
+            NetworkKind.MATRIX -> Res.string.chat_list_in_space
+            NetworkKind.EMAIL -> Res.string.chat_list_in_folder
+        },
         space.name,
     )
     Text(

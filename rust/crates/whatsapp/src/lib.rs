@@ -5143,6 +5143,7 @@ fn bare_summary(account_id: &Arc<str>, jid: &str, name: &str) -> ChatSummary {
         preview: None,
         invite: None,
         is_channel: false,
+        avatar_name: None,
     }
 }
 
@@ -5276,6 +5277,7 @@ fn chat_summary_named(
         preview,
         invite: None,
         is_channel: row.is_channel,
+        avatar_name: None,
     }
 }
 

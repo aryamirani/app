@@ -31,6 +31,9 @@ val SeedPresets = listOf(
 /** WhatsApp's brand green, for its network badge. */
 val WhatsAppGreen = Color(0xFF25D366)
 
+/** Email's badge: a blue of no provider's in particular. */
+val EmailBlue = Color(0xFF3367D6)
+
 /**
  * A Material 3 color scheme generated from [seed], the way Material You does from a wallpaper.
  * "Fidelity" keeps the primary color close to the seed, so the chosen color shows as chosen.

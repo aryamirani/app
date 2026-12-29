@@ -3,6 +3,8 @@ package chat.estuary.ui.timeline
 import chat.estuary.ui.common.LruCache
 import androidx.compose.runtime.getValue
 import androidx.compose.runtime.setValue
+import chat.estuary.core.EmailPerson
+import chat.estuary.app.NewMailRequest
 import chat.estuary.platform.toast
 import chat.estuary.app.LocalApp
 import chat.estuary.resources.*
@@ -39,6 +41,7 @@ import chat.estuary.core.ChatRef
 import chat.estuary.core.ChatSummary
 import chat.estuary.core.CoreException
 import chat.estuary.core.NetworkKind
+import chat.estuary.core.features
 import chat.estuary.core.UserInfo
 import chat.estuary.core.UserTrust
 import chat.estuary.core.userMessage
@@ -89,7 +92,7 @@ fun UserProfileSheet(
     val whatsApp = chat.network == NetworkKind.WHATS_APP
     var trust by remember { mutableStateOf<UserTrust?>(null) }
     LaunchedEffect(userId) {
-        if (whatsApp) return@LaunchedEffect
+        if (chat.network != NetworkKind.MATRIX) return@LaunchedEffect
         trust = try {
             app.core.get().matrixUserTrust(chat.accountId, userId)
         } catch (_: CoreException) {
@@ -115,7 +118,7 @@ fun UserProfileSheet(
             InitialsAvatar(shownName, userId, size = 96.dp, avatarUrl = info?.avatarUrl ?: avatarUrl, accountId = chat.accountId)
             Text(shownName, style = MaterialTheme.typography.headlineSmall, textAlign = TextAlign.Center)
             val address = if (whatsApp) info?.phone else userId
-            address?.let {
+            address?.takeUnless { it == shownName }?.let {
                 Text(it, style = MaterialTheme.typography.bodyMedium, color = MaterialTheme.colorScheme.onSurfaceVariant)
             }
             info?.username?.let {
@@ -123,7 +126,7 @@ fun UserProfileSheet(
             }
             trust?.takeIf { it != UserTrust.YOURSELF }?.let { TrustBadge(it) }
             info?.role?.let { role -> roleLabel(role, chat.network) }?.let { label ->
-                val level = info?.level?.takeIf { !whatsApp }
+                val level = info?.level?.takeIf { chat.network == NetworkKind.MATRIX }
                 Surface(shape = RoundedCornerShape(8.dp), color = MaterialTheme.colorScheme.secondaryContainer) {
                     Text(
                         if (level != null) "$label · $level" else label,
@@ -164,6 +167,12 @@ fun UserProfileSheet(
                 modifier = Modifier.padding(top = 12.dp),
             ) {
                 FilledTonalButton(onClick = {
+                    if (chat.network == NetworkKind.EMAIL) {
+                        // A mail of its own, with a subject.
+                        onDismiss()
+                        app.requestNewMail(NewMailRequest(chat.accountId, EmailPerson(userId, info?.name ?: name)))
+                        return@FilledTonalButton
+                    }
                     scope.launch {
                         try {
                             val direct = app.core.get().openDirectChat(chat.accountId, userId)
@@ -192,7 +201,15 @@ fun UserProfileSheet(
                     val id = address ?: userId
                     platform.copyText(id, "id")
                     platform.toast(Res.string.profile_copied)
-                }) { Text(stringResource(if (whatsApp) Res.string.profile_copy_number else Res.string.profile_copy_id)) }
+                }) { Text(
+                        stringResource(
+                            when (chat.network) {
+                                NetworkKind.WHATS_APP -> Res.string.profile_copy_number
+                                NetworkKind.MATRIX -> Res.string.profile_copy_id
+                                NetworkKind.EMAIL -> Res.string.profile_copy_address
+                            },
+                        ),
+                    ) }
                 // Not for the user's own profile, and (saving) only with their number known.
                 if (whatsApp && info != null && info?.phone != null && trust != UserTrust.YOURSELF) {
                     TextButton(onClick = { savingContact = true }) {
@@ -200,7 +217,7 @@ fun UserProfileSheet(
                     }
                 }
                 val blocked = info?.isBlocked == true
-                TextButton(onClick = {
+                if (chat.network.features.blocking) TextButton(onClick = {
                     if (blocked) {
                         scope.launch {
                             val _ = runCatching { app.core.get().block(chat.accountId, userId, false) }
@@ -229,7 +246,14 @@ fun UserProfileSheet(
             }
             if (common.isNotEmpty()) {
                 Text(
-                    stringResource(if (whatsApp) Res.string.profile_common_groups else Res.string.profile_common_rooms, common.size),
+                    stringResource(
+                        when (chat.network) {
+                            NetworkKind.WHATS_APP -> Res.string.profile_common_groups
+                            NetworkKind.MATRIX -> Res.string.profile_common_rooms
+                            NetworkKind.EMAIL -> Res.string.profile_common_mails
+                        },
+                        common.size,
+                    ),
                     style = MaterialTheme.typography.titleSmall,
                     modifier = Modifier.fillMaxWidth().padding(top = 12.dp),
                 )

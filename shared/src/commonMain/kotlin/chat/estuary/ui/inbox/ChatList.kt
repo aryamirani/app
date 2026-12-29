@@ -10,6 +10,7 @@ import chat.estuary.resources.*
 import chat.estuary.ui.common.SendingClock
 import chat.estuary.ui.common.chatNameStyle
 import androidx.compose.foundation.shape.RoundedCornerShape
+import chat.estuary.core.NetworkKind
 import chat.estuary.core.MediaKind
 import chat.estuary.core.MessageBody
 import androidx.compose.ui.text.AnnotatedString
@@ -122,7 +123,8 @@ fun ChatRow(
         }
         Box(avatarTap) {
             InitialsAvatar(
-                name = chat.name,
+                // A mail's chat is named after its subject, its picture after who it's with.
+                name = chat.avatarName ?: chat.name,
                 id = chat.chat.id,
                 network = chat.chat.network,
                 size = avatarSize,
@@ -193,7 +195,9 @@ fun ChatRow(
                                 pop()
                                 append(" " + draft.replace('\n', ' '))
                             }
-                            else -> chat.preview?.let { previewText(it, chat.isDirect) } ?: AnnotatedString("")
+                            // (A mail's chat is named after its subject: who wrote is always said.)
+                            else -> chat.preview?.let { previewText(it, chat.isDirect && chat.chat.network != NetworkKind.EMAIL) }
+                                ?: AnnotatedString("")
                         },
                         style = MaterialTheme.typography.bodyMedium,
                         color = when {

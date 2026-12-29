@@ -39,6 +39,7 @@ import androidx.compose.material.icons.Icons
 import androidx.compose.material.icons.automirrored.filled.ArrowBack
 import androidx.compose.material.icons.automirrored.filled.ExitToApp
 import androidx.compose.material.icons.filled.Add
+import androidx.compose.material.icons.filled.Email
 import androidx.compose.material.icons.filled.Build
 import androidx.compose.material.icons.filled.Info
 import androidx.compose.material.icons.filled.Lock
@@ -83,6 +84,7 @@ import chat.estuary.core.CoreException
 import chat.estuary.core.CoreHolder
 import chat.estuary.core.CoreState
 import chat.estuary.core.NetworkKind
+import chat.estuary.core.features
 import chat.estuary.core.userMessage
 import chat.estuary.ui.common.InitialsAvatar
 import chat.estuary.ui.common.LocalAccountLooks
@@ -142,13 +144,16 @@ class SettingsViewModel(private val holder: CoreHolder) : ViewModel() {
 fun SettingsScreen(
     onBack: () -> Unit,
     onAddAccount: () -> Unit,
-    onRelinkWhatsApp: (accountId: String) -> Unit,
+    /** Links WhatsApp again, or gives a mailbox its new password. */
+    onSignInAgain: (Account) -> Unit,
     onOpenDiagnostics: () -> Unit,
     onOpenAppearance: () -> Unit,
     onOpenSecurity: (accountId: String) -> Unit,
     onOpenProfile: (accountId: String, network: NetworkKind) -> Unit = { _, _ -> },
     modifier: Modifier = Modifier,
     onOpenPrivacy: (accountId: String, network: NetworkKind) -> Unit = { _, _ -> },
+    /** Email: the account's own settings. */
+    onOpenMailbox: (accountId: String) -> Unit = {},
     /** Matrix: the account's notification settings. */
     onOpenNotifications: (accountId: String) -> Unit = {},
     onOpenStarred: () -> Unit = {},
@@ -198,6 +203,7 @@ fun SettingsScreen(
             SettingsPage.AccountNotifications -> account?.let { onOpenNotifications(it.id) }
             SettingsPage.AccountSecurity -> account?.let { onOpenSecurity(it.id) }
             SettingsPage.AccountProfile -> account?.let { onOpenProfile(it.id, it.network) }
+            SettingsPage.AccountMailbox -> account?.let { onOpenMailbox(it.id) }
             null -> Unit
         }
     }
@@ -253,11 +259,12 @@ fun SettingsScreen(
                         onToggle = { expanded = if (expanded == account.id) null else account.id },
                         signingOut = account.id in signingOut,
                         error = errors[account.id],
-                        onRelink = { onRelinkWhatsApp(account.id) },
+                        onSignInAgain = { onSignInAgain(account) },
                         onSecurity = { onOpenSecurity(account.id) },
                         onProfile = { onOpenProfile(account.id, account.network) },
                         onPrivacy = { onOpenPrivacy(account.id, account.network) },
                         onNotifications = { onOpenNotifications(account.id) },
+                        onMailbox = { onOpenMailbox(account.id) },
                         onSignOut = { confirmSignOut = account.id },
                     )
                 }
@@ -381,6 +388,7 @@ fun SettingsScreen(
                     when (pending.network) {
                         NetworkKind.MATRIX -> stringResource(Res.string.settings_sign_out_title_matrix, pending.userId)
                         NetworkKind.WHATS_APP -> stringResource(Res.string.settings_unlink_title_whatsapp, pending.userId)
+                        NetworkKind.EMAIL -> stringResource(Res.string.email_remove_title, pending.userId)
                     },
                 )
             },
@@ -389,6 +397,7 @@ fun SettingsScreen(
                     when (pending.network) {
                         NetworkKind.MATRIX -> stringResource(Res.string.settings_sign_out_message)
                         NetworkKind.WHATS_APP -> stringResource(Res.string.settings_unlink_message)
+                        NetworkKind.EMAIL -> stringResource(Res.string.email_remove_message)
                     },
                 )
             },
@@ -436,12 +445,13 @@ private fun AccountRow(
     onToggle: () -> Unit,
     signingOut: Boolean,
     error: String?,
-    onRelink: () -> Unit,
+    onSignInAgain: () -> Unit,
     onSecurity: () -> Unit,
     onSignOut: () -> Unit,
     onProfile: () -> Unit = {},
     onPrivacy: () -> Unit = {},
     onNotifications: () -> Unit = {},
+    onMailbox: () -> Unit = {},
 ) {
     val chevron by animateFloatAsState(if (expanded) 180f else 0f, label = "chevron")
     val app = LocalApp.current
@@ -534,6 +544,7 @@ private fun AccountRow(
                         Detail(stringResource(Res.string.settings_device), details.deviceId)
                     }
                     is AccountDetails.WhatsApp -> Unit
+                    is AccountDetails.Email -> Detail(stringResource(Res.string.email_server), details.host)
                 }
                 Detail(stringResource(Res.string.settings_connection), connectionLabel(account.connection))
                 FlowRow(
@@ -546,7 +557,14 @@ private fun AccountRow(
                         Spacer(Modifier.width(8.dp))
                         Text(stringResource(Res.string.account_look_action))
                     }
-                    if (account.connection !is ConnectionState.SignedOut) {
+                    if (account.network == NetworkKind.EMAIL) {
+                        TextButton(onClick = onMailbox) {
+                            Icon(Icons.Default.Email, contentDescription = null, modifier = Modifier.size(18.dp))
+                            Spacer(Modifier.width(6.dp))
+                            Text(stringResource(Res.string.email_account_title))
+                        }
+                    }
+                    if (account.network.features.profiles && account.connection !is ConnectionState.SignedOut) {
                         TextButton(onClick = onProfile) {
                             Icon(Icons.Default.Person, contentDescription = null, modifier = Modifier.size(18.dp))
                             Spacer(Modifier.width(6.dp))
@@ -579,11 +597,11 @@ private fun AccountRow(
                             Text(stringResource(Res.string.settings_full_history))
                         }
                     }
-                    if (account.network == NetworkKind.WHATS_APP && account.connection is ConnectionState.SignedOut) {
-                        TextButton(onClick = onRelink) {
+                    if (account.network != NetworkKind.MATRIX && account.connection is ConnectionState.SignedOut) {
+                        TextButton(onClick = onSignInAgain) {
                             Icon(Icons.Default.Refresh, contentDescription = null, modifier = Modifier.size(18.dp))
                             Spacer(Modifier.width(6.dp))
-                            Text(stringResource(Res.string.settings_relink))
+                            Text(stringResource(if (account.network == NetworkKind.EMAIL) Res.string.email_new_password else Res.string.settings_relink))
                         }
                     }
                     if (signingOut) {
@@ -629,9 +647,10 @@ private fun StatusDot(connection: ConnectionState) {
 }
 
 @Composable
-private fun signOutLabel(network: NetworkKind): String = when (network) {
+internal fun signOutLabel(network: NetworkKind): String = when (network) {
     NetworkKind.MATRIX -> stringResource(Res.string.settings_sign_out)
     NetworkKind.WHATS_APP -> stringResource(Res.string.settings_unlink)
+    NetworkKind.EMAIL -> stringResource(Res.string.email_remove)
 }
 
 @Composable

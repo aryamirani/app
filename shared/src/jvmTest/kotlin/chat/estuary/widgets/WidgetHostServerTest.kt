@@ -100,6 +100,32 @@ class WidgetHostServerTest {
     }
 
     @Test
+    fun servesAPublishedPageUntilItsClosed() {
+        val page = WidgetHostServer.publish("<p>A mail</p>")
+        val path = URI(page.address).path
+        assertTrue(path.matches(Regex("/page/[0-9a-f]{64}")))
+        val served = call("GET", path, origin = null)
+        assertEquals(200, served.status)
+        assertEquals("no-store", served.header("Cache-Control"))
+        assertEquals("no-referrer", served.header("Referrer-Policy"))
+        assertEquals("DENY", served.header("X-Frame-Options"))
+        assertEquals("off", served.header("X-DNS-Prefetch-Control"))
+        val policy = served.header("Content-Security-Policy").orEmpty()
+        assertTrue(policy.startsWith("default-src 'none'; img-src data:;"))
+        assertFalse("http" in policy)
+        WidgetHostServer.publish("<p>With pictures</p>", pictures = true).use {
+            val withPictures = call("GET", URI(it.address).path, origin = null).header("Content-Security-Policy").orEmpty()
+            assertTrue(withPictures.startsWith("default-src 'none'; img-src data: https: http:;"))
+        }
+        assertEquals("<p>A mail</p>", served.text())
+        // Not by another name made to point here, nor by guessing.
+        assertEquals(404, statusOf("GET", path, host = "evil.example:$port", origin = null))
+        assertEquals(404, statusOf("GET", path.dropLast(1), origin = null))
+        page.close()
+        assertEquals(404, statusOf("GET", path, origin = null))
+    }
+
+    @Test
     fun messagesGoBothWays() {
         val session = open()
         session.closedText = "Closed here."

@@ -193,7 +193,7 @@ fun PeoplePicker(
         delay(250)
         searching = true
         results = try {
-            app.core.get().searchPeople(q).filter { it.accountId == accountId }
+            app.core.get().searchPeople(q, accountId)
         } catch (_: CoreException) {
             emptyList()
         }
@@ -204,6 +204,8 @@ fun PeoplePicker(
         val looksRight = when (network) {
             NetworkKind.MATRIX -> Regex("^@[^:\\s]+:[^\\s]+$").matches(q)
             NetworkKind.WHATS_APP -> q.count(Char::isDigit) >= 8 && q.all { it.isDigit() || it in "+ -()" }
+            // Nobody is invited to mail (see RecipientsEditor).
+            NetworkKind.EMAIL -> false
         }
         if (looksRight && results.none { it.address == q }) PersonResult(accountId, network, q, null, null) else null
     }

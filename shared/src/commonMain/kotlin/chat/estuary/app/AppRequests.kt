@@ -2,6 +2,7 @@ package chat.estuary.app
 
 import chat.estuary.core.ChatRef
 import chat.estuary.core.CoreState
+import chat.estuary.core.EmailPerson
 import chat.estuary.core.NetworkKind
 import chat.estuary.core.MatrixVerification
 import chat.estuary.notifications.ChatTarget
@@ -16,6 +17,9 @@ import kotlinx.coroutines.flow.asSharedFlow
 import kotlinx.coroutines.flow.asStateFlow
 import kotlinx.coroutines.flow.getAndUpdate
 import kotlinx.coroutines.flow.update
+
+/** A new mail to [to] about [subject], from the email account [accountId] (the user can pick another). */
+data class NewMailRequest(val accountId: String, val to: EmailPerson, val subject: String = "")
 
 /**
  * What one part of the app asks of another, across screens and windows: chats to open, shares
@@ -49,6 +53,13 @@ interface AppRequests {
 
     /** Takes the pending request, if it is still [target] (so it is handled once). */
     fun consumeOpenChat(target: ChatTarget): Boolean
+
+    /** Someone to write a new mail to in the main UI, from their profile or an address in a mail. */
+    val newMailRequests: StateFlow<NewMailRequest?>
+
+    fun requestNewMail(request: NewMailRequest)
+
+    fun consumeNewMail(request: NewMailRequest): Boolean
 
     /** What another app shared, for the main UI to pick chats for (or open its Direct Share chat). */
     val shareRequests: StateFlow<SharePayload?>
@@ -109,6 +120,15 @@ class AppRequestsState : AppRequests {
     }
 
     override fun consumeOpenChat(target: ChatTarget): Boolean = _openChatRequests.compareAndSet(target, null)
+
+    private val _newMailRequests = MutableStateFlow<NewMailRequest?>(null)
+    override val newMailRequests: StateFlow<NewMailRequest?> = _newMailRequests.asStateFlow()
+
+    override fun requestNewMail(request: NewMailRequest) {
+        _newMailRequests.value = request
+    }
+
+    override fun consumeNewMail(request: NewMailRequest): Boolean = _newMailRequests.compareAndSet(request, null)
 
     private val _shareRequests = MutableStateFlow<SharePayload?>(null)
     override val shareRequests: StateFlow<SharePayload?> = _shareRequests.asStateFlow()

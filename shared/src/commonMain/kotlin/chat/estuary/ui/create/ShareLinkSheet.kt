@@ -37,6 +37,7 @@ import org.jetbrains.compose.resources.stringResource
 fun inviteLink(account: Account): String = when (account.network) {
     NetworkKind.MATRIX -> "https://matrix.to/#/${account.userId}"
     NetworkKind.WHATS_APP -> "https://wa.me/${account.userId.filter(Char::isDigit)}"
+    NetworkKind.EMAIL -> "mailto:${account.userId}"
 }
 
 /** Shows one account's invite link as a QR code, to share or copy. */
@@ -70,7 +71,11 @@ fun ShareLinkSheet(core: EstuaryCore?, accounts: List<Account>, onDismiss: () ->
             )
             Text(
                 stringResource(
-                    if (account.network == NetworkKind.MATRIX) Res.string.share_hint_matrix else Res.string.share_hint_whatsapp,
+                    when (account.network) {
+                        NetworkKind.MATRIX -> Res.string.share_hint_matrix
+                        NetworkKind.WHATS_APP -> Res.string.share_hint_whatsapp
+                        NetworkKind.EMAIL -> Res.string.share_hint_email
+                    },
                 ),
                 style = MaterialTheme.typography.bodySmall,
                 color = MaterialTheme.colorScheme.onSurfaceVariant,

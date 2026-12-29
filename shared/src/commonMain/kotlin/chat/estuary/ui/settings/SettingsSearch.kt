@@ -37,13 +37,15 @@ import chat.estuary.prefs.ReplySwipe
 import chat.estuary.prefs.SwipeAction
 import chat.estuary.prefs.whatsAppCallsInEstuary
 import chat.estuary.resources.*
+import chat.estuary.ui.common.ownName
+import chat.estuary.ui.common.title
 import org.jetbrains.compose.resources.ExperimentalResourceApi
 import org.jetbrains.compose.resources.StringResource
 import org.jetbrains.compose.resources.getString
 import org.jetbrains.compose.resources.stringResource
 
 /** The pages settings are on, besides the [PreferenceSection]s. */
-enum class SettingsPage { Main, Appearance, Backup, Storage, Mcp, About, AccountPrivacy, AccountNotifications, AccountSecurity, AccountProfile }
+enum class SettingsPage { Main, Appearance, Backup, Storage, Mcp, About, AccountPrivacy, AccountNotifications, AccountSecurity, AccountProfile, AccountMailbox }
 
 /** Where a setting is: its [page] or [section], and whose it is when each account has its own. */
 data class SettingPlace(val page: SettingsPage? = null, val section: PreferenceSection? = null, val account: Account? = null)
@@ -126,6 +128,13 @@ private fun accountPages(network: NetworkKind) = when (network) {
         ),
         Triple(SettingsPage.AccountProfile, Res.string.profile_title, emptyList()),
     )
+    NetworkKind.EMAIL -> listOf(
+        Triple(
+            SettingsPage.AccountMailbox,
+            Res.string.email_account_title,
+            listOf(Res.string.email_sender_name, Res.string.email_days, Res.string.email_change_password, Res.string.email_servers),
+        ),
+    )
     NetworkKind.MATRIX -> listOf(
         Triple(
             SettingsPage.AccountPrivacy,
@@ -178,11 +187,11 @@ suspend fun settingsIndex(
     return buildList {
         page(getString(Res.string.settings_accounts), SettingPlace(SettingsPage.Main), listOf(Res.string.settings_add_account))
         for (account in accounts) {
-            val name = account.displayName ?: account.userId
-            val network = getString(if (account.network == NetworkKind.MATRIX) Res.string.network_matrix else Res.string.network_whatsapp)
+            val name = account.ownName
+            val network = getString(account.network.title)
             for ((page, title, rows) in accountPages(account.network)) {
-                // Signed out, an account has only its security page.
-                if (account.connection is ConnectionState.SignedOut && page != SettingsPage.AccountSecurity) continue
+                // Signed out, an account has only its security page, or its mailbox's.
+                if (account.connection is ConnectionState.SignedOut && page != SettingsPage.AccountSecurity && page != SettingsPage.AccountMailbox) continue
                 val place = SettingPlace(page, account = account)
                 page("$network · $name", place, listOf(title), if (page == SettingsPage.AccountSecurity) securityWords else emptyList())
                 page("$network · $name › ${getString(title)}", place, rows)

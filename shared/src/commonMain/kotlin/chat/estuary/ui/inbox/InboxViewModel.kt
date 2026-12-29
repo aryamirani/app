@@ -48,13 +48,14 @@ enum class ChatFilter {
     Invites,
     Matrix,
     WhatsApp,
+    Email,
     /** WhatsApp channels the user follows (only offered with Preferences â€º WhatsApp Channels on). */
     Channels,
     ;
 
     fun excludes(other: ChatFilter): Boolean = other != this && when (this) {
         Invites -> other != Matrix && other != WhatsApp
-        Unread, Favourites, LowPriority, People, Rooms, Channels -> other == Invites || pair(other)
+        Unread, Favourites, LowPriority, People, Rooms, Channels, Email -> other == Invites || pair(other)
         Matrix, WhatsApp -> pair(other)
     }
 
@@ -65,19 +66,37 @@ enum class ChatFilter {
             setOf(People, Rooms),
             setOf(Favourites, LowPriority),
             setOf(Matrix, WhatsApp),
+            setOf(Matrix, Email),
+            setOf(WhatsApp, Email),
             // A channel is neither a person nor a room, and only WhatsApp has them.
             setOf(People, Channels),
             setOf(Rooms, Channels),
             setOf(Matrix, Channels),
+            setOf(Email, Channels),
         )
     }
 }
+
+/**
+ * The filters worth offering with accounts on [networks]: with one account's chats only
+ * ([oneAccount]) it's one network already, and [channels] are only there if turned on.
+ */
+fun offeredFilters(networks: Set<NetworkKind>, oneAccount: Boolean, channels: Boolean): List<ChatFilter> =
+    ChatFilter.entries.filter {
+        when (it) {
+            ChatFilter.Matrix, ChatFilter.WhatsApp -> !oneAccount
+            ChatFilter.Email -> !oneAccount && NetworkKind.EMAIL in networks
+            ChatFilter.Channels -> channels
+            else -> true
+        }
+    }
 
 /** The core query for a set of [ChatFilter]s. */
 fun Set<ChatFilter>.toQuery(): InboxQuery = InboxQuery(
     network = when {
         ChatFilter.Matrix in this -> NetworkKind.MATRIX
         ChatFilter.WhatsApp in this -> NetworkKind.WHATS_APP
+        ChatFilter.Email in this -> NetworkKind.EMAIL
         else -> null
     },
     unreadOnly = ChatFilter.Unread in this,
@@ -188,7 +207,7 @@ class InboxViewModel(private val app: AppServices, favouritesFirst: Flow<Boolean
     fun setAccount(id: String?) {
         if (id == account.value) return
         account.value = id
-        if (id != null) filters.update { it - ChatFilter.Matrix - ChatFilter.WhatsApp }
+        if (id != null) filters.update { it - ChatFilter.Matrix - ChatFilter.WhatsApp - ChatFilter.Email }
         if (id != null && listKey.value?.first != id) listKey.value = null
         limit.value = PAGE_SIZE
     }
@@ -224,7 +243,7 @@ class InboxViewModel(private val app: AppServices, favouritesFirst: Flow<Boolean
     /** Favourite (Matrix tag / WhatsApp pin) on or off. */
     fun setFavourite(chat: ChatSummary, favourite: Boolean) = app.changeNow { setFavourite(chat.chat, favourite) }
 
-    /** Low priority (Matrix tag / WhatsApp archive) on or off. */
+    /** Low priority (Matrix tag / archive on WhatsApp and in a mailbox) on or off. */
     fun setLowPriority(chat: ChatSummary, low: Boolean) = app.changeNow { setLowPriority(chat.chat, low) }
 
     /** Loads the next page, once the current one has arrived. */

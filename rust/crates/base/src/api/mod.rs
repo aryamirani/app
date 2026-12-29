@@ -3,6 +3,7 @@
 //! these types to Kotlin (see `estuary_ffi`).
 
 pub mod chat_info;
+pub mod email;
 pub mod matrix_account;
 pub mod references_extra;
 pub mod types;

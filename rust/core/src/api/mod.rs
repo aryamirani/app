@@ -11,6 +11,7 @@ mod audio;
 mod call_media;
 mod calls;
 pub(crate) mod chat_info;
+mod email;
 pub(crate) mod matrix_account;
 mod matrix_login;
 mod media_extra;
@@ -65,6 +66,7 @@ use crate::{
     inbox::Inbox,
     logging,
     networks::{
+        email::EmailContext,
         matrix::{MatrixContext, login},
         whatsapp::WhatsAppContext,
     },
@@ -103,6 +105,7 @@ struct Shared {
     cache_dir: PathBuf,
     user_agent: String,
     matrix: Arc<MatrixContext>,
+    email: Arc<EmailContext>,
     accounts: Arc<AccountRegistry>,
     inbox: Arc<Inbox>,
     /// Keeps the inbox index in step with the accounts, once they are restored.
@@ -133,13 +136,15 @@ impl EstuaryCore {
         // Start the runtime now rather than lazily, so a failure surfaces at startup.
         runtime::handle();
 
+        let email = Arc::new(EmailContext { keys: keys.clone() });
         let matrix = Arc::new(MatrixContext {
             keys,
             device_display_name: config.device_display_name,
             user_agent: config.user_agent.clone(),
             oauth: config.oauth,
         });
-        let backends: Vec<Arc<dyn Backend>> = vec![matrix.clone(), Arc::new(WhatsAppContext)];
+        let backends: Vec<Arc<dyn Backend>> =
+            vec![matrix.clone(), Arc::new(WhatsAppContext), email.clone()];
         let accounts = AccountRegistry::new(data_dir.join("accounts"), backends);
         let inbox = Inbox::open(data_dir.join("inbox.db"))?;
         Ok(Arc::new(Self {
@@ -152,6 +157,7 @@ impl EstuaryCore {
                 data_dir,
                 user_agent: config.user_agent,
                 matrix,
+                email,
                 accounts,
                 inbox,
                 started: OnceCell::new(),
@@ -522,16 +528,25 @@ impl EstuaryCore {
         .await
     }
 
-    /// People to start a chat with, from every account: Matrix user directories and WhatsApp
-    /// contacts whose name or address matches `query`.
-    pub async fn search_people(&self, query: String) -> Result<Vec<PersonResult>, CoreError> {
+    /// People to start a chat with, from every account: Matrix user directories, WhatsApp
+    /// contacts and people the user has mail with whose name or address matches `query`.
+    /// `account_id`: only from that account (the others, and their servers, aren't asked).
+    #[uniffi::method(default(account_id = None))]
+    pub async fn search_people(
+        &self,
+        query: String,
+        account_id: Option<String>,
+    ) -> Result<Vec<PersonResult>, CoreError> {
         let shared = self.shared.clone();
         runtime::run(async move {
             let query = query.trim().to_owned();
             if query.is_empty() {
                 return Ok(Vec::new());
             }
-            let networks = shared.accounts.list();
+            let networks = match account_id {
+                Some(id) => vec![shared.accounts.get(&id)?],
+                None => shared.accounts.list(),
+            };
             let results = futures_util::future::join_all(
                 networks.iter().map(|network| network.search_people(&query)),
             )

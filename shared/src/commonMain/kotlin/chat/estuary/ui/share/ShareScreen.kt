@@ -1,5 +1,8 @@
 package chat.estuary.ui.share
 
+import chat.estuary.core.features
+import chat.estuary.core.FormattedText
+import androidx.compose.runtime.rememberCoroutineScope
 import chat.estuary.app.AppServices
 import androidx.compose.runtime.getValue
 import androidx.compose.runtime.setValue
@@ -61,7 +64,11 @@ import chat.estuary.core.userMessage
 import chat.estuary.resources.*
 import chat.estuary.share.SharePayload
 import chat.estuary.ui.common.InitialsAvatar
+import chat.estuary.ui.email.MailSenderHost
+import chat.estuary.ui.email.MailToSend
+import chat.estuary.ui.email.rememberMailSender
 import chat.estuary.ui.media.Draft
+import chat.estuary.ui.media.mailOf
 import chat.estuary.ui.media.sendDrafts
 import chat.estuary.ui.timeline.Drafts
 import kotlinx.coroutines.Dispatchers
@@ -100,6 +107,10 @@ fun ShareScreen(onBack: () -> Unit, onOpenChat: (ChatSummary) -> Unit, modifier:
     }
     val page by chatsFlow.collectAsStateWithLifecycle(initialValue = null)
     val targets = chosen.filter(canShareTo)
+    val scope = rememberCoroutineScope()
+    // Mails are shown first; the other chats get it once those are on their way.
+    val mailSender = rememberMailSender()
+    MailSenderHost(mailSender)
     Scaffold(
         modifier = modifier,
         topBar = {
@@ -118,14 +129,19 @@ fun ShareScreen(onBack: () -> Unit, onOpenChat: (ChatSummary) -> Unit, modifier:
                 val one = targets.size == 1
                 ExtendedFloatingActionButton(
                     onClick = {
-                        app.activeShare.value = null
                         if (one) {
+                            app.activeShare.value = null
                             deliverToChat(app, targets.single().chat, share)
                             onOpenChat(targets.single())
                         } else {
-                            sendToChats(app, share, targets.map { it.chat })
-                            platform.toast(Res.plurals.share_sending.with(targets.size, targets.size))
-                            onBack()
+                            val (mails, chats) = targets.map { it.chat }.partition { it.network.features.previews }
+                            scope.launch {
+                                if (mails.isNotEmpty() && !mailSender.send(mails.map { sharedMail(app, share, it) })) return@launch
+                                sendToChats(app, share, chats)
+                                platform.toast(Res.plurals.share_sending.with(targets.size, targets.size))
+                                app.activeShare.value = null
+                                onBack()
+                            }
                         }
                     },
                     icon = { Icon(if (one) Icons.AutoMirrored.Filled.ArrowForward else Icons.AutoMirrored.Filled.Send, null) },
@@ -248,13 +264,24 @@ private fun appendToDraft(drafts: Drafts, chat: ChatRef, text: String) {
     if (!old.contains(text)) drafts.set(key, if (old.isBlank()) text else "$old\n$text")
 }
 
+private fun draftsOf(app: AppServices, share: SharePayload): List<Draft> {
+    val drafts = share.uris.map { Draft(it, app.mediaTools.mimeType(it) ?: "application/octet-stream") }
+    share.text?.let { drafts.firstOrNull()?.caption = it }
+    return drafts
+}
+
+private suspend fun sharedMail(app: AppServices, share: SharePayload, chat: ChatRef): MailToSend =
+    if (share.uris.isEmpty()) {
+        MailToSend(chat, FormattedText(share.text.orEmpty()))
+    } else {
+        mailOf(app, chat, draftsOf(app, share), hd = false, replyTo = null)
+    }
+
 /** Sends [share] to each of [chats] as it is: files (the text as first caption) or the text. */
 fun sendToChats(app: AppServices, share: SharePayload, chats: List<ChatRef>) {
     for (chat in chats) {
         if (share.uris.isNotEmpty()) {
-            val drafts = share.uris.map { Draft(it, app.mediaTools.mimeType(it) ?: "application/octet-stream") }
-            share.text?.let { drafts.first().caption = it }
-            sendDrafts(app, chat, drafts, hd = false, reply = null)
+            sendDrafts(app, chat, draftsOf(app, share), hd = false, reply = null)
         } else {
             val text = share.text ?: continue
             app.appScope.launch {

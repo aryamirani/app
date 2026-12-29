@@ -105,6 +105,7 @@ import chat.estuary.ui.theme.LocalAppearance
 import chat.estuary.ui.theme.MessageTimes
 import org.jetbrains.compose.resources.painterResource
 import org.jetbrains.compose.resources.pluralStringResource
+import org.jetbrains.compose.resources.StringResource
 import org.jetbrains.compose.resources.stringResource
 import kotlin.math.roundToInt
 import androidx.compose.animation.fadeIn
@@ -173,6 +174,7 @@ import androidx.compose.runtime.saveable.rememberSaveable
 import androidx.compose.runtime.snapshotFlow
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
+import androidx.compose.ui.platform.LocalUriHandler
 import androidx.compose.ui.graphics.SolidColor
 import androidx.compose.ui.text.font.FontStyle
 import androidx.compose.ui.text.input.KeyboardCapitalization
@@ -231,7 +233,20 @@ import androidx.compose.ui.semantics.semantics
 import chat.estuary.core.EditVersion
 import chat.estuary.core.Member
 import chat.estuary.core.Mention
+import chat.estuary.core.EmailInfo
+import chat.estuary.core.NetworkFeatures
 import chat.estuary.core.NetworkKind
+import chat.estuary.core.features
+import chat.estuary.ui.email.MailReactionSheet
+import chat.estuary.ui.email.MailSenderHost
+import chat.estuary.ui.email.MailToSend
+import chat.estuary.ui.email.RecipientsBar
+import chat.estuary.ui.email.mailLinksOf
+import chat.estuary.ui.email.mailPeopleText
+import chat.estuary.ui.email.mailUser
+import chat.estuary.ui.email.recipientsText
+import chat.estuary.ui.email.rememberMailSender
+import chat.estuary.ui.email.takesReactions
 import chat.estuary.media.Recording
 import chat.estuary.ui.media.MediaContent
 import chat.estuary.ui.media.MediaViewer
@@ -240,6 +255,7 @@ import chat.estuary.ui.media.SendMediaDialog
 import chat.estuary.ui.media.ViewerActions
 import chat.estuary.ui.media.ViewerItem
 import chat.estuary.ui.media.formatDuration
+import chat.estuary.ui.media.mailOf
 import chat.estuary.ui.media.sendDrafts
 import chat.estuary.ui.media.sendKeyboardContent
 import chat.estuary.ui.media.keyboardImageIsPhoto
@@ -278,6 +294,8 @@ fun TimelineScreen(
     onVerifyUser: ((userId: String, name: String?) -> Unit)? = null,
     /** Matrix: verify this device (from a message that can't be read until then). */
     onVerifyDevice: (() -> Unit)? = null,
+    /** Mail: opens a mail (its event id) as it was sent. */
+    onOpenOriginal: ((String) -> Unit)? = null,
 ) {
     val prefs by (LocalApp.current).prefs.prefs.collectAsStateWithLifecycle()
     // A locked chat asks first (opened from a notification, shortcut, link or bubble).
@@ -297,6 +315,7 @@ fun TimelineScreen(
                 onOpenThreads = onOpenThreads,
                 onVerifyUser = onVerifyUser,
                 onVerifyDevice = onVerifyDevice,
+                onOpenOriginal = onOpenOriginal,
             )
         }
     }
@@ -327,8 +346,10 @@ private fun TimelineContent(
     onOpenThreads: (() -> Unit)?,
     onVerifyUser: ((userId: String, name: String?) -> Unit)?,
     onVerifyDevice: (() -> Unit)?,
+    onOpenOriginal: ((String) -> Unit)?,
 ) {
     val platform = LocalApp.current.platform
+    val features = chat.network.features
     val prefsStore = (LocalApp.current).prefs
     val app = LocalApp.current
     // Matrix rooms' widgets; not in a thread's own screen.
@@ -338,7 +359,8 @@ private fun TimelineContent(
             it,
             app.appScope,
             chat,
-            isDirect,
+            // A mail's chat is named after its subject: its messages say who wrote them, as a group's.
+            isDirect && chat.network != NetworkKind.EMAIL,
             threadRoot,
             showRoomEvents = prefsStore.prefs.map { p -> p.showRoomEvents },
             unsupported = unsupportedShown(chat.network, prefsStore, widgets),
@@ -503,14 +525,18 @@ private fun TimelineContent(
             onCamera = camera?.let { it::photo },
             onVideo = camera?.let { it::video },
             onFile = pickFiles,
-            onPoll = { creatingPoll = true },
+            onPoll = if (features.cards) ({ creatingPoll = true }) else null,
             // WhatsApp's phones now keep events outside the chat (they send invites to them), and
             // don't show the kind of event Estuary can send: so none is offered until that works.
             onEvent = null,
-            onLocation = { if (locationPermission.granted) sharingLocation = true else locationPermission.request() },
+            onLocation = if (features.cards) {
+                { if (locationPermission.granted) sharingLocation = true else locationPermission.request() }
+            } else {
+                null
+            },
             formattingShown = formatting,
             onFormatting = { formatting = !formatting },
-            onContact = pickContact,
+            onContact = pickContact.takeIf { features.cards },
             onCallLink = if (chat.network == NetworkKind.WHATS_APP && threadRoot == null) ({ makingCallLink = true }) else null,
             // Rooms with widgets, or where the user may add one.
             onWidgets = if (roomWidgets?.value.isNullOrEmpty() && widgetsManaged?.value != true) {
@@ -538,20 +564,40 @@ private fun TimelineContent(
             }
         }
     }
+    // Mail is shown before it goes; the text, files or messages stay until it's on its way.
+    val mailSender = rememberMailSender()
+    val mailScope = rememberCoroutineScope()
+    val sendMail: suspend (MailToSend) -> Boolean = { mail ->
+        val reply = viewModel.currentReply()
+        mailSender.send(listOf(mail)).also { sent -> if (sent && viewModel.currentReply() == reply) viewModel.takeReply() }
+    }
     picked?.takeIf { !textOnly }?.let { uris ->
         SendMediaDialog(
             uris = uris,
             caption = pickedCaption,
             allowViewOnce = chat.network == NetworkKind.WHATS_APP,
-            mentionsIn = CaptionMentions(chat.accountId, viewModel::members, chat.network == NetworkKind.WHATS_APP, isDirect),
+            mentionsIn = if (features.mentions) {
+                CaptionMentions(chat.accountId, viewModel::members, chat.network == NetworkKind.WHATS_APP, isDirect)
+            } else {
+                null
+            },
             onDismiss = {
                 picked = null
                 pickedCaption = null
             },
             onSend = { drafts, hd ->
-                picked = null
-                pickedCaption = null
-                sendDrafts(app, chat, drafts, hd, viewModel.takeReply(), threadRoot)
+                if (features.previews) {
+                    mailScope.launch {
+                        if (sendMail(mailOf(app, chat, drafts, hd, viewModel.currentReply()?.eventId))) {
+                            picked = null
+                            pickedCaption = null
+                        }
+                    }
+                } else {
+                    picked = null
+                    pickedCaption = null
+                    sendDrafts(app, chat, drafts, hd, viewModel.takeReply(), threadRoot)
+                }
             },
         )
     }
@@ -565,6 +611,7 @@ private fun TimelineContent(
         onLeft = { onBack?.invoke() },
         onAttach = { attaching = true },
         onSearch = { searchOpen = true },
+        onReact = { key -> listRequests.commands.tryEmit(MessageRequest(MessageCommand.React, emoji = key)) },
         onCall = { video ->
             app.calls.canCall(chat, isDirect).also { can -> if (can) app.calls.start(chat, name, isDirect, video) }
         },
@@ -612,6 +659,7 @@ private fun TimelineContent(
                     },
                     onDelete = viewModel::deleteSelected,
                     askReason = chat.network == NetworkKind.MATRIX,
+                    toBin = chat.network == NetworkKind.EMAIL,
                     allStarred = selectedEvents.isNotEmpty() && selectedEvents.all { it.eventId in state.starred },
                     onStar = { viewModel.starSelected(name) },
                     onSave = if (selectedEvents.any { it.attachedMedia() != null }) {
@@ -679,7 +727,7 @@ private fun TimelineContent(
                     ) {
                         val summary by viewModel.summary.collectAsStateWithLifecycle()
                         InitialsAvatar(
-                            name = name,
+                            name = summary?.avatarName ?: name,
                             id = chat.id,
                             size = 36.dp,
                             network = chat.network,
@@ -704,6 +752,8 @@ private fun TimelineContent(
                             // Direct WhatsApp chats: online, or when last seen.
                             val presence by viewModel.presence.collectAsStateWithLifecycle()
                             val seen = presenceText(presence)
+                                // Mail: who it's with, as the title is its subject.
+                                ?: mailPeopleText(chat, summary?.lastActivityMs) ?: summary?.avatarName?.takeIf { it != name }
                             Column {
                                 Text(name, style = chatTitleStyle, maxLines = 1, overflow = TextOverflow.Ellipsis)
                                 if (accountLook != null || seen != null) {
@@ -775,10 +825,31 @@ private fun TimelineContent(
                     modifier = Modifier.background(MaterialTheme.colorScheme.background),
                 )
             }
+            // A new mail: nothing in the chat yet.
+            val nothingYet = remember(state.rows) { state.rows?.none { it is TimelineRow.Bubble || it is TimelineRow.Gallery } == true }
             Composer(
+                features = features,
+                placeholder = when {
+                    chat.network != NetworkKind.EMAIL -> Res.string.composer_placeholder
+                    nothingYet -> Res.string.email_placeholder_new
+                    else -> Res.string.email_placeholder
+                },
+                above = {
+                    if (chat.network == NetworkKind.EMAIL) {
+                        RecipientsBar(chat, state.replyTo?.eventId, latest = state.rows?.lastOrNull()?.key)
+                    }
+                },
                 onlyAdmins = onlyAdminsPost,
                 textOnly = textOnly,
                 onSend = viewModel::send,
+                onSendAsking = if (features.previews) {
+                    { message ->
+                        val text = FormattedText(message.body, message.html, message.markdown, message.emote)
+                        sendMail(MailToSend(chat, text, viewModel.currentReply()?.eventId))
+                    }
+                } else {
+                    null
+                },
                 // Not in an announcement's answers or as a private reply, which can't be view once.
                 onSendViewOnce = if (
                     !textOnly && threadRoot == null && chat.network == NetworkKind.WHATS_APP && state.privateReply == null
@@ -790,7 +861,7 @@ private fun TimelineContent(
                         sent
                     }
                 } else null,
-                onSchedule = if (threadRoot == null) {
+                onSchedule = if (threadRoot == null && features.scheduling) {
                     { message, at, viewOnce ->
                         app.scheduled.put(
                             ScheduledMessage(
@@ -825,7 +896,7 @@ private fun TimelineContent(
                     viewModel.cancelReply()
                     viewModel.setPrivateReply(null)
                 },
-                whatsApp = chat.network == NetworkKind.WHATS_APP,
+                network = chat.network,
                 editing = state.editing,
                 onCancelEdit = viewModel::cancelEdit,
                 target = keyboardTarget,
@@ -872,7 +943,7 @@ private fun TimelineContent(
                 // the photo composer, as if attached.
                 onKeyboardImage = { uri ->
                     keyboardImages.launch {
-                        if (textOnly || keyboardImageIsPhoto(app, uri)) {
+                        if (textOnly || !features.stickers || keyboardImageIsPhoto(app, uri)) {
                             picked = listOf(uri)
                         } else {
                             sendKeyboardContent(app, chat, uri, viewModel.takeReply(), threadRoot)
@@ -926,9 +997,16 @@ private fun TimelineContent(
             return@Scaffold
         }
         val verifyDevice by rememberUpdatedState(onVerifyDevice)
+        val openOriginal by rememberUpdatedState(onOpenOriginal)
         val extras = remember(chat, state.starred) {
             val verify: () -> Unit = { verifyDevice?.invoke() }
-            BubbleExtras(chat, state.starred, verify.takeIf { onVerifyDevice != null }) { event -> profile = Triple(event.senderId, event.senderName, event.senderAvatar) }
+            val original: (String) -> Unit = { openOriginal?.invoke(it) }
+            BubbleExtras(
+                chat,
+                state.starred,
+                verify.takeIf { onVerifyDevice != null },
+                original.takeIf { onOpenOriginal != null },
+            ) { event -> profile = Triple(event.senderId, event.senderName, event.senderAvatar) }
         }
         val openPerson = remember { OpenPerson { id, personName, avatar -> profile = Triple(id, personName, avatar) } }
         // A place or live location opened on the map (its message).
@@ -954,6 +1032,7 @@ private fun TimelineContent(
             LocalOpenPerson provides openPerson,
             LocalOpenLocation provides openLocation,
             LocalMakeRoomBelow provides makeRoomBelow,
+            LocalUriHandler provides mailLinksOf(chat),
         ) {
             TimelineList(
                 rows,
@@ -973,7 +1052,7 @@ private fun TimelineContent(
                     replySwipeDistance = prefs.replySwipeDistance,
                     swipeVibration = prefs.swipeVibration,
                     doubleTap = prefs.doubleTap,
-                    canReact = !hasLeft,
+                    canReact = !hasLeft && features.reactions,
                     largeEmoji = prefs.largeEmoji,
                     onWallpaper = !prefs.wallpaper.isNullOrBlank(),
                 ),
@@ -999,11 +1078,16 @@ private fun TimelineContent(
             events = events,
             onDismiss = { forwarding = null },
             onForward = { targets, marked ->
-                forwarding = null
-                forwardMessages(app, chat, events, targets, marked)
+                val (mails, chats) = targets.partition { it.chat.network.features.previews }
+                mailScope.launch {
+                    if (mails.isNotEmpty() && !mailSender.send(mails.map { forwardedMail(app, chat, events, it.chat) })) return@launch
+                    forwarding = null
+                    if (chats.isNotEmpty()) forwardMessages(app, chat, events, chats, marked) else platform.toast(Res.string.forward_done)
+                }
             },
         )
     }
+    MailSenderHost(mailSender)
     if (showPins) {
         PinnedListDialog(
             pinned = state.pinned,
@@ -1136,6 +1220,12 @@ private fun TimelineList(
         if (inThreads && open != null && id != null) open(id) else viewModel.startReply(event)
     } }
 
+    // A mail's reaction is a mail of its own: asked about first.
+    var mailReaction by remember { mutableStateOf<Pair<TimelineEvent, String>?>(null) }
+    val react: (TimelineEvent, String) -> Unit = remember(viewModel, chat) { { event, emoji ->
+        if (chat.network == NetworkKind.EMAIL) mailReaction = event to emoji else viewModel.toggleReaction(event, emoji)
+    } }
+
     var infoFor by remember { mutableStateOf<TimelineEvent?>(null) }
     var viewer by remember { mutableStateOf<ViewerItem?>(null) }
     // The message it's from, so the viewer can page through the chat's other photos and videos.
@@ -1156,7 +1246,7 @@ private fun TimelineList(
                     viewer = null
                     startReply(event)
                 },
-                onReact = viewModel::toggleReaction,
+                onReact = react,
                 onForward = { event -> onForward(listOf(event)) },
                 onMore = { event ->
                     viewer = null
@@ -1196,6 +1286,7 @@ private fun TimelineList(
 
     val adminReports by viewModel.adminReports.collectAsStateWithLifecycle()
     val reportedText = stringResource(Res.string.message_reported_admins)
+    val openOriginal = LocalBubbleExtras.current?.onOpenOriginal
 
     /** What can be done with [event]: its menu's rows, which the message commands run too. */
     @Composable
@@ -1214,9 +1305,13 @@ private fun TimelineList(
         onForward = { onForward(listOf(event)) },
         onSelect = { viewModel.toggleSelected(event) },
         isPinned = state.pinned.any { it.eventId == event.eventId },
-        onPin = {
-            val pinning = state.pinned.none { it.eventId == event.eventId }
-            if (pinning && chat.network == NetworkKind.WHATS_APP) pinningFor = event else viewModel.pin(event, pinning)
+        onPin = if (chat.network.features.pins) {
+            {
+                val pinning = state.pinned.none { it.eventId == event.eventId }
+                if (pinning && chat.network == NetworkKind.WHATS_APP) pinningFor = event else viewModel.pin(event, pinning)
+            }
+        } else {
+            null
         },
         onHistory = { listScope.launch { history = viewModel.editHistory(event).takeIf { it.isNotEmpty() } } },
         onSource = if (chat.network == NetworkKind.MATRIX) {
@@ -1234,17 +1329,20 @@ private fun TimelineList(
         isStarred = event.eventId in state.starred,
         onStar = { viewModel.star(event, chatName) },
         onDeleteForMe = { viewModel.deleteForMe(event) },
-        onReplyPrivately = if (!isDirect && !event.isOwn && threadRoot == null) {
+        onReplyPrivately = if (chat.network.features.privateReplies && !isDirect && !event.isOwn && threadRoot == null) {
             { replyPrivately(sheetApp, chat, event) }
         } else {
             null
         },
-        // Own messages (who got and read them); on Matrix also others' in groups (who read them).
-        onInfo = if (event.isOwn || (chat.network == NetworkKind.MATRIX && !isDirect)) {
+        // Own messages (who got and read them); on Matrix also others' in groups (who read them),
+        // and every mail (who it's from and went to).
+        onInfo = if (event.isOwn || (chat.network == NetworkKind.MATRIX && !isDirect) || event.email != null) {
             { infoFor = event }
         } else {
             null
         },
+        onOriginal = event.eventId?.takeIf { event.email != null }
+            ?.let { id -> openOriginal?.let { open -> { open(id) } } },
     )
 
     actionsFor?.let { event ->
@@ -1254,12 +1352,12 @@ private fun TimelineList(
                 actionsFor = null
                 actionsFromKeys = false
             },
-            onReact = { viewModel.toggleReaction(event, it) },
+            onReact = { react(event, it) },
             actions = actionsOf(event),
             fromKeys = actionsFromKeys,
             imagePacks = imagePacks,
             accountId = chat.accountId,
-            canReact = looks.canReact,
+            canReact = looks.canReact && event.takesReactions,
         )
     }
     deleting?.let { event ->
@@ -1272,14 +1370,16 @@ private fun TimelineList(
     reactingTo?.let { event ->
         EmojiPickerDialog(onDismiss = { reactingTo = null }, packs = imagePacks, accountId = chat.accountId) { emoji ->
             reactingTo = null
-            viewModel.toggleReaction(event, emoji)
+            react(event, emoji)
             viewModel.cancelReply()
         }
     }
+    mailReaction?.let { (event, emoji) -> MailReactionSheet(chat, event, emoji, onDismiss = { mailReaction = null }) }
     // The composer's message commands: run as the chosen message's menu would.
     val commandTarget = remember(state.rows, state.keyboardTarget, state.replyTo) { viewModel.targetEvent() ?: state.replyTo }
     val commandActions = commandTarget?.let { actionsOf(it) }.orEmpty()
     val commandsNow by rememberUpdatedState(Triple(commandTarget, commandActions, state))
+    val reactNow by rememberUpdatedState(react)
     LaunchedEffect(listRequests) {
         listRequests.commands.collect { request ->
             val (target, actions, now) = commandsNow
@@ -1288,7 +1388,12 @@ private fun TimelineList(
                 return@collect
             }
             if (request.command == MessageCommand.React) {
-                reactingTo = target
+                if (request.emoji != null) {
+                    reactNow(target, request.emoji)
+                    viewModel.cancelReply()
+                } else {
+                    reactingTo = target
+                }
                 return@collect
             }
             // /pin on a pinned message (and the like) changes nothing.
@@ -1538,7 +1643,7 @@ private fun TimelineList(
                                 onQuoteClick = { reply -> openQuote(reply, row.event.eventId) },
                                 // A scheduled message's placeholder: nothing to do with it yet.
                                 onLongPress = { if (!it.isWaitingScheduled()) actionsFor = it },
-                                onToggleReaction = viewModel::toggleReaction,
+                                onToggleReaction = react,
                                 accountId = chat.accountId,
                                 onOpenMedia = {
                                     viewerFrom = row.event
@@ -1575,7 +1680,7 @@ private fun TimelineList(
                                 selecting = selected.isNotEmpty(),
                                 albumSelected = row.events.mapNotNull { it.eventId }.let { it.isNotEmpty() && selected.containsAll(it) },
                                 onToggleSelect = { viewModel.toggleSelectedAll(row.events) },
-                                onToggleReaction = viewModel::toggleReaction,
+                                onToggleReaction = react,
                                 onSaveAll = { saveMediaForUser(app, chat.accountId, row.events) },
                             )
                         }
@@ -1842,7 +1947,7 @@ private fun MessageBubble(
             val onDoubleClick: (() -> Unit)? = when {
                 selecting || event.eventId == null -> null
                 looks.doubleTap == DoubleTap.Reply && event.canReply -> ({ onReply(event) })
-                looks.doubleTap == DoubleTap.React && looks.canReact -> (
+                looks.doubleTap == DoubleTap.React && looks.canReact && event.takesReactions -> (
                     { EmojiPrefs(emojiPrefs).quickReactions().firstOrNull()?.let { onToggleReaction(event, it) } }
                 )
                 else -> null
@@ -1858,7 +1963,7 @@ private fun MessageBubble(
                         MessageHoverBar(
                             event,
                             canReply = event.canReply && event.eventId != null,
-                            canReact = looks.canReact,
+                            canReact = looks.canReact && event.takesReactions,
                             onReact = { used = true; onToggleReaction(event, it) },
                             onReply = { used = true; onReply(event) },
                             onMore = { used = true; onLongPress(event) },
@@ -1906,6 +2011,7 @@ private fun MessageBubble(
                                     },
                                 )
                             }
+                            event.email?.let { MailHeading(it, own) }
                             event.inReplyTo?.let { reply ->
                                 val fromChat = reply.fromChat
                                 ReplyQuote(reply, bubble = container, onClick = {
@@ -1938,6 +2044,19 @@ private fun MessageBubble(
                             }
                             val bubbleExtras = LocalBubbleExtras.current
                             if (bubbleExtras != null) LinkPreviewCard(event, bubbleExtras.chat)
+                            val openOriginal = bubbleExtras?.onOpenOriginal
+                            // A designed mail is best seen as it was sent, and earlier mails below the
+                            // chat's first are only there (other mails: in the message's menu).
+                            if (event.email?.hasMore == true && openOriginal != null) {
+                                event.eventId?.let { id ->
+                                    Text(
+                                        stringResource(Res.string.email_open_original),
+                                        style = MaterialTheme.typography.labelLarge,
+                                        color = MaterialTheme.colorScheme.primary,
+                                        modifier = Modifier.clip(RoundedCornerShape(8.dp)).clickable { openOriginal(id) }.padding(vertical = 8.dp),
+                                    )
+                                }
+                            }
                             if (bubbleExtras != null && event.eventId in bubbleExtras.starred) {
                                 Icon(
                                     Icons.Default.Star,
@@ -2083,6 +2202,34 @@ private fun ReplyQuote(reply: ReplyPreview, bubble: Color, onClick: () -> Unit) 
                 overflow = TextOverflow.Ellipsis,
             )
         }
+    }
+}
+
+/**
+ * What a mail says above its text: its subject, when it isn't the chat's, and who it went to, when
+ * that's more than the user and who wrote it.
+ */
+@Composable
+private fun MailHeading(mail: EmailInfo, own: Boolean) {
+    if (mail.isAttachment) return
+    mail.subject?.let {
+        Text(it, style = MaterialTheme.typography.titleSmall, modifier = Modifier.padding(bottom = 2.dp))
+    }
+    // Not on a mail between the user and one other person.
+    if (mail.to.size + mail.cc.size + mail.bcc.size > (if (own) 1 else 0)) {
+        val user = mailUser()
+        Text(
+            recipientsText(
+                if (mail.isToUser) listOf(user) + mail.to else mail.to,
+                if (mail.isCcUser) listOf(user) + mail.cc else mail.cc,
+                if (mail.isBccUser) listOf(user) + mail.bcc else mail.bcc,
+            ),
+            style = MaterialTheme.typography.labelMedium,
+            color = LocalContentColor.current.copy(alpha = 0.7f),
+            maxLines = 2,
+            overflow = TextOverflow.Ellipsis,
+            modifier = Modifier.padding(bottom = 4.dp),
+        )
     }
 }
 
@@ -2362,6 +2509,8 @@ private fun Composer(
     onSend: (ComposedMessage) -> Unit,
     /** Sends the text as WhatsApp's view-once text; `true` once sent. */
     onSendViewOnce: (suspend (ComposedMessage) -> Boolean)? = null,
+    /** Instead of [onSend]: asks the user first; `true` once sent. */
+    onSendAsking: (suspend (ComposedMessage) -> Boolean)? = null,
     /** A slash command that does something instead of sending; `true` once it's been done. */
     onCommand: suspend (SlashAction) -> Boolean,
     /** Says something under the chat (a command's wrong use). */
@@ -2406,8 +2555,8 @@ private fun Composer(
     onMessageCommand: (MessageCommand, wants: Boolean?) -> Boolean = { _, _ -> false },
     /** `/edit` with a new text: the chosen message gets it now; `true` if it could. */
     onEditTo: (ComposedMessage) -> Boolean = { false },
-    /** Formatting is written WhatsApp's way (else Matrix HTML). */
-    whatsApp: Boolean = false,
+    /** The chat's: how formatting is written, and which commands there are. */
+    network: NetworkKind = NetworkKind.MATRIX,
     /** Show the formatting bar under the field. */
     formatting: Boolean = false,
     /** Shows or hides the formatting bar (while editing, in the attach button's place). */
@@ -2433,10 +2582,17 @@ private fun Composer(
     onlyAdmins: Boolean = false,
     /** No files or voice messages here. */
     textOnly: Boolean = false,
+    /** What messages can have on the chat's network. */
+    features: NetworkFeatures,
+    /** In the empty field. */
+    placeholder: StringResource = Res.string.composer_placeholder,
+    /** Right above the field (mail: who it goes to). */
+    above: @Composable () -> Unit = {},
 ) {
     val emojiPrefs = LocalApp.current.preferences("emoji")
     val drafts = LocalApp.current.drafts
     // Settings › Messages › Enter sends.
+    val whatsApp = network == NetworkKind.WHATS_APP
     val enterSends = (LocalApp.current).prefs.prefs
         .collectAsStateWithLifecycle().value.enterSends.sends(LocalApp.current.platform.hardwareKeyboard)
     // The chat's draft, kept as it's typed (with its formatting).
@@ -2512,7 +2668,7 @@ private fun Composer(
     val mentions = remember { androidx.compose.runtime.mutableStateListOf<Mention>() }
     var suggestions by remember { mutableStateOf<List<Member>>(emptyList()) }
     var outsiderSuggestions by remember { mutableStateOf<List<Member>>(emptyList()) }
-    val mentionQuery = mentionQuery(beforeCursor)
+    val mentionQuery = if (features.mentions) mentionQuery(beforeCursor) else null
     LaunchedEffect(mentionQuery) {
         if (mentionQuery == null) {
             suggestions = emptyList()
@@ -2556,7 +2712,7 @@ private fun Composer(
         )
     }
     // Matrix: "#" suggests the account's rooms and spaces, ":" custom emoji (ComposerReferences.kt).
-    val references = rememberReferenceSuggestions(beforeCursor, accountId, enabled = !whatsApp, packs = stickers)
+    val references = rememberReferenceSuggestions(beforeCursor, accountId, enabled = !whatsApp && features.mentions, packs = stickers)
     val pickReference: (ReferencePick) -> Unit = { pick ->
         editor.replaceTextRange(TextRange(pick.start, beforeCursor.length), pick.replacement)
         pick.mention?.let { mentions += it }
@@ -2566,9 +2722,9 @@ private fun Composer(
     // The suggestions showing (commands, people, or rooms and emoji), in their order: a hardware
     // keyboard's ↑ and ↓ go through them, Enter or Tab picks the highlighted one (shown so with a
     // mouse and keyboard; on a phone with a keyboard it's the first, as before).
-    // With a message chosen (↑, or a reply), its commands come first.
+    // With a message chosen (↑, or a reply), its commands come first (else last).
     val onMessage = target != null || replyTo != null
-    val commandMatches = commandQuery?.let { matchingCommands(it, whatsApp, onMessage) }.orEmpty()
+    val commandMatches = commandQuery?.let { matchingCommands(it, network, onMessage) }.orEmpty()
     val everyone = mentionQuery?.let { everyoneMention(it, whatsApp, isDirect) }
     val picks: List<(() -> Unit)?> = when {
         commandMatches.isNotEmpty() -> commandMatches.map { spec ->
@@ -2586,7 +2742,7 @@ private fun Composer(
     val highlight = highlighted.coerceIn(0, (picks.size - 1).coerceAtLeast(0))
     val shownHighlight = highlight.takeIf { LocalApp.current.platform.hardwareKeyboard }
     var showHelp by remember { mutableStateOf(false) }
-    if (showHelp) CommandHelpDialog(whatsApp, onDismiss = { showHelp = false })
+    if (showHelp) CommandHelpDialog(network, onDismiss = { showHelp = false })
     val services = LocalApp.current
     val desktopRecording = services.platform.mouseAndKeyboard
     val recorder = remember { services.voiceRecorder() }
@@ -2719,7 +2875,8 @@ private fun Composer(
     var sendingOnce by remember { mutableStateOf(false) }
     // Sends what the field holds, as view once if chosen.
     fun sendWritten(command: CommandSpec?) {
-        if (!once) {
+        val deliver = if (once) onSendViewOnce else onSendAsking
+        if (deliver == null) {
             onSend(composeMessage(editor, whatsApp, mentions, command))
             clear()
             return
@@ -2730,7 +2887,7 @@ private fun Composer(
         commandScope.launch {
             try {
                 // The text stays if it couldn't be sent, or was changed meanwhile.
-                if (onSendViewOnce(message) && editor.toText() == written) {
+                if (deliver(message) && editor.toText() == written) {
                     viewOnce = false
                     clear()
                 }
@@ -2739,10 +2896,12 @@ private fun Composer(
             }
         }
     }
+    fun slashIn(written: String): Slash = parseSlash(written.trim(), network, mentions)
     val send: () -> Unit = send@{
         if (text.isBlank() || sendingOnce) return@send
-        when (val slash = parseSlash(text.trim(), whatsApp, mentions)) {
+        when (val slash = slashIn(text)) {
             is Slash.Usage -> onNotice(Res.string.command_usage.with(commandUsageText(slash.spec)))
+            is Slash.NotInMail -> onNotice(Res.string.command_not_in_mail.with(slash.command))
             is Slash.Run -> when (slash.action) {
                 SlashAction.Help -> {
                     showHelp = true
@@ -2778,7 +2937,7 @@ private fun Composer(
             onNotice(Res.string.composer_only_admins.with())
             return@schedule
         }
-        when (val slash = parseSlash(text.trim(), whatsApp, mentions)) {
+        when (val slash = slashIn(text)) {
             is Slash.Send -> {
                 load { removeTextRange(TextRange(0, slash.length.coerceAtMost(annotatedString.text.length))) }
                 slash.prefix?.let { prefix ->
@@ -2836,7 +2995,7 @@ private fun Composer(
             )
         }
         if (commandQuery != null) {
-            CommandSuggestions(commandQuery, whatsApp, highlighted = shownHighlight, onMessage = onMessage) { spec ->
+            CommandSuggestions(commandQuery, network, highlighted = shownHighlight, onMessage = onMessage) { spec ->
                 editor.replaceTextRange(TextRange(0, beforeCursor.length), "/${spec.command} ")
             }
         }
@@ -2863,6 +3022,7 @@ private fun Composer(
         AnimatedVisibility(visible = editing != null) {
             editing?.let { EditBar(onCancelEdit) }
         }
+        above()
         Row(verticalAlignment = Alignment.Bottom) {
             if (editing == null && (onlyAdmins || textOnly)) {
                 Spacer(Modifier.width(12.dp))
@@ -2933,7 +3093,15 @@ private fun Composer(
                                 .suggestionKeys(
                                     count = picks.size,
                                     onMove = { step -> highlighted = (highlight + step).mod(picks.size) },
-                                    onPick = { picks.getOrNull(highlight)?.invoke() },
+                                    // A command typed out in full: Enter runs it.
+                                    onPick = { enter ->
+                                        val command = commandMatches.getOrNull(highlight)
+                                        if (enter && enterSends && command != null && command.runsAlone && text.trim().equals("/" + command.command, ignoreCase = true)) {
+                                            send()
+                                        } else {
+                                            picks.getOrNull(highlight)?.invoke()
+                                        }
+                                    },
                                 )
                                 // Esc drops the highlight, reply or edit; ↑ past the text goes through the
                                 // messages above.
@@ -2964,7 +3132,7 @@ private fun Composer(
                                 ) {
                                     if (text.isEmpty()) {
                                         Text(
-                                            stringResource(if (onlyAdmins) Res.string.composer_only_admins_hint else Res.string.composer_placeholder),
+                                            stringResource(if (onlyAdmins) Res.string.composer_only_admins_hint else placeholder),
                                             style = MaterialTheme.typography.bodyLarge,
                                             color = colors.onSurfaceVariant,
                                         )
@@ -2986,7 +3154,7 @@ private fun Composer(
                 }) {
                     Icon(Icons.AutoMirrored.Filled.Send, stringResource(Res.string.composer_send), tint = colors.primary)
                 }
-            } else if ((onlyAdmins || textOnly) && text.isBlank() && editing == null) {
+            } else if ((onlyAdmins || textOnly || !features.voiceMessages) && text.isBlank() && editing == null) {
                 // No voice messages either (where only admins write, the field is for commands).
             } else if (text.isNotBlank() || editing != null) {
                 val desktop = LocalApp.current.platform.mouseAndKeyboard
@@ -3137,8 +3305,9 @@ private fun AttachSheet(
     onCamera: (() -> Unit)?,
     onVideo: (() -> Unit)?,
     onFile: () -> Unit,
-    onPoll: () -> Unit,
-    onLocation: () -> Unit,
+    /** `null`: the network has none (also for [onLocation]). */
+    onPoll: (() -> Unit)?,
+    onLocation: (() -> Unit)?,
     /** `null`: no contacts to pick from here. */
     onContact: (() -> Unit)?,
     formattingShown: Boolean,
@@ -3157,9 +3326,9 @@ private fun AttachSheet(
                 onCamera?.let { Triple(Res.drawable.ic_camera, Res.string.attach_camera, it) },
                 onVideo?.let { Triple(Res.drawable.ic_videocam, Res.string.attach_video, it) },
                 Triple(Res.drawable.ic_file, Res.string.attach_file, onFile),
-                Triple(Res.drawable.ic_poll, Res.string.attach_poll, onPoll),
+                onPoll?.let { Triple(Res.drawable.ic_poll, Res.string.attach_poll, it) },
                 onEvent?.let { Triple(Res.drawable.ic_schedule, Res.string.attach_event, it) },
-                Triple(Res.drawable.ic_location, Res.string.attach_location, onLocation),
+                onLocation?.let { Triple(Res.drawable.ic_location, Res.string.attach_location, it) },
                 onContact?.let { Triple(Res.drawable.ic_contact, Res.string.attach_contact, it) },
                 onCallLink?.let { Triple(Res.drawable.ic_call, Res.string.attach_call_link, it) },
                 onWidgets?.let { Triple(Res.drawable.ic_extension, Res.string.attach_widgets, it) },
@@ -3332,7 +3501,12 @@ internal class ListRequests {
 }
 
 /** A command typed for the chosen message ([Slash.Message]), for the list to run. */
-internal data class MessageRequest(val command: MessageCommand, val wants: Boolean?)
+internal data class MessageRequest(
+    val command: MessageCommand,
+    val wants: Boolean? = null,
+    /** `/react 👍`: what with; `null` to pick one. */
+    val emoji: String? = null,
+)
 
 /** At most this many pages of older messages load to reach the first unread one. */
 private const val MAX_UNREAD_PAGES = 8

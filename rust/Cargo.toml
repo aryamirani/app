@@ -6,6 +6,7 @@ members = [
     "core",
     "crates/base",
     "crates/desktop-calls",
+    "crates/email",
     "crates/ffi",
     "crates/matrix",
     "crates/webview",
@@ -23,6 +24,7 @@ publish = false
 # Our own crates.
 estuary-base = { path = "crates/base" }
 estuary-desktop-calls = { path = "crates/desktop-calls" }
+estuary-email = { path = "crates/email" }
 estuary-ffi = { path = "crates/ffi" }
 estuary-matrix = { path = "crates/matrix" }
 estuary-whatsapp = { path = "crates/whatsapp" }
@@ -74,6 +76,18 @@ opusic-sys = "=0.7.9"
 # whatsapp-rust's Signal/session store. Without its `bundled-sqlite` feature it links the same
 # SQLite as matrix-sdk (through diesel 2.4 and libsqlite3-sys 0.40); two copies cannot coexist.
 whatsapp-rust-sqlite-storage = { version = "=0.9.0", default-features = false }
+# Email (crates/email). Reading mail: IMAP, MIT OR Apache-2.0.
+async-imap = { version = "=0.12.0", default-features = false, features = ["runtime-tokio"] }
+# Writing mail and sending it (SMTP), MIT. TLS through rustls and aws-lc-rs, certificates checked
+# by the system, as everywhere in the core.
+lettre = { version = "=0.11.27", default-features = false, features = ["builder", "smtp-transport", "tokio1", "tokio1-rustls", "aws-lc-rs", "rustls-platform-verifier"] }
+# Parsing mail (MIME, headers, character sets), Apache-2.0 OR MIT.
+mail-parser = { version = "=1.1.2", features = ["full_encoding"] }
+# Cleaning mail's HTML, MIT OR Apache-2.0.
+ammonia = "=4.2.7"
+emojis = "=0.9.1"
+# IMAP's TLS (the version reqwest already uses; MIT OR Apache-2.0).
+tokio-rustls = { version = "=0.26.6", default-features = false, features = ["aws_lc_rs"] }
 # The versions below are the ones matrix-sdk already resolves, so no duplicates are compiled.
 # WhatsApp calls' audio packets go through these (whatsapp-rust's own versions; MIT OR Apache-2.0).
 async-channel = "=2.5.0"

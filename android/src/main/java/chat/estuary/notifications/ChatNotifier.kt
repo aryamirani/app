@@ -1,5 +1,6 @@
 package chat.estuary.notifications
 
+import chat.estuary.core.features
 import android.Manifest
 import android.app.Notification
 import android.app.NotificationChannel
@@ -369,7 +370,8 @@ class ChatNotifier(private val context: Context) : ChatNotifications<IconCompat>
             .setSemanticAction(NotificationCompat.Action.SEMANTIC_ACTION_MARK_AS_READ)
             .setShowsUserInterface(false)
             .build()
-        return listOf(reply, markRead)
+        // A mail only goes out after the user has seen it whole, which takes the app.
+        return if (target.chat.network.features.previews) listOf(markRead) else listOf(reply, markRead)
     }
 
     companion object {

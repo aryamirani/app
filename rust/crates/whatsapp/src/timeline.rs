@@ -1189,6 +1189,7 @@ fn event(
         unverified: row.shared_by.as_deref().map(|by| Unverified::SharedBy {
             name: names.label_of(by),
         }),
+        email: None,
         is_forwarded: row.forwarded > 0,
         // Set by `mark_mentions_you`, which knows the user's ids.
         mentions_you: false,

@@ -86,12 +86,15 @@ import chat.estuary.core.ChatDetails
 import chat.estuary.core.ChatRef
 import chat.estuary.core.MemberState
 import chat.estuary.core.NetworkKind
+import chat.estuary.core.features
 import chat.estuary.core.NotificationLevel
 import chat.estuary.ui.common.InitialsAvatar
 import chat.estuary.ui.common.coreViewModel
 import chat.estuary.ui.matrix.LeaveSpaceDialog
 import chat.estuary.ui.theme.LocalAppearance
 import chat.estuary.ui.matrix.PeerVerificationRow
+import chat.estuary.ui.email.MoveChatToBinRow
+import chat.estuary.ui.email.SenderPriorityRow
 import kotlinx.coroutines.launch
 import org.jetbrains.compose.resources.pluralStringResource
 import org.jetbrains.compose.resources.stringResource
@@ -174,6 +177,7 @@ fun ChatInfoScreen(chat: ChatRef, nav: ChatInfoNavigation, modifier: Modifier = 
                         stringResource(
                             when {
                                 details == null -> Res.string.ci_title
+                                chat.network == NetworkKind.EMAIL -> Res.string.ci_title_email
                                 details.isSpace && chat.network == NetworkKind.WHATS_APP -> Res.string.ci_title_community
                                 details.isSpace -> Res.string.ci_title_space
                                 details.isDirect -> Res.string.ci_title_contact
@@ -198,10 +202,14 @@ fun ChatInfoScreen(chat: ChatRef, nav: ChatInfoNavigation, modifier: Modifier = 
             return@Scaffold
         }
         val whatsApp = chat.network == NetworkKind.WHATS_APP
+        val matrix = chat.network == NetworkKind.MATRIX
+        val email = chat.network == NetworkKind.EMAIL
         LazyColumn(contentPadding = PaddingValues(bottom = 24.dp), modifier = Modifier.padding(padding)) {
             item {
                 Header(
                     details,
+                    // Named after its subject; its picture is after who it's with, as in the chat list.
+                    avatarName = state.members?.firstOrNull { email && !it.isOwn }?.name ?: details.name,
                     onChangeAvatar = if (details.can.changeAvatar) {
                         { pickAvatar() }
                     } else {
@@ -267,7 +275,7 @@ fun ChatInfoScreen(chat: ChatRef, nav: ChatInfoNavigation, modifier: Modifier = 
                 }
             }
             val peer = details.peerId
-            if (details.isDirect && !whatsApp && peer != null) {
+            if (details.isDirect && matrix && peer != null) {
                 item {
                     Card(null) {
                         PeerVerificationRow(chat.accountId, peer) { nav.verifyUser(chat.accountId, peer, details.name) }
@@ -275,7 +283,7 @@ fun ChatInfoScreen(chat: ChatRef, nav: ChatInfoNavigation, modifier: Modifier = 
                 }
             }
             // Matrix rooms' widgets: each opens in the chat.
-            if (!details.isSpace && !whatsApp) {
+            if (!details.isSpace && matrix) {
                 item {
                     WidgetsInfoSection(
                         chat,
@@ -302,19 +310,19 @@ fun ChatInfoScreen(chat: ChatRef, nav: ChatInfoNavigation, modifier: Modifier = 
                     }
                 }
             }
-            if (!details.isDirect) {
+            if (!details.isDirect || email) {
                 item {
                     Card(stringResource(Res.string.ci_section_people)) {
                         val requests = state.members.orEmpty().count { it.state == MemberState.REQUESTED }
                         InfoRow(
                             Icons.Default.Person,
-                            pluralStringResource(Res.plurals.ci_members, details.memberCount.toInt(), details.memberCount.toInt()),
+                            peopleCount(details),
                             if (requests > 0) pluralStringResource(Res.plurals.ci_requests, requests, requests) else null,
                         ) { nav.members(chat) }
                         if (details.can.invite) {
                             InfoRow(Icons.Default.Add, stringResource(Res.string.ci_add_people)) { nav.invite(chat) }
                         }
-                        if (!whatsApp || details.can.changeGroupSettings || details.can.invite) {
+                        if (matrix || details.can.changeGroupSettings || details.can.invite) {
                             InfoRow(Icons.Default.Share, stringResource(Res.string.ci_invite_link)) {
                                 scope.launch {
                                     viewModel.inviteLink(false)?.let { link ->
@@ -339,17 +347,17 @@ fun ChatInfoScreen(chat: ChatRef, nav: ChatInfoNavigation, modifier: Modifier = 
                         InfoRow(painterIcon = Res.drawable.ic_storage, title = stringResource(Res.string.storage_chat_row)) { nav.storage(chat, details.name) }
                         InfoRow(painterIcon = Res.drawable.ic_file, title = stringResource(Res.string.export_title)) { exporting = true }
                         InfoRow(Icons.Default.Star, stringResource(Res.string.starred_title)) { nav.starred(chat) }
-                        if (!whatsApp && !details.isDirect) {
+                        if (matrix && !details.isDirect) {
                             InfoRow(painterIcon = Res.drawable.ic_thread, title = stringResource(Res.string.threads_title)) { nav.threads(chat) }
                         }
-                        if (!whatsApp) {
+                        if (matrix) {
                             // The room's custom emoji and stickers: use them everywhere, or add to them.
                             InfoRow(painterIcon = Res.drawable.ic_sticker, title = stringResource(Res.string.packs_room)) { showPack = true }
                         }
                     }
                 }
             }
-            if (!details.isDirect) {
+            if (!details.isDirect && !email) {
                 item {
                     if (whatsApp) {
                         // The admins' switches have a screen of their own (as on WhatsApp).
@@ -381,7 +389,7 @@ fun ChatInfoScreen(chat: ChatRef, nav: ChatInfoNavigation, modifier: Modifier = 
                         }
                     }
                 }
-            } else if (!whatsApp) {
+            } else if (matrix) {
                 item {
                     Card(stringResource(Res.string.ci_section_settings)) {
                         InfoRow(
@@ -416,16 +424,20 @@ fun ChatInfoScreen(chat: ChatRef, nav: ChatInfoNavigation, modifier: Modifier = 
                         InfoRow(Icons.Default.Delete, stringResource(Res.string.ci_delete_chat), danger = true) { confirm = Confirm.DeleteChat }
                     }
                     val peer = details.peerId
-                    if (peer != null) {
+                    if (peer != null && chat.network.features.blocking) {
                         val blocked = details.peerBlocked == true
                         InfoRow(Icons.Default.Warning, stringResource(if (blocked) Res.string.ci_unblock else Res.string.ci_block), danger = !blocked) {
                             if (blocked) viewModel.block(peer, false) else confirm = Confirm.Block
                         }
                     }
-                    if (!whatsApp) {
+                    if (email) {
+                        SenderPriorityRow(chat)
+                        MoveChatToBinRow(chat, onMoved = nav::left)
+                    }
+                    if (matrix) {
                         InfoRow(Icons.Default.Warning, stringResource(Res.string.ci_report), danger = true) { confirm = Confirm.Report }
                     }
-                    if (!details.isDirect || !whatsApp) {
+                    if (matrix || (whatsApp && !details.isDirect)) {
                         val leave = when {
                             !details.isSpace -> Res.string.ci_leave
                             whatsApp -> Res.string.space_leave_community
@@ -567,9 +579,17 @@ private enum class Confirm(val title: StringResource, val text: StringResource, 
     DeleteChat(Res.string.ci_delete_title, Res.string.ci_delete_text, Res.string.ci_delete),
 }
 
+/** "12 members", or how many people are on a mail. */
+@Composable
+private fun peopleCount(details: ChatDetails): String {
+    val count = details.memberCount.toInt()
+    return pluralStringResource(if (details.chat.network == NetworkKind.EMAIL) Res.plurals.email_people else Res.plurals.ci_members, count, count)
+}
+
 @Composable
 private fun Header(
     details: ChatDetails,
+    avatarName: String,
     onChangeAvatar: (() -> Unit)?,
     onEditTopic: (() -> Unit)? = null,
     onRemoveAvatar: (() -> Unit)? = null,
@@ -578,7 +598,7 @@ private fun Header(
     Column(horizontalAlignment = Alignment.CenterHorizontally, modifier = Modifier.fillMaxWidth().padding(16.dp)) {
         Box(Modifier.clip(RoundedCornerShape(50)).let { if (!desktop && onChangeAvatar != null) it.clickable(onClick = onChangeAvatar) else it }) {
             InitialsAvatar(
-                details.name,
+                avatarName,
                 details.chat.id,
                 size = 104.dp,
                 network = details.chat.network.takeIf { LocalAppearance.current.networkBadgeInInfo },
@@ -603,7 +623,7 @@ private fun Header(
         Text(details.name, style = MaterialTheme.typography.headlineSmall, textAlign = TextAlign.Center)
         val subtitle = when {
             details.isDirect -> details.peerId
-            else -> pluralStringResource(Res.plurals.ci_members, details.memberCount.toInt(), details.memberCount.toInt())
+            else -> peopleCount(details)
         }
         if (subtitle != null) {
             Text(subtitle, style = MaterialTheme.typography.bodyMedium, color = MaterialTheme.colorScheme.onSurfaceVariant)
@@ -640,7 +660,8 @@ private fun QuickActions(details: ChatDetails, onMute: () -> Unit, onInvite: () 
         val muted = details.notifications == NotificationLevel.MUTE
         if (!details.isSpace) QuickAction(Icons.Default.Notifications, stringResource(if (muted) Res.string.ci_unmute else Res.string.ci_mute), onMute)
         if (!details.isDirect && details.can.invite) QuickAction(Icons.Default.Add, stringResource(Res.string.ci_add), onInvite)
-        if (!details.isDirect) QuickAction(Icons.Default.Share, stringResource(Res.string.ci_share), onShare)
+        // Mail has no link to join by.
+        if (!details.isDirect && details.chat.network != NetworkKind.EMAIL) QuickAction(Icons.Default.Share, stringResource(Res.string.ci_share), onShare)
     }
 }
 

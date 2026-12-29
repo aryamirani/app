@@ -2,7 +2,7 @@
 //! network traits and the infrastructure every backend needs.
 //!
 //! estuary-core (the library Kotlin loads) is built from this crate, one crate per network
-//! (estuary-matrix, estuary-whatsapp) and its own API layer. Keeping these apart lets them be
+//! (estuary-matrix, estuary-whatsapp, estuary-email) and its own API layer. Keeping these apart lets them be
 //! type-checked in parallel, and an edit to one network doesn't recheck the other.
 //!
 //! - `api`       the unified types ([`api::types`]) and other data the API returns; exported to

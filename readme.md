@@ -1,10 +1,10 @@
 # Estuary
 
-Estuary is a messaging app for Android, Windows, Linux and macOS that shows Matrix and WhatsApp
-chats in one inbox. Matrix connects to any homeserver you choose; WhatsApp connects directly from
-your device as a linked device. There are no bridges and no hosted service. The UI is Kotlin and
-Compose Multiplatform, shared by the Android and desktop apps, over a Rust core that does the
-networking and storage.
+Estuary is a messaging app for Android, Windows, Linux and macOS that shows Matrix chats, WhatsApp
+chats and email in one inbox. Matrix connects to any homeserver you choose; WhatsApp connects
+directly from your device as a linked device; email (beta) connects to your provider's own servers.
+There are no bridges and no hosted service. The UI is Kotlin and Compose Multiplatform, shared by
+the Android and desktop apps, over a Rust core that does the networking and storage.
 
 > This readme covers only the basics. Everything else (the architecture, how each part works and
 > the decisions behind it, pinned dependencies, known limitations, the roadmap and
@@ -13,7 +13,7 @@ networking and storage.
 
 ## Status
 
-Version 0.8.1 (version code 19), package `chat.estuary`. It runs on:
+Version 0.11.0 (version code 23), package `chat.estuary`. It runs on:
 
 - arm64 phones and tablets with Android 12 or later;
 - Windows 10 and 11, x64 and ARM64;
@@ -26,14 +26,16 @@ The release notes of each version since 0.3.0 are in [changelog/](changelog/).
 - Matrix accounts need a homeserver with native sliding sync (MSC4186), which current Synapse and
   matrix.org have. Sign-in rejects servers that don't.
 - WhatsApp support is an unofficial client, and WhatsApp may restrict accounts that use one.
+- Email needs a provider that lets apps sign in with a password. Gmail, iCloud, Yahoo and Fastmail
+  do, with an app password; Outlook and Microsoft 365 don't, so they don't work yet.
 
 The rest is under [Known limitations](decisions.md#known-limitations).
 
 ## Features
 
-- **Accounts:** several Matrix and WhatsApp accounts side by side. Matrix signs in with OAuth, a
-  password or a QR code from another session; WhatsApp links as a device with a pairing code or
-  a QR code.
+- **Accounts:** several Matrix, WhatsApp and email accounts side by side. Matrix signs in with
+  OAuth, a password or a QR code from another session; WhatsApp links as a device with a pairing
+  code or a QR code; email signs in with an app password or the mailbox's own password.
 - **One inbox** for all of them, with filters, your own chat lists (WhatsApp's lists, and private
   spaces on Matrix), Matrix spaces and WhatsApp communities, and search across chats and messages.
 - **Messaging:** formatting as you type, photos, videos, files, voice messages (also as text,
@@ -46,11 +48,17 @@ The rest is under [Known limitations](decisions.md#known-limitations).
   or deleting WhatsApp chats along with the phone.
 - **WhatsApp Status and Channels** (off until you turn them on in Settings › WhatsApp): watch, react to
   and post status updates; follow channels by link, and read, react and vote in them.
+- **Email** (beta) as chats: each thread is a chat, and replies go to everyone on it (you see who,
+  and can change it, with Cc and Bcc). You see each mail as it will go out before it does. Your
+  folders and Gmail labels are spaces. Reactions work with Gmail and arrive as a short mail
+  elsewhere. Newsletters and offers are low priority: below your other chats, without notifications.
+  Reading, archiving and deleting happen in your mailbox too. Nothing in a mail is loaded from the
+  internet unless you ask for its pictures. Email isn't end-to-end encrypted.
 - **Calls:** Matrix calls that work with Element X and Element Call, and WhatsApp voice, video and
   group calls in Estuary (on the computer too, with screen sharing), joined by call link too, or
   handed to WhatsApp or the phone app.
 - **Notifications** with direct reply and bubbles. Matrix can use push (Firebase or UnifiedPush);
-  WhatsApp keeps a connection open in the background.
+  WhatsApp and email keep a connection open in the background.
 - **Privacy:** app lock, locked chats and screenshot blocking. Estuary sends nothing to its
   developers by itself: no analytics, no ads, no tracking.
 - **Backup file:** your accounts, chats and settings in one file locked with a passphrase, to move

@@ -29,6 +29,9 @@ import java.util.concurrent.ScheduledExecutorService
  * the page has (in its fragment, never sent in an address) and which comes in a header; requests
  * must also come from the page itself (`Host`, `Origin`), so neither another site in the browser
  * nor a page that guessed the port can use a session.
+ *
+ * And it serves single pages the app shows in a web view ([publish]: a mail as it was sent), each
+ * at an address with a random secret in it, for as long as it's on screen.
  */
 internal object WidgetHostServer {
     private const val HOST = "127.0.0.1"
@@ -36,6 +39,7 @@ internal object WidgetHostServer {
     private const val EVENTS = "/widget/bridge/events"
     private const val SEND = "/widget/bridge/send"
     private const val BYE = "/widget/bridge/bye"
+    private const val PAGES = "/page/"
 
     /** The header a session's secret comes in. */
     const val SECRET_HEADER = "X-Estuary-Session"
@@ -75,6 +79,30 @@ internal object WidgetHostServer {
         return session
     }
 
+    /** Pages being shown, like [sessions] by the SHA-256 of their secret. */
+    private val pages = ConcurrentHashMap<String, Page>()
+
+    private class Page(val html: ByteArray, val policy: String)
+
+    /** A page being served at [address], until it's closed. */
+    class Published internal constructor(val address: String, private val key: String) : AutoCloseable {
+        override fun close() {
+            pages.remove(key)
+        }
+    }
+
+    /**
+     * Serves [html] at an address only its receiver knows. The page can't run scripts or fetch
+     * anything from elsewhere, except [pictures] if the user wants them.
+     */
+    fun publish(html: String, pictures: Boolean = false): Published {
+        val secret = newSecret()
+        val from = if (pictures) "data: https: http:" else "data:"
+        val policy = "default-src 'none'; img-src $from; style-src 'unsafe-inline'; base-uri 'none'; form-action 'none'; frame-ancestors 'none'"
+        pages[key(secret)] = Page(html.toByteArray(), policy)
+        return Published("$origin$PAGES$secret", key(secret))
+    }
+
     internal fun forget(session: WidgetHostSession) {
         sessions.remove(key(session.secret), session)
     }
@@ -87,9 +115,11 @@ internal object WidgetHostServer {
         val port = server.address.port
         server.createContext("/") { exchange ->
             try {
-                when (exchange.requestURI.path) {
-                    PAGE -> servePage(exchange)
-                    EVENTS, SEND, BYE -> serveBridge(exchange, port)
+                val path = exchange.requestURI.path
+                when {
+                    path == PAGE -> servePage(exchange, page)
+                    path == EVENTS || path == SEND || path == BYE -> serveBridge(exchange, port)
+                    path.startsWith(PAGES) -> servePublished(exchange, path.removePrefix(PAGES), port)
                     else -> exchange.status(404)
                 }
             } catch (_: IOException) {
@@ -108,7 +138,20 @@ internal object WidgetHostServer {
         return Listening(server, port)
     }
 
-    private fun servePage(exchange: HttpExchange) {
+    private fun servePublished(exchange: HttpExchange, secret: String, port: Int) {
+        // By this address only: another site's name made to point here gets nothing.
+        val published = pages[key(secret)].takeIf { exchange.requestHeaders.getFirst("Host") == "$HOST:$port" }
+            ?: return exchange.status(404)
+        exchange.responseHeaders.add("Referrer-Policy", "no-referrer")
+        exchange.responseHeaders.add("X-Content-Type-Options", "nosniff")
+        exchange.responseHeaders.add("X-Frame-Options", "DENY")
+        exchange.responseHeaders.add("Content-Security-Policy", published.policy)
+        // Not even looking up where its links lead.
+        exchange.responseHeaders.add("X-DNS-Prefetch-Control", "off")
+        servePage(exchange, published.html)
+    }
+
+    private fun servePage(exchange: HttpExchange, page: ByteArray) {
         val method = exchange.requestMethod
         if (method != "GET" && method != "HEAD") return exchange.status(404)
         exchange.responseHeaders.add("Content-Type", "text/html; charset=utf-8")

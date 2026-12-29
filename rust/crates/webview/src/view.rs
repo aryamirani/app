@@ -6,7 +6,13 @@
 //! its address's fragment and the widget's frame (another origin) can't read. Message contents
 //! are never logged.
 
-use std::{cell::RefCell, collections::HashMap, path::PathBuf, sync::OnceLock};
+use std::{
+    cell::{Cell, RefCell},
+    collections::HashMap,
+    path::PathBuf,
+    rc::Rc,
+    sync::OnceLock,
+};
 
 use wry::{
     NewWindowResponse, PermissionResponse, Rect, WebContext, WebView, WebViewBuilder,
@@ -42,6 +48,22 @@ fn tell(id: u64, kind: i32, text: &str) {
 struct Placed {
     view: WebView,
     place: (i32, i32, u32, u32),
+    /// Nothing to see in it yet: kept beside the window ([`beside`]).
+    waiting: Rc<Cell<bool>>,
+}
+
+impl Placed {
+    fn put(&self) {
+        let place = if self.waiting.get() { beside(self.place) } else { self.place };
+        let _ = self.view.set_bounds(rect(place));
+    }
+}
+
+/// Out of sight, left of the window's content, at the same size. The system's view starts white
+/// (on Windows for as long as its engine takes to start, up to a second), which was a bright
+/// flash in a dark window. Not hidden instead: WebView2 made hidden could stay blank once shown.
+fn beside((_, y, width, height): (i32, i32, u32, u32)) -> (i32, i32, u32, u32) {
+    (-i32::try_from(width).unwrap_or(i32::MAX / 2) - 100, y, width, height)
 }
 
 thread_local! {
@@ -86,7 +108,7 @@ pub fn parent_of(handle: u64) -> Option<RawWindowHandle> {
 }
 
 /// Physical pixels of the window's content.
-fn rect(x: i32, y: i32, width: u32, height: u32) -> Rect {
+fn rect((x, y, width, height): (i32, i32, u32, u32)) -> Rect {
     Rect {
         position: PhysicalPosition::new(x, y).into(),
         size: PhysicalSize::new(width.max(1), height.max(1)).into(),
@@ -98,6 +120,11 @@ fn rect(x: i32, y: i32, width: u32, height: u32) -> Rect {
 pub fn is_web(url: &str) -> bool {
     let lower = url.trim_start().to_ascii_lowercase();
     lower.starts_with("https://") || lower.starts_with("http://")
+}
+
+/// Whether a page (see [`Spec::page`]) may go to `url`: only to a place in itself.
+fn stays_on(url: &str, page: &str) -> bool {
+    url.split('#').next() == Some(page) || url == "about:blank"
 }
 
 /// A view to make.
@@ -115,22 +142,50 @@ pub struct Spec {
     /// Where, in physical pixels of the window's content: x, y, width, height.
     pub place: (i32, i32, u32, u32),
     pub visible: bool,
+    /// Only shows the page at `host` (a mail, say): it runs no scripts, keeps nothing and never
+    /// leaves the page; links in it are told as [`OPEN`]. 0: a widget; else the page's background
+    /// (ARGB, solid), shown until the page is.
+    pub page: i32,
 }
 
 /// Makes a view; [`FAILED`] if it can't.
 pub fn create(spec: Spec) {
-    let Spec { id, parent, url, host, secret, data_dir, place, visible } = spec;
-    let bounds = rect(place.0, place.1, place.2, place.3);
+    let Spec { id, parent, url, host, secret, data_dir, place, visible, page } = spec;
+    let bounds = rect(beside(place));
     let Some(handle) = parent_of(parent) else {
         tell(id, FAILED, "no window to show it in");
         return;
     };
     let parent = Parent(handle);
     let prefix = format!("{secret}\n");
+    let shown_page = (page != 0).then(|| host.clone());
+    // A page's own background shows from when it starts to load; a widget's view just from when
+    // it's made, as its page may take long and says so itself.
+    let waiting = Rc::new(Cell::new(true));
+    let loads = Rc::clone(&waiting);
     let built = CONTEXT.with(|context| {
         let mut context = context.borrow_mut();
         let context = context.get_or_insert_with(|| WebContext::new(Some(PathBuf::from(&data_dir))));
-        WebViewBuilder::new_with_web_context(context)
+        let mut builder = WebViewBuilder::new_with_web_context(context);
+        if page != 0 {
+            let [_, r, g, b] = page.to_be_bytes();
+            builder = builder
+                .with_incognito(true)
+                .with_javascript_disabled()
+                .with_download_started_handler(|_, _| false)
+                .with_background_color((r, g, b, 255))
+                .with_on_page_load_handler(move |_started_or_finished, _| {
+                    if loads.replace(false) {
+                        VIEWS.with(|views| {
+                            // Not there yet, or being moved: put in its place then.
+                            if let Some(placed) = views.try_borrow().ok().as_ref().and_then(|views| views.get(&id)) {
+                                placed.put();
+                            }
+                        });
+                    }
+                });
+        }
+        builder
             .with_url(url)
             .with_bounds(bounds)
             .with_visible(visible)
@@ -155,16 +210,32 @@ pub fn create(spec: Spec) {
                 }
                 NewWindowResponse::Deny
             })
-            // The host page and the widget's frame load web pages only.
-            .with_navigation_handler(|url| is_web(&url) || url.starts_with("about:") || url.starts_with("blob:"))
+            .with_navigation_handler(move |url| match &shown_page {
+                Some(page) if stays_on(&url, page) => true,
+                Some(_) => {
+                    if is_web(&url) || url.starts_with("mailto:") {
+                        tell(id, OPEN, &url);
+                    }
+                    false
+                }
+                // The host page and the widget's frame load web pages only.
+                None => is_web(&url) || url.starts_with("about:") || url.starts_with("blob:"),
+            })
             // No camera, microphone, location or the like for widgets.
             .with_permission_handler(|_| PermissionResponse::Deny)
             .build_as_child(&parent)
     });
     match built {
-        Ok(view) => VIEWS.with(|views| {
-            views.borrow_mut().insert(id, Placed { view, place });
-        }),
+        Ok(view) => {
+            if page == 0 {
+                waiting.set(false);
+            }
+            let placed = Placed { view, place, waiting };
+            if !placed.waiting.get() {
+                placed.put();
+            }
+            VIEWS.with(|views| views.borrow_mut().insert(id, placed));
+        }
         Err(error) => tell(id, FAILED, &error.to_string()),
     }
 }
@@ -182,7 +253,7 @@ pub fn set_place(id: u64, place: (i32, i32, u32, u32)) {
     VIEWS.with(|views| {
         if let Some(placed) = views.borrow_mut().get_mut(&id) {
             placed.place = place;
-            let _ = placed.view.set_bounds(rect(place.0, place.1, place.2, place.3));
+            placed.put();
         }
     });
 }
@@ -194,10 +265,10 @@ pub fn set_visible(id: u64, visible: bool) {
             // Windows: shown again, WebView2 could keep what it last drew (or nothing) until
             // resized, so it's resized by a pixel and back.
             #[cfg(windows)]
-            if visible {
+            if visible && !placed.waiting.get() {
                 let (x, y, width, height) = placed.place;
-                let _ = placed.view.set_bounds(rect(x, y, width, height.saturating_sub(1).max(1)));
-                let _ = placed.view.set_bounds(rect(x, y, width, height));
+                let _ = placed.view.set_bounds(rect((x, y, width, height.saturating_sub(1).max(1))));
+                placed.put();
             }
         }
     });
@@ -239,5 +310,24 @@ mod tests {
         assert!(!is_web("file:///etc/passwd"));
         assert!(!is_web("javascript:alert(1)"));
         assert!(!is_web("ms-settings:"));
+    }
+
+    #[test]
+    fn a_view_waits_out_of_sight() {
+        for place in [(0, 0, 1, 1), (300, 60, 900, 800), (-20, 5, 4000, 2000)] {
+            let (x, y, width, height) = beside(place);
+            assert!(x + i32::try_from(width).unwrap() < 0);
+            assert_eq!((y, width, height), (place.1, place.2, place.3));
+        }
+    }
+
+    #[test]
+    fn a_page_goes_nowhere_else() {
+        let page = "http://127.0.0.1:4000/page/abc";
+        assert!(stays_on(page, page));
+        assert!(stays_on("http://127.0.0.1:4000/page/abc#offers", page));
+        assert!(!stays_on("http://127.0.0.1:4000/page/abcd", page));
+        assert!(!stays_on("https://example.org/", page));
+        assert!(!stays_on("mailto:asha@example.org", page));
     }
 }

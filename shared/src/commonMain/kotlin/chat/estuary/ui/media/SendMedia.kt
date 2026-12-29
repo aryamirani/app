@@ -1,5 +1,7 @@
 package chat.estuary.ui.media
 
+import chat.estuary.ui.email.MailToSend
+import chat.estuary.core.FormattedText
 import chat.estuary.platform.FullScreenDialog
 import chat.estuary.app.LocalApp
 import chat.estuary.app.AppServices
@@ -73,6 +75,8 @@ import androidx.compose.ui.text.style.TextOverflow
 import androidx.compose.ui.unit.dp
 import chat.estuary.resources.*
 import coil3.compose.AsyncImage
+import chat.estuary.core.features
+import chat.estuary.core.ChatTimeline
 import chat.estuary.core.ChatRef
 import chat.estuary.core.CoreException
 import chat.estuary.core.EstuaryCore
@@ -492,6 +496,33 @@ fun sendDrafts(app: AppServices, chat: ChatRef, drafts: List<Draft>, hd: Boolean
             timeline.close()
         }
     }
+}
+
+/** A mail with all of [drafts], their captions as its text (`MailSender` shows and sends it). */
+suspend fun mailOf(app: AppServices, chat: ChatRef, drafts: List<Draft>, hd: Boolean, replyTo: String?): MailToSend {
+    val captions = drafts.map { it.caption.trim() }.filter { it.isNotEmpty() }
+    return MailToSend(
+        chat = chat,
+        text = FormattedText(captions.joinToString("\n\n")),
+        replyTo = replyTo,
+        files = drafts.map { app.mediaTools.displayName(it.uri) ?: it.uri.substringAfterLast('/') },
+        uploads = { prepareAll(app, drafts, hd) },
+    )
+}
+
+/** Prepares all of [drafts], or throws: a mail can't be completed once it left without a file. */
+private suspend fun prepareAll(app: AppServices, drafts: List<Draft>, hd: Boolean): List<MediaUpload> {
+    val uploads = ArrayList<MediaUpload>()
+    try {
+        for (draft in drafts) uploads += app.mediaTools.prepare(draft.uri, null, hd, draft.edited, null)
+    } catch (e: Exception) {
+        for (upload in uploads) {
+            app.platform.deleteFile(upload.path)
+            upload.thumbnailPath?.let(app.platform::deleteFile)
+        }
+        throw e
+    }
+    return uploads
 }
 
 /** Sends [text] as WhatsApp's view-once text, which the app doesn't keep. `true` once sent. */

@@ -28,6 +28,7 @@ import chat.estuary.core.NewRoom
 import chat.estuary.core.TimelineEvent
 import chat.estuary.core.userMessage
 import chat.estuary.notifications.ChatTarget
+import chat.estuary.ui.settings.signOutLabel
 import kotlinx.coroutines.launch
 import kotlinx.coroutines.withContext
 import org.jetbrains.compose.resources.stringResource
@@ -51,6 +52,8 @@ fun rememberSlashActions(
     onAttach: () -> Unit = {},
     /** `/search`: this chat's search. */
     onSearch: () -> Unit = {},
+    /** `/react 👍`: reacts to the chosen message, as picking that emoji would. */
+    onReact: (key: String) -> Unit,
     /** `/call`, `/video`: a call (video or not); false where there are none. */
     onCall: (video: Boolean) -> Boolean = { false },
 ): suspend (SlashAction) -> Boolean {
@@ -60,6 +63,7 @@ fun rememberSlashActions(
     val currentOnLeft by rememberUpdatedState(onLeft)
     val currentOnAttach by rememberUpdatedState(onAttach)
     val currentOnSearch by rememberUpdatedState(onSearch)
+    val currentOnReact by rememberUpdatedState(onReact)
     val currentOnCall by rememberUpdatedState(onCall)
     var confirming by remember { mutableStateOf<SlashAction?>(null) }
     val scope = rememberCoroutineScope()
@@ -93,9 +97,24 @@ fun rememberSlashActions(
                 ?.firstOrNull { it.id == chat.accountId }?.userId ?: chat.accountId
             SheetDialog(
                 onDismissRequest = { confirming = null },
-                title = { Text(stringResource(Res.string.command_logout_title, address)) },
+                title = {
+                    Text(
+                        stringResource(
+                            if (chat.network == NetworkKind.EMAIL) Res.string.email_remove_title else Res.string.command_logout_title,
+                            address,
+                        ),
+                    )
+                },
                 text = {
-                    Text(stringResource(if (whatsApp) Res.string.settings_unlink_message else Res.string.settings_sign_out_message))
+                    Text(
+                        stringResource(
+                            when (chat.network) {
+                                NetworkKind.MATRIX -> Res.string.settings_sign_out_message
+                                NetworkKind.WHATS_APP -> Res.string.settings_unlink_message
+                                NetworkKind.EMAIL -> Res.string.email_remove_message
+                            },
+                        ),
+                    )
                 },
                 confirmButton = {
                     TextButton(onClick = {
@@ -108,7 +127,7 @@ fun rememberSlashActions(
                                 viewModel.notice(e.userMessage())
                             }
                         }
-                    }) { Text(stringResource(if (whatsApp) Res.string.settings_unlink else Res.string.settings_sign_out)) }
+                    }) { Text(signOutLabel(chat.network)) }
                 },
                 dismissButton = { TextButton(onClick = { confirming = null }) { Text(stringResource(Res.string.action_cancel)) } },
             )
@@ -207,8 +226,7 @@ fun rememberSlashActions(
                             }
                             key = image.url
                         }
-                        viewModel.toggleReaction(target, key)
-                        viewModel.cancelReply()
+                        currentOnReact(key)
                     }
                     is SlashAction.MarkDirect -> {
                         core.changeChat(chat, ChatChange.MarkDirect(action.person?.id))

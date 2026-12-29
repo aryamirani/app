@@ -28,15 +28,26 @@ import androidx.compose.ui.text.font.FontFamily
 import androidx.compose.ui.unit.dp
 import chat.estuary.core.CuteEvent
 import chat.estuary.core.Mention
+import chat.estuary.core.NetworkKind
 import org.jetbrains.compose.resources.stringResource
 
 // Slash commands typed in the composer, like Element's and FluffyChat's: "/me waves", "/shrug",
 // "/invite @a:b.c". Text commands change the message sent; the others do something instead of
 // sending (SlashActions.kt). WhatsApp has those it can do (groups, people, reactions); anything
-// else starting with "/" is sent as typed.
+// else starting with "/" is sent as typed. Mail has the message's and the mailbox's; another
+// network's command isn't sent there (a mail can't be taken back), "/send" does it.
 
 /** Which networks have a command. */
-enum class CommandNetworks { Both, Matrix, WhatsApp }
+enum class CommandNetworks(private vararg val networks: NetworkKind) {
+    Everywhere(NetworkKind.MATRIX, NetworkKind.WHATS_APP, NetworkKind.EMAIL),
+    Chats(NetworkKind.MATRIX, NetworkKind.WHATS_APP),
+    Matrix(NetworkKind.MATRIX),
+    WhatsApp(NetworkKind.WHATS_APP),
+    Email(NetworkKind.EMAIL),
+    ;
+
+    operator fun contains(network: NetworkKind): Boolean = network in networks
+}
 
 /**
  * A command: its name, what it takes and what it does (shown in the suggestions and /help).
@@ -48,20 +59,20 @@ enum class CommandSpec(
     val command: String,
     val arguments: StringResource?,
     val description: StringResource,
-    val networks: CommandNetworks = CommandNetworks.Both,
+    val networks: CommandNetworks = CommandNetworks.Chats,
     val message: MessageCommand? = null,
     val wants: Boolean? = null,
 ) {
     Me("me", Res.string.command_args_message, Res.string.command_me, CommandNetworks.Matrix),
-    Shrug("shrug", Res.string.command_args_message_optional, Res.string.command_shrug),
-    TableFlip("tableflip", Res.string.command_args_message_optional, Res.string.command_tableflip),
-    Unflip("unflip", Res.string.command_args_message_optional, Res.string.command_unflip),
-    Lenny("lenny", Res.string.command_args_message_optional, Res.string.command_lenny),
+    Shrug("shrug", Res.string.command_args_message_optional, Res.string.command_shrug, CommandNetworks.Everywhere),
+    TableFlip("tableflip", Res.string.command_args_message_optional, Res.string.command_tableflip, CommandNetworks.Everywhere),
+    Unflip("unflip", Res.string.command_args_message_optional, Res.string.command_unflip, CommandNetworks.Everywhere),
+    Lenny("lenny", Res.string.command_args_message_optional, Res.string.command_lenny, CommandNetworks.Everywhere),
     Plain("plain", Res.string.command_args_message, Res.string.command_plain, CommandNetworks.Matrix),
     Html("html", Res.string.command_args_html, Res.string.command_html, CommandNetworks.Matrix),
     Spoiler("spoiler", Res.string.command_args_message, Res.string.command_spoiler, CommandNetworks.Matrix),
-    Send("send", Res.string.command_args_message, Res.string.command_send),
-    React("react", Res.string.command_args_emoji_optional, Res.string.command_react, message = MessageCommand.React),
+    Send("send", Res.string.command_args_message, Res.string.command_send, CommandNetworks.Everywhere),
+    React("react", Res.string.command_args_emoji_optional, Res.string.command_react, CommandNetworks.Everywhere, message = MessageCommand.React),
     Hug("hug", null, Res.string.command_hug, CommandNetworks.Matrix),
     Googly("googly", null, Res.string.command_googly, CommandNetworks.Matrix),
     Cuddle("cuddle", null, Res.string.command_cuddle, CommandNetworks.Matrix),
@@ -94,40 +105,44 @@ enum class CommandSpec(
     // The chosen message's.
     Edit("edit", Res.string.command_args_message_optional, Res.string.command_edit, message = MessageCommand.Edit),
     Delete("delete", null, Res.string.command_delete, message = MessageCommand.Delete),
-    Forward("forward", null, Res.string.command_forward, message = MessageCommand.Forward),
-    Copy("copy", null, Res.string.command_copy, message = MessageCommand.Copy),
+    Bin("delete", null, Res.string.command_delete_mail, CommandNetworks.Email, message = MessageCommand.DeleteForMe),
+    Forward("forward", null, Res.string.command_forward, CommandNetworks.Everywhere, message = MessageCommand.Forward),
+    Copy("copy", null, Res.string.command_copy, CommandNetworks.Everywhere, message = MessageCommand.Copy),
     Pin("pin", null, Res.string.command_pin, message = MessageCommand.Pin, wants = true),
     Unpin("unpin", null, Res.string.command_unpin, message = MessageCommand.Pin, wants = false),
-    Star("star", null, Res.string.command_star, message = MessageCommand.Star, wants = true),
-    Unstar("unstar", null, Res.string.command_unstar, message = MessageCommand.Star, wants = false),
+    Star("star", null, Res.string.command_star, CommandNetworks.Everywhere, message = MessageCommand.Star, wants = true),
+    Unstar("unstar", null, Res.string.command_unstar, CommandNetworks.Everywhere, message = MessageCommand.Star, wants = false),
     Link("link", null, Res.string.command_link, CommandNetworks.Matrix, message = MessageCommand.Link),
     Thread("thread", null, Res.string.command_thread, CommandNetworks.Matrix, message = MessageCommand.Thread),
-    Info("info", null, Res.string.command_info, message = MessageCommand.Info),
-    Select("select", null, Res.string.command_select, message = MessageCommand.Select),
-    Translate("translate", null, Res.string.command_translate, message = MessageCommand.Translate),
-    Save("save", null, Res.string.command_save, message = MessageCommand.Save),
-    Retry("retry", null, Res.string.command_retry, message = MessageCommand.Retry),
+    Info("info", null, Res.string.command_info, CommandNetworks.Everywhere, message = MessageCommand.Info),
+    Select("select", null, Res.string.command_select, CommandNetworks.Everywhere, message = MessageCommand.Select),
+    Translate("translate", null, Res.string.command_translate, CommandNetworks.Everywhere, message = MessageCommand.Translate),
+    Save("save", null, Res.string.command_save, CommandNetworks.Everywhere, message = MessageCommand.Save),
+    Retry("retry", null, Res.string.command_retry, CommandNetworks.Everywhere, message = MessageCommand.Retry),
     History("history", null, Res.string.command_history, message = MessageCommand.History),
     Source("source", null, Res.string.command_source, CommandNetworks.Matrix, message = MessageCommand.Source),
     // The chat's.
-    Attach("attach", null, Res.string.command_attach),
-    Search("search", null, Res.string.command_search),
-    Mute("mute", null, Res.string.command_mute),
-    Unmute("unmute", null, Res.string.command_unmute),
-    Unread("unread", null, Res.string.command_unread),
+    Attach("attach", null, Res.string.command_attach, CommandNetworks.Everywhere),
+    Search("search", null, Res.string.command_search, CommandNetworks.Everywhere),
+    Mute("mute", null, Res.string.command_mute, CommandNetworks.Everywhere),
+    Unmute("unmute", null, Res.string.command_unmute, CommandNetworks.Everywhere),
+    Unread("unread", null, Res.string.command_unread, CommandNetworks.Everywhere),
     Call("call", null, Res.string.command_call),
     Video("video", null, Res.string.command_video),
-    ClearCache("clearcache", null, Res.string.command_clearcache),
-    Logout("logout", null, Res.string.command_logout),
-    Help("help", null, Res.string.command_help),
+    ClearCache("clearcache", null, Res.string.command_clearcache, CommandNetworks.Everywhere),
+    Logout("logout", null, Res.string.command_logout, CommandNetworks.Everywhere),
+    Help("help", null, Res.string.command_help, CommandNetworks.Everywhere),
     ;
+
+    /** It does something with nothing after it. */
+    val runsAlone: Boolean get() = arguments == null || arguments in OPTIONAL
 
     companion object {
         /** The commands of a chat's network, in the order they're listed. */
-        fun available(whatsApp: Boolean): List<CommandSpec> = entries.filter {
-            it.networks == CommandNetworks.Both ||
-                it.networks == (if (whatsApp) CommandNetworks.WhatsApp else CommandNetworks.Matrix)
-        }
+        fun available(network: NetworkKind): List<CommandSpec> = entries.filter { network in it.networks }
+
+        private val OPTIONAL =
+            setOf(Res.string.command_args_message_optional, Res.string.command_args_emoji_optional, Res.string.command_args_topic)
     }
 }
 
@@ -143,6 +158,9 @@ private val PREFIXES = mapOf(
 sealed interface Slash {
     /** Not a command (or one this network doesn't have): sent as typed. */
     data object None : Slash
+
+    /** Mail: a command only the other networks have, [command] as typed. Not sent, but said. */
+    data class NotInMail(val command: String) : Slash
 
     /** A command used wrongly: say how it's used. */
     data class Usage(val spec: CommandSpec) : Slash
@@ -227,10 +245,13 @@ private const val DEFAULT_OP_LEVEL = 50L
  * What [text] (the composer's, as typed) means as a command. People may be picked from the "@"
  * suggestions ([mentions], the people picked), or given as Matrix IDs or phone numbers.
  */
-fun parseSlash(text: String, whatsApp: Boolean, mentions: List<Mention>): Slash {
+fun parseSlash(text: String, network: NetworkKind, mentions: List<Mention>): Slash {
     if (!text.startsWith("/")) return Slash.None
     val name = text.substring(1).takeWhile { !it.isWhitespace() }
-    val spec = CommandSpec.available(whatsApp).firstOrNull { it.command == name.lowercase() } ?: return Slash.None
+    val whatsApp = network == NetworkKind.WHATS_APP
+    val named = CommandSpec.entries.filter { it.command == name.lowercase() }
+    val spec = named.firstOrNull { network in it.networks }
+        ?: return if (network == NetworkKind.EMAIL && named.isNotEmpty()) Slash.NotInMail(name) else Slash.None
     val rest = text.substring(1 + name.length)
     val args = rest.trim()
     // The command, and the one space (or line break) after it.
@@ -256,7 +277,7 @@ fun parseSlash(text: String, whatsApp: Boolean, mentions: List<Mention>): Slash 
         CommandSpec.Part, CommandSpec.Leave -> if (args.isEmpty()) run(SlashAction.Leave) else usage
         CommandSpec.React -> run(SlashAction.React(args.takeWhile { !it.isWhitespace() }))
         // Taken above (Slash.Message).
-        CommandSpec.Edit, CommandSpec.Delete, CommandSpec.Forward, CommandSpec.Copy, CommandSpec.Pin, CommandSpec.Unpin,
+        CommandSpec.Edit, CommandSpec.Delete, CommandSpec.Bin, CommandSpec.Forward, CommandSpec.Copy, CommandSpec.Pin, CommandSpec.Unpin,
         CommandSpec.Star, CommandSpec.Unstar, CommandSpec.Link, CommandSpec.Thread, CommandSpec.Info, CommandSpec.Select,
         CommandSpec.Translate, CommandSpec.Save, CommandSpec.Retry, CommandSpec.History, CommandSpec.Source -> usage
         CommandSpec.Attach -> if (args.isEmpty()) run(SlashAction.Attach) else usage
@@ -341,11 +362,11 @@ private fun commandUsage(spec: CommandSpec): String = commandUsageText(spec).tex
 
 /**
  * The commands matching the "/word" being typed (the whole text so far), above the composer.
- * [onMessage]: a message is chosen, so its commands come first (else they're left out).
+ * [onMessage]: a message is chosen, so its commands come first.
  */
 @Composable
-fun CommandSuggestions(query: String, whatsApp: Boolean, highlighted: Int? = null, onMessage: Boolean = false, onPick: (CommandSpec) -> Unit) {
-    val matching = matchingCommands(query, whatsApp, onMessage)
+fun CommandSuggestions(query: String, network: NetworkKind, highlighted: Int? = null, onMessage: Boolean = false, onPick: (CommandSpec) -> Unit) {
+    val matching = matchingCommands(query, network, onMessage)
     if (matching.isEmpty()) return
     Surface(
         shape = RoundedCornerShape(16.dp),
@@ -365,16 +386,21 @@ fun CommandSuggestions(query: String, whatsApp: Boolean, highlighted: Int? = nul
 
 /**
  * The commands "/[query]" may be, in the order they're suggested: with a message chosen
- * ([onMessage]) its commands first; without, none of them (but /info, which is then the chat's).
+ * ([onMessage]) its commands first; without, those that need one last, and only once a letter is
+ * typed: the list of all begins with what can be done now.
  */
-fun matchingCommands(query: String, whatsApp: Boolean, onMessage: Boolean = false): List<CommandSpec> {
-    val matching = CommandSpec.available(whatsApp).filter { it.command.startsWith(query.lowercase()) }
-    return if (onMessage) {
-        matching.sortedBy { it.message == null }
-    } else {
-        matching.filter { it.message == null || it == CommandSpec.Info }
+fun matchingCommands(query: String, network: NetworkKind, onMessage: Boolean = false): List<CommandSpec> {
+    val matching = CommandSpec.available(network).filter { it.command.startsWith(query.lowercase()) }
+    fun needsOne(spec: CommandSpec) = spec.message != null && spec !in WITHOUT_MESSAGE
+    return when {
+        onMessage -> matching.sortedBy { it.message == null }
+        query.isEmpty() -> matching.filterNot(::needsOne)
+        else -> matching.sortedBy(::needsOne)
     }
 }
+
+/** With no message chosen, /edit is about the user's last one and /info about the chat. */
+private val WITHOUT_MESSAGE = setOf(CommandSpec.Edit, CommandSpec.Info)
 
 @Composable
 private fun CommandRow(spec: CommandSpec, modifier: Modifier = Modifier) {
@@ -390,13 +416,13 @@ private fun CommandRow(spec: CommandSpec, modifier: Modifier = Modifier) {
 
 /** /help: every command of the chat's network. */
 @Composable
-fun CommandHelpDialog(whatsApp: Boolean, onDismiss: () -> Unit) {
+fun CommandHelpDialog(network: NetworkKind, onDismiss: () -> Unit) {
     SheetDialog(
         onDismissRequest = onDismiss,
         title = { Text(stringResource(Res.string.command_help_title)) },
         text = {
             LazyColumn(Modifier.heightIn(max = 420.dp)) {
-                items(CommandSpec.available(whatsApp), key = { it.command }) { CommandRow(it) }
+                items(CommandSpec.available(network), key = { it.command }) { CommandRow(it) }
             }
         },
         confirmButton = { TextButton(onClick = onDismiss) { Text(stringResource(Res.string.action_close)) } },

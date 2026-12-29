@@ -693,7 +693,7 @@ private fun RichTextDocument.trimmed(): RichTextDocument {
     return RichTextDocument(blocks.subList(first, last + 1))
 }
 
-private fun escapedHtml(text: String): String {
+internal fun escapedHtml(text: String): String {
     val out = StringBuilder(text.length)
     for (c in text) {
         when (c) {

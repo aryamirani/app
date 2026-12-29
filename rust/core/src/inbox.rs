@@ -110,6 +110,10 @@ const MIGRATIONS: &[&str] = &[
     -- 0.7.0: WhatsApp channels, a kind of chat of their own (filtered apart from groups).
     ALTER TABLE chats ADD COLUMN is_channel INTEGER NOT NULL DEFAULT 0;
 ",
+    r"
+    -- A chat named after a mail's subject shows its sender's initials.
+    ALTER TABLE chats ADD COLUMN avatar_name TEXT;
+",
 ];
 
 /// Lets bursts of writes (initial sync, history import, catching up after a while) settle before
@@ -122,7 +126,8 @@ const MAX_SEARCH_PAGE: u32 = 200;
 const CHAT_COLUMNS: &str = "c.account_id, c.chat_id, c.network, c.name, c.avatar_url, \
                             c.is_direct, c.last_activity_ms, c.unread_count, c.mention_count, \
                             c.marked_unread, c.preview, c.invite, c.is_favourite, \
-                            c.is_low_priority, c.is_muted, c.is_channel";
+                            c.is_low_priority, c.is_muted, c.is_channel, \
+                            c.avatar_name";
 
 /// What the user can switch on a chat from the list.
 #[derive(Debug, Clone, Copy, PartialEq, Eq, Hash)]
@@ -715,20 +720,25 @@ async fn mirror(inbox: Arc<Inbox>, mut accounts: watch::Receiver<Vec<Arc<dyn Net
 const UPSERT_CHAT: &str = "INSERT OR REPLACE INTO chats (account_id, chat_id, network, name,
                                name_key, avatar_url, is_direct, last_activity_ms, unread_count,
                                mention_count, marked_unread, preview, invite, is_favourite,
-                               is_low_priority, is_muted, is_channel)
+                               is_low_priority, is_muted, is_channel, avatar_name)
                            VALUES (?1, ?2, ?3, ?4, ?5, ?6, ?7, ?8, ?9, ?10, ?11, ?12, ?13, ?14,
-                                   ?15, ?16, ?17)";
+                                   ?15, ?16, ?17, ?18)";
 
 fn upsert_chat(
     stmt: &mut rusqlite::CachedStatement<'_>,
     chat: &ChatSummary,
 ) -> rusqlite::Result<()> {
+    // An email thread is named after its subject: it's looked for by its sender as well.
+    let name_key = match &chat.avatar_name {
+        Some(sender) => search::fold(&format!("{} {sender}", chat.name)),
+        None => search::fold(&chat.name),
+    };
     stmt.execute(params![
         chat.chat.account_id,
         chat.chat.id,
         network_name(chat.chat.network),
         chat.name,
-        search::fold(&chat.name),
+        name_key,
         chat.avatar_url,
         chat.is_direct,
         chat.last_activity_ms
@@ -742,6 +752,7 @@ fn upsert_chat(
         chat.is_low_priority,
         chat.is_muted,
         chat.is_channel,
+        chat.avatar_name,
     ])
     .map(drop)
 }
@@ -791,6 +802,7 @@ impl SearchFilters {
                 ("in", _) => filters.chat = Some(value.to_owned()),
                 ("network", "matrix") => filters.network = Some(NetworkKind::Matrix),
                 ("network", "whatsapp") => filters.network = Some(NetworkKind::WhatsApp),
+                ("network", "email") => filters.network = Some(NetworkKind::Email),
                 _ => words.push(token),
             }
         }
@@ -1027,6 +1039,7 @@ fn chat_row(row: &Row<'_>) -> rusqlite::Result<ChatSummary> {
         is_low_priority: row.get(13)?,
         is_muted: row.get(14)?,
         is_channel: row.get(15)?,
+        avatar_name: row.get(16)?,
     })
 }
 
@@ -1034,6 +1047,7 @@ fn network_name(kind: NetworkKind) -> &'static str {
     match kind {
         NetworkKind::Matrix => "matrix",
         NetworkKind::WhatsApp => "whatsapp",
+        NetworkKind::Email => "email",
     }
 }
 
@@ -1041,6 +1055,7 @@ fn network_kind(row: &Row<'_>, index: usize) -> rusqlite::Result<NetworkKind> {
     match row.get::<_, String>(index)?.as_str() {
         "matrix" => Ok(NetworkKind::Matrix),
         "whatsapp" => Ok(NetworkKind::WhatsApp),
+        "email" => Ok(NetworkKind::Email),
         other => Err(rusqlite::Error::FromSqlConversionFailure(
             index,
             Type::Text,
@@ -1253,6 +1268,7 @@ mod tests {
             is_low_priority: false,
             is_muted: false,
             is_channel: false,
+            avatar_name: None,
             preview: Some(ChatPreview {
                 sender_name: Some("Zoë".to_owned()),
                 is_own: false,
@@ -1589,6 +1605,37 @@ mod tests {
 
         inbox.retain_accounts(vec!["wa".into()]).await.unwrap();
         assert_eq!(ids(&inbox, InboxQuery::default()).await, ["1@s"]);
+    }
+
+    #[tokio::test]
+    async fn low_priority_mail_is_last_and_found_by_its_sender() {
+        let inbox = inbox("mail");
+        let mut lunch = chat("mail", "t1", "Lunch", Some(1), 1);
+        lunch.chat.network = NetworkKind::Email;
+        lunch.avatar_name = Some("Ravi Rao".to_owned());
+        let mut shop = chat("mail", "t2", "50% off lunch", Some(2), 1);
+        shop.chat.network = NetworkKind::Email;
+        shop.avatar_name = Some("Shop".to_owned());
+        shop.is_low_priority = true;
+        let mut state = Indexed::default();
+        inbox
+            .write_chats(&"mail".into(), vec![lunch, shop], &mut state)
+            .await
+            .unwrap();
+        let named = |name: &str| InboxQuery {
+            name: Some(name.to_owned()),
+            ..Default::default()
+        };
+        // Below the other chats, though it's newer.
+        assert_eq!(ids(&inbox, InboxQuery::default()).await, ["t1", "t2"]);
+        let low = InboxQuery {
+            low_priority_only: true,
+            ..Default::default()
+        };
+        assert_eq!(ids(&inbox, low).await, ["t2"]);
+        assert_eq!(ids(&inbox, named("lunch")).await, ["t1", "t2"]);
+        assert_eq!(ids(&inbox, named("ravi")).await, ["t1"]);
+        assert_eq!(ids(&inbox, named("shop")).await, ["t2"]);
     }
 
     #[tokio::test]

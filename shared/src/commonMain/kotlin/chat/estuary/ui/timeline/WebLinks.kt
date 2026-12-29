@@ -24,9 +24,10 @@ internal fun isWebAddress(url: String): Boolean =
 fun findWebLinks(text: String, all: Boolean = false): List<WebLink> {
     val links = ArrayList<WebLink>()
     for (match in (if (all) ANY_URL else URL).findAll(text)) {
-        val raw = match.value
+        val range = withClosingBrackets(text, match.range)
+        val raw = text.substring(range)
         val url = if (raw.startsWith("www.", ignoreCase = true)) "https://$raw" else raw
-        links += WebLink(match.range, raw, url)
+        links += WebLink(range, raw, url)
     }
     if (!text.contains('.')) return links
     for (match in BARE_DOMAIN.findAll(text)) {
@@ -34,11 +35,43 @@ fun findWebLinks(text: String, all: Boolean = false): List<WebLink> {
         val tld = match.groupValues[1]
         val hasPath = match.groupValues[2].isNotEmpty()
         if (!isLinkableTld(tld, hasPath)) continue
-        links += WebLink(match.range, match.value, "https://${match.value}")
+        val range = withClosingBrackets(text, match.range)
+        val raw = text.substring(range)
+        links += WebLink(range, raw, "https://$raw")
     }
     links.sortBy { it.range.first }
     return links
 }
+
+/** The first `http://` or `https://` link in [text], for its preview. */
+internal fun firstWebAddress(text: String): String? =
+    FIRST_URL.find(text)?.let { text.substring(withClosingBrackets(text, it.range)) }
+
+/**
+ * [link], found in [text] without the punctuation after it, with the closing brackets there that
+ * close one opened in it: `https://en.wikipedia.org/wiki/Rust_(programming_language)`. One that
+ * closes a bracket before the link ("(see https://example.com)") isn't part of it.
+ */
+private fun withClosingBrackets(text: String, link: IntRange): IntRange {
+    var last = link.last
+    for (at in link.last + 1..text.lastIndex) {
+        val closing = text[at]
+        val opening = when (closing) {
+            ')' -> '('
+            ']' -> '['
+            '}' -> '{'
+            in LINK_PUNCTUATION -> continue
+            else -> break
+        }
+        val before = text.substring(link.first, at)
+        if (before.count { it == opening } <= before.count { it == closing }) break
+        last = at
+    }
+    return link.first..last
+}
+
+/** With the brackets, what the patterns below leave off the end of a link. */
+private const val LINK_PUNCTUATION = "'.,;:!?"
 
 private fun isLinkableTld(tld: String, hasPath: Boolean): Boolean {
     val lower = tld.lowercase()
@@ -54,6 +87,8 @@ private fun isLinkableTld(tld: String, hasPath: Boolean): Boolean {
 
 /** Web links with a scheme or `www.`, without trailing punctuation. */
 private val URL = Regex("""\b(?:https?://|www\.)[^\s<>"]+[^\s<>"'.,;:!?)\]}]""", RegexOption.IGNORE_CASE)
+
+private val FIRST_URL = Regex("""https?://[^\s<>"]+[^\s<>"'.,;:!?)\]}]""", RegexOption.IGNORE_CASE)
 
 /** As [URL], with any scheme. */
 private val ANY_URL = Regex("""\b(?:[a-z][a-z0-9+.-]*://|www\.)[^\s<>"]+[^\s<>"'.,;:!?)\]}]""", RegexOption.IGNORE_CASE)

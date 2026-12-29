@@ -4185,10 +4185,13 @@ const MESSAGE_QUERY: &str = "SELECT m.rowid, m.id, m.sender,
                                      LIMIT 1),
                                     m.from_me, m.timestamp_ms, m.body, m.edited, m.status, m.error,
                                     m.reply_to,
-                                    (SELECT COALESCE(r.phonebook_name, r.full_name, r.push_name) FROM contacts r
-                                     WHERE r.jid = json_extract(m.reply_to, '$.sender')),
-                                    m.forwarded, m.thread_root, m.shared_by
-                             FROM messages m LEFT JOIN contacts k ON k.jid = m.sender";
+                                    COALESCE(r.phonebook_name, r.full_name, r.push_name),
+                                    m.forwarded, m.thread_root, m.shared_by, ri.id
+                             FROM messages m LEFT JOIN contacts k ON k.jid = m.sender
+                             -- History keeps whom a reply quotes as sent, maybe by LID.
+                             LEFT JOIN identities ri ON ri.wire = json_extract(m.reply_to, '$.sender')
+                             LEFT JOIN contacts r
+                                 ON r.jid = COALESCE(ri.id, json_extract(m.reply_to, '$.sender'))";
 
 /// SQL for the messages a timeline shows, of chat `?1`. A thread: post `?2` and the answers to
 /// it. The chat itself: everything but answers (`?2` is null, and only named so that both take
@@ -4796,6 +4799,12 @@ fn with_latest(conn: &Connection, mut chat: ChatRow) -> rusqlite::Result<ChatRow
 
 fn message_row(row: &Row<'_>) -> rusqlite::Result<MessageRow> {
     let body: String = row.get(7)?;
+    let mut reply_to: Option<StoredReply> = row
+        .get::<_, Option<String>>(11)?
+        .and_then(|json| serde_json::from_str(&json).ok());
+    if let (Some(reply), Some(id)) = (&mut reply_to, row.get(16)?) {
+        reply.sender = Some(id);
+    }
     Ok(MessageRow {
         rowid: row.get(0)?,
         id: row.get(1)?,
@@ -4808,9 +4817,7 @@ fn message_row(row: &Row<'_>) -> rusqlite::Result<MessageRow> {
         edited: row.get(8)?,
         status: Status::from_i64(row.get(9)?),
         error: row.get(10)?,
-        reply_to: row
-            .get::<_, Option<String>>(11)?
-            .and_then(|json| serde_json::from_str(&json).ok()),
+        reply_to,
         reply_sender_name: row.get(12)?,
         forwarded: row.get(13)?,
         thread_root: row.get(14)?,
@@ -4868,6 +4875,27 @@ mod tests {
             std::env::temp_dir().join(format!("estuary-wa-{name}-{}.db", std::process::id()));
         let _ = std::fs::remove_file(&path);
         MessageStore::open(path).await.unwrap()
+    }
+
+    #[tokio::test]
+    async fn a_reply_names_whom_it_quotes_by_any_of_their_forms() {
+        const LID: &str = "100000000000001@lid";
+        let store = store("reply-names").await;
+        let reply = StoredReply {
+            id: "a".into(),
+            sender: Some(LID.into()),
+            from_me: false,
+            body: None,
+            chat: None,
+        };
+        let quoting = NewMessage { reply_to: Some(reply), ..message(PN, "b", 20, true) };
+        store.insert(quoting, false).await.unwrap();
+        store.set_contact(PN, Some("Ravi".into()), None).await.unwrap();
+        // Linked only later, as when the history came first.
+        store.resolve(vec![PN.into(), LID.into()]).await.unwrap();
+        let (rows, _) = store.page(PN, None, None, 10).await.unwrap();
+        assert_eq!(rows[0].reply_sender_name.as_deref(), Some("Ravi"));
+        assert_eq!(rows[0].reply_to.as_ref().unwrap().sender.as_deref(), Some(PN));
     }
 
     #[tokio::test]

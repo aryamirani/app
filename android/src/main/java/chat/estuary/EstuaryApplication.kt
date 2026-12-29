@@ -297,7 +297,7 @@ class EstuaryApplication : Application(), SingletonImageLoader.Factory, AppServi
                 .collect { needed ->
                     when (needed) {
                         true -> SyncService.start(this@EstuaryApplication)
-                        false -> SyncService.stop(this@EstuaryApplication)
+                        false -> SyncService.stop()
                         null -> {}
                     }
                 }

@@ -13,6 +13,7 @@ import chat.estuary.core.ownCallFlow
 import chat.estuary.core.whatsAppRingEndFlow
 import chat.estuary.platform.epochMillis
 import chat.estuary.prefs.AppPrefsStore
+import chat.estuary.prefs.notifiesFor
 import chat.estuary.prefs.whatsAppCallsInEstuary
 import chat.estuary.resources.Res
 import chat.estuary.resources.call_incoming_group_video
@@ -25,6 +26,7 @@ import kotlinx.coroutines.Job
 import kotlinx.coroutines.flow.MutableStateFlow
 import kotlinx.coroutines.flow.StateFlow
 import kotlinx.coroutines.flow.asStateFlow
+import kotlinx.coroutines.flow.distinctUntilChanged
 import kotlinx.coroutines.flow.drop
 import kotlinx.coroutines.flow.filter
 import kotlinx.coroutines.flow.first
@@ -60,6 +62,11 @@ class CallRinger(
 
     /** Listens for calls once the core runs. */
     fun start() {
+        scope.launch(Dispatchers.Main) {
+            prefs.prefs.map { it.mutedNotificationNetworks }.distinctUntilChanged().collect { muted ->
+                waits.keys.filter { it.network in muted }.forEach(::stop)
+            }
+        }
         scope.launch {
             core.state.first { it is CoreState.Running }
             core.get().incomingCalls().collect { call -> withContext(Dispatchers.Main) { onCall(call) } }
@@ -67,6 +74,7 @@ class CallRinger(
     }
 
     private fun onCall(call: IncomingCall) {
+        if (!prefs.current.notifiesFor(call.chat.network)) return
         val wanted = when (call.chat.network) {
             NetworkKind.MATRIX -> prefs.current.matrixCalls
             NetworkKind.WHATS_APP -> prefs.current.whatsAppCallsInEstuary
@@ -98,7 +106,9 @@ class CallRinger(
             // Not answered or declined here (that cancels this first).
             waits.remove(call.chat)
             _ringing.update { list -> list.filterNot { it.chat == call.chat } }
-            if (!answeredElsewhere && calls.state.value?.chat != call.chat) onMissed(call)
+            if (!answeredElsewhere && calls.state.value?.chat != call.chat && prefs.current.notifiesFor(call.chat.network)) {
+                onMissed(call)
+            }
         }
     }
 

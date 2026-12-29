@@ -1,5 +1,6 @@
 package chat.estuary.prefs
 
+import chat.estuary.core.NetworkKind
 import org.junit.Assert.assertEquals
 import org.junit.Assert.assertNull
 import org.junit.Test
@@ -35,6 +36,7 @@ class AppPrefsStoreTest {
         try {
             val file = dir.resolve("prefs.properties")
             val first = AppPrefsStore(PropertiesFileStore(file))
+            assertEquals(true, NetworkKind.entries.all(first.current::notifiesFor))
             first.update {
                 it.copy(
                     enterSends = EnterSends.Never,
@@ -45,11 +47,13 @@ class AppPrefsStoreTest {
                     spaceGrouping = mapOf("account\tspace" to true, "other" to false),
                     accountLooks = mapOf("a1" to AccountLook(label = "Work\ttab", color = 3), "a2" to AccountLook(color = 1)),
                     whatsAppCallOptions = setOf(WhatsAppCallOption.Voice, WhatsAppCallOption.Phone),
+                    mutedNotificationNetworks = setOf(NetworkKind.WHATS_APP, NetworkKind.EMAIL),
                 )
             }
             val saved = first.current
 
             val reopened = AppPrefsStore(PropertiesFileStore(file)).current
+            assertEquals(listOf(NetworkKind.MATRIX), NetworkKind.entries.filter(reopened::notifiesFor))
             // A tab in a label is written as a space (the stored form separates fields with tabs).
             assertEquals(saved.copy(accountLooks = mapOf("a1" to AccountLook(label = "Work tab", color = 3), "a2" to AccountLook(color = 1))), reopened)
 

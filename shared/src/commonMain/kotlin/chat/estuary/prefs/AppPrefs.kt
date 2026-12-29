@@ -223,6 +223,7 @@ data class AppPrefs(
     val saveToGallery: Boolean = false,
 
     // --- Notifications ---
+    val mutedNotificationNetworks: Set<NetworkKind> = emptySet(),
     /** Notifications say who wrote, not what. */
     val hideNotificationText: Boolean = false,
     /** Group chats notify only for messages that mention the user (or reply to them). */
@@ -341,6 +342,8 @@ data class AppPrefs(
     }
 }
 
+fun AppPrefs.notifiesFor(network: NetworkKind): Boolean = network !in mutedNotificationNetworks
+
 /** The key of a space in [AppPrefs.spaceGrouping]. */
 fun spaceGroupingKey(accountId: String, spaceId: String) = "$accountId/$spaceId"
 
@@ -441,6 +444,8 @@ class AppPrefsStore(
             autoDownloadFiles = auto("auto_files", defaults.autoDownloadFiles),
             sendHd = bool("send_hd", defaults.sendHd),
             saveToGallery = bool("save_to_gallery", defaults.saveToGallery),
+            mutedNotificationNetworks = stored.getStringSet("muted_notification_networks").orEmpty()
+                .mapNotNull { name -> NetworkKind.entries.firstOrNull { it.name == name } }.toSet(),
             hideNotificationText = bool("hide_notification_text", defaults.hideNotificationText),
             groupsMentionsOnly = bool("groups_mentions_only", defaults.groupsMentionsOnly),
             reactionNotifications = stored.getString("reaction_notifications")
@@ -547,6 +552,7 @@ class AppPrefsStore(
         putString("auto_files", p.autoDownloadFiles.name)
         putBoolean("send_hd", p.sendHd)
         putBoolean("save_to_gallery", p.saveToGallery)
+        putStringSet("muted_notification_networks", p.mutedNotificationNetworks.map { it.name }.toSet())
         putBoolean("hide_notification_text", p.hideNotificationText)
         putBoolean("groups_mentions_only", p.groupsMentionsOnly)
         putString("reaction_notifications", p.reactionNotifications.name)

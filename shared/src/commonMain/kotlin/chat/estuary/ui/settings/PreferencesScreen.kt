@@ -64,12 +64,14 @@ import androidx.compose.ui.text.TextStyle
 import androidx.compose.ui.unit.dp
 import androidx.compose.ui.unit.sp
 import androidx.lifecycle.compose.collectAsStateWithLifecycle
+import chat.estuary.core.NetworkKind
 import chat.estuary.prefs.AppPrefs
 import chat.estuary.prefs.AppPrefsStore
 import chat.estuary.prefs.AutoDownload
 import chat.estuary.prefs.StartTab
 import chat.estuary.prefs.LinksShown
 import chat.estuary.prefs.ReactionNotifications
+import chat.estuary.prefs.notifiesFor
 import chat.estuary.ui.emoji.EmojiPrefs
 import chat.estuary.ui.emoji.SKIN_TONES
 import org.jetbrains.compose.resources.stringResource
@@ -154,6 +156,23 @@ fun PreferencesScreen(section: PreferenceSection, onBack: () -> Unit) {
 
 @Composable
 private fun NotificationRows(prefs: AppPrefs, store: AppPrefsStore) {
+    val services = listOf(
+        NetworkKind.MATRIX to Res.string.prefs_notify_matrix,
+        NetworkKind.WHATS_APP to Res.string.prefs_notify_whatsapp,
+        NetworkKind.EMAIL to Res.string.prefs_notify_email,
+    )
+    for ((network, label) in services) {
+        SwitchRow(
+            title = stringResource(label),
+            checked = prefs.notifiesFor(network),
+            onChange = { enabled ->
+                store.update {
+                    val muted = it.mutedNotificationNetworks
+                    it.copy(mutedNotificationNetworks = if (enabled) muted - network else muted + network)
+                }
+            },
+        )
+    }
     SwitchRow(
         title = stringResource(Res.string.prefs_hide_text),
         summary = stringResource(Res.string.prefs_hide_text_summary),
@@ -500,13 +519,13 @@ private fun PrivacyRows(prefs: AppPrefs, store: AppPrefsStore) {
 @Composable
 fun SwitchRow(
     title: String,
-    summary: String,
+    summary: String? = null,
     checked: Boolean,
     onChange: (Boolean) -> Unit,
     enabled: Boolean = true,
 ) {
     ListItem(
-        supportingContent = { Text(summary) },
+        supportingContent = if (summary != null) ({ Text(summary) }) else null,
         trailingContent = { Switch(checked = checked, onCheckedChange = null, enabled = enabled) },
         colors = ListItemDefaults.colors(containerColor = Color.Transparent),
         modifier = Modifier.foundSetting(title).toggleable(value = checked, enabled = enabled, role = Role.Switch, onValueChange = onChange),

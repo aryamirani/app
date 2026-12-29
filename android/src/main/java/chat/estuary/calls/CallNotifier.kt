@@ -29,7 +29,10 @@ import chat.estuary.core.incomingCalls
 import chat.estuary.core.whatsAppRingEndFlow
 import chat.estuary.notifications.ChatTarget
 import chat.estuary.notifications.openIntent
+import chat.estuary.prefs.notifiesFor
+import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.Job
+import kotlinx.coroutines.flow.distinctUntilChanged
 import kotlinx.coroutines.flow.drop
 import kotlinx.coroutines.flow.filter
 import kotlinx.coroutines.flow.first
@@ -80,13 +83,19 @@ object CallNotifier {
         }
         val calls = NotificationChannel(CHANNEL_CALLS, app.getString(R.string.call_channel_calls), NotificationManager.IMPORTANCE_DEFAULT)
         manager.createNotificationChannels(listOf(ring, calls))
-        app.appScope.launch {
+        app.appScope.launch(Dispatchers.Main) {
+            app.prefs.prefs.map { it.mutedNotificationNetworks }.distinctUntilChanged().collect { muted ->
+                ringing.keys.filter { it.network in muted }.forEach { stopRinging(app, it) }
+            }
+        }
+        app.appScope.launch(Dispatchers.Main) {
             app.core.state.first { it is CoreState.Running }
             app.core.get().incomingCalls().collect { call -> onCall(app, call) }
         }
     }
 
     private fun onCall(app: EstuaryApplication, call: IncomingCall) {
+        if (!app.prefs.current.notifiesFor(call.chat.network)) return
         val wanted = when (call.chat.network) {
             NetworkKind.MATRIX -> app.prefs.current.matrixCalls
             NetworkKind.WHATS_APP -> WhatsAppCalls.ringsHere(app)
@@ -207,6 +216,7 @@ object CallNotifier {
     }
 
     private fun missed(app: EstuaryApplication, call: IncomingCall, target: ChatTarget) {
+        if (!app.prefs.current.notifiesFor(call.chat.network)) return
         val open = PendingIntent.getActivity(app, id(call.chat) + 5, target.openIntent(app), PendingIntent.FLAG_IMMUTABLE or PendingIntent.FLAG_UPDATE_CURRENT)
         val notification = NotificationCompat.Builder(app, CHANNEL_CALLS)
             .setSmallIcon(R.drawable.ic_call)
